@@ -19,6 +19,7 @@
 #include <format>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -628,7 +629,8 @@ struct EditorShell::Impl {
             ImGui::End();
             return;
         }
-        const auto selection_id = selected->getGuid().toString();
+        const Guid object = selected->getGuid();
+        const auto selection_id = object.toString();
         ImGui::PushID(selection_id.c_str());
         sync_name_buffer(selected);
         ImGui::SetNextItemWidth(-1.0F);
@@ -642,6 +644,30 @@ struct EditorShell::Impl {
 
         Scene &scene = active->getScene();
         const ObjectHandle handle = selected->getHandle();
+        std::optional<reflect::TypeId> pending_component;
+        ImGui::BeginDisabled(active->isRecovering());
+        if (ImGui::Button("Add Component")) {
+            ImGui::OpenPopup("Add Component Menu");
+        }
+        ImGui::EndDisabled();
+        if (ImGui::BeginPopup("Add Component Menu")) {
+            std::vector<const reflect::TypeInfo *> available;
+            for (const auto id : scene.getRegisteredComponentTypes()) {
+                if (std::as_const(scene).findComponent(handle, id) == nullptr) {
+                    available.push_back(scene.findComponentType(id));
+                }
+            }
+            std::ranges::sort(available, {}, &reflect::TypeInfo::name);
+            for (const auto *type : available) {
+                if (ImGui::MenuItem(std::string(type->name).c_str())) {
+                    pending_component = type->id;
+                }
+            }
+            if (available.empty()) {
+                ImGui::TextDisabled("No components available");
+            }
+            ImGui::EndPopup();
+        }
         for (const reflect::TypeId component : scene.getComponentTypes(handle)) {
             const reflect::TypeInfo *type = scene.findComponentType(component);
             void *value = scene.findComponent(handle, component);
@@ -656,6 +682,9 @@ struct EditorShell::Impl {
         }
         ImGui::PopID();
         ImGui::End();
+        if (pending_component && !active->isRecovering()) {
+            active->execute(std::make_unique<AddComponentCommand>(object, *pending_component));
+        }
     }
 
     void draw_content() {

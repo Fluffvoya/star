@@ -107,6 +107,7 @@ class STAR_SCENE_API Scene final {
 
     // Type metadata and callbacks must stay loaded until unregistration succeeds. Destruction must not throw.
     [[nodiscard]] std::expected<void, SceneError> registerComponent(const reflect::TypeInfo &type) noexcept;
+    [[nodiscard]] std::vector<reflect::TypeId> getRegisteredComponentTypes() const;
     [[nodiscard]] const reflect::TypeInfo *findComponentType(reflect::TypeId type) const noexcept;
     [[nodiscard]] std::expected<void, SceneError> unregisterComponents(reflect::ModuleId owner) noexcept;
 

@@ -76,6 +76,36 @@ STAR_TEST(documentEditsTransformPropertiesThroughCommands) {
     STAR_CHECK(again != nullptr && std::abs(again->position.x - 2.5F) < 0.001F);
 }
 
+STAR_TEST(documentAddsComponentsWithoutDuplicatingThem) {
+    using namespace star;
+    using namespace star::editor;
+    auto document = EditorDocument::createEmpty("Component Editing").value();
+    document->execute(std::make_unique<CreateObjectCommand>("Object"));
+    const auto *object = document->findSelected();
+    STAR_CHECK(object);
+    const auto guid = object->getGuid();
+    const auto handle = object->getHandle();
+    const auto camera_id = componentTypeId<Camera>();
+    const auto path = temp_scene_path(Guid::generate().toString());
+    STAR_CHECK(document->save(path));
+
+    document->execute(std::make_unique<AddComponentCommand>(guid, camera_id));
+    const auto *camera = document->getScene().findComponent<Camera>(handle);
+    STAR_CHECK(camera && camera->near_plane == Camera{}.near_plane && document->isDirty());
+    document->execute(std::make_unique<AddComponentCommand>(guid, camera_id));
+    document->execute(std::make_unique<AddComponentCommand>(guid, componentTypeId<Transform>()));
+    STAR_CHECK(document->undo() && document->getScene().findComponent<Camera>(handle) == nullptr);
+    STAR_CHECK(document->getScene().findComponent<Transform>(handle));
+    STAR_CHECK(document->redo() && document->getScene().findComponent<Camera>(handle));
+
+    STAR_CHECK(document->save());
+    const auto reopened = EditorDocument::open(path);
+    STAR_CHECK(reopened);
+    const auto *saved = (*reopened)->getScene().findObject(guid);
+    STAR_CHECK(saved && saved->tryGetComponent<Camera>());
+    std::filesystem::remove(path);
+}
+
 STAR_TEST(documentPlacesModelWithStableIdentityAndUndo) {
     using namespace star;
     using namespace star::editor;
@@ -251,6 +281,29 @@ GameObjects:
 }
 
 } // namespace
+
+STAR_TEST(documentAddsComponentsRegisteredByGameModules) {
+    using namespace star;
+    using namespace star::editor;
+    const auto path = temp_scene_path(Guid::generate().toString());
+    writeGameScene(path);
+    const auto opened = EditorDocument::open(path, STAR_GAME_MODULE_PATH);
+    STAR_CHECK(opened);
+    auto &document = **opened;
+    document.execute(std::make_unique<CreateObjectCommand>("Object"));
+    const auto *object = document.findSelected();
+    STAR_CHECK(object);
+    const auto score_id = componentTypeId<game_fixture::Score>();
+    const auto types = document.getScene().getRegisteredComponentTypes();
+    STAR_CHECK(std::ranges::find(types, score_id) != types.end());
+    STAR_CHECK(object->tryGetComponent<game_fixture::Score>() == nullptr);
+    document.execute(std::make_unique<AddComponentCommand>(object->getGuid(), score_id));
+    const auto *score = object->tryGetComponent<game_fixture::Score>();
+    STAR_CHECK(score && score->value == game_fixture::Score{}.value);
+    STAR_CHECK(document.undo() && object->tryGetComponent<game_fixture::Score>() == nullptr);
+    STAR_CHECK(document.redo() && object->tryGetComponent<game_fixture::Score>());
+    std::filesystem::remove(path);
+}
 
 STAR_TEST(playCopyRunsIndependentGameObjectsAndKeepsEditorState) {
     using namespace star;
