@@ -1,6 +1,7 @@
 #include "renderer/forward_renderer.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <exception>
 #include <utility>
 
@@ -10,7 +11,6 @@
 #include "vulkan_runtime.hpp"
 
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <fstream>
 #include <limits>
@@ -22,11 +22,34 @@
 
 namespace star::renderer {
 
+namespace {
+
+using math::Vector3;
+
+bool finite(Vector3 value) { return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z); }
+
+Vector3 column(const math::Mat4 &matrix, std::size_t index) {
+    const auto &value = matrix.columns[index];
+    return {value.x, value.y, value.z};
+}
+
+bool validCamera(const RenderCamera &camera) {
+    const auto right = column(camera.world, 0);
+    const auto up = column(camera.world, 1);
+    const auto forward = column(camera.world, 2);
+    const auto eye = column(camera.world, 3);
+    return finite(right) && finite(up) && finite(forward) && finite(eye) && lengthSquared(right) > 1e-12F &&
+           lengthSquared(up) > 1e-12F && lengthSquared(forward) > 1e-12F && std::isfinite(camera.vertical_fov) &&
+           camera.vertical_fov > 0.0F && camera.vertical_fov < math::pi && std::isfinite(camera.near_plane) &&
+           std::isfinite(camera.far_plane) && camera.near_plane > 0.0F && camera.far_plane > camera.near_plane;
+}
+
+} // namespace
+
 #ifdef STAR_FORWARD_VULKAN
 namespace {
 
 using namespace star::rhi;
-using star::math::Vector3;
 
 constexpr VkExtent2D resolution{960, 640};
 constexpr VkExtent2D shadow_resolution{1024, 1024};
@@ -170,13 +193,6 @@ struct DrawPart {
     math::Vec3 center{};
 };
 
-bool finite(Vector3 value) { return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z); }
-
-Vector3 column(const math::Mat4 &matrix, std::size_t index) {
-    const auto &value = matrix.columns[index];
-    return {value.x, value.y, value.z};
-}
-
 // Builds the four clip-space rows the shader applies to world positions.
 DrawConstants makeFramedCamera(const RenderBounds &bounds, bool front_view) {
     using namespace star::math;
@@ -205,17 +221,6 @@ DrawConstants makeFramedCamera(const RenderBounds &bounds, bool front_view) {
     constants.cluster_params = {near_plane, far_plane, static_cast<float>(resolution.width),
                                 static_cast<float>(resolution.height)};
     return constants;
-}
-
-bool validCamera(const RenderCamera &camera) {
-    const auto right = column(camera.world, 0);
-    const auto up = column(camera.world, 1);
-    const auto forward = column(camera.world, 2);
-    const auto eye = column(camera.world, 3);
-    return finite(right) && finite(up) && finite(forward) && finite(eye) && lengthSquared(right) > 1e-12F &&
-           lengthSquared(up) > 1e-12F && lengthSquared(forward) > 1e-12F && std::isfinite(camera.vertical_fov) &&
-           camera.vertical_fov > 0.0F && camera.vertical_fov < math::pi && std::isfinite(camera.near_plane) &&
-           std::isfinite(camera.far_plane) && camera.near_plane > 0.0F && camera.far_plane > camera.near_plane;
 }
 
 // Uses the scene camera transform. -Z is forward, so the third column points backward.
