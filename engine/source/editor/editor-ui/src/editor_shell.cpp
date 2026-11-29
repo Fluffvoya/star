@@ -644,6 +644,23 @@ struct EditorShell::Impl {
 
         Scene &scene = active->getScene();
         const ObjectHandle handle = selected->getHandle();
+        const float footer_height = ImGui::GetFrameHeightWithSpacing();
+        if (ImGui::BeginChild("Components", {0.0F, -footer_height})) {
+            for (const reflect::TypeId component : scene.getComponentTypes(handle)) {
+                const reflect::TypeInfo *type = scene.findComponentType(component);
+                void *value = scene.findComponent(handle, component);
+                if (type == nullptr || value == nullptr) {
+                    continue;
+                }
+                ImGui::Separator();
+                if (ImGui::CollapsingHeader(std::string(type->name).c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+                    std::vector<std::string> path;
+                    draw_properties(*active, object, component, *type, value, path);
+                }
+            }
+        }
+        ImGui::EndChild();
+
         std::optional<reflect::TypeId> pending_component;
         ImGui::BeginDisabled(active->isRecovering());
         if (ImGui::Button("Add Component")) {
@@ -667,18 +684,6 @@ struct EditorShell::Impl {
                 ImGui::TextDisabled("No components available");
             }
             ImGui::EndPopup();
-        }
-        for (const reflect::TypeId component : scene.getComponentTypes(handle)) {
-            const reflect::TypeInfo *type = scene.findComponentType(component);
-            void *value = scene.findComponent(handle, component);
-            if (type == nullptr || value == nullptr) {
-                continue;
-            }
-            ImGui::Separator();
-            if (ImGui::CollapsingHeader(std::string(type->name).c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
-                std::vector<std::string> path;
-                draw_properties(*active, selected->getGuid(), component, *type, value, path);
-            }
         }
         ImGui::PopID();
         ImGui::End();
