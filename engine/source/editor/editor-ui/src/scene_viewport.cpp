@@ -13,6 +13,7 @@
 #include <bit>
 #include <cmath>
 #include <cstddef>
+#include <cstring>
 #include <fstream>
 #include <limits>
 #include <vector>
@@ -177,6 +178,8 @@ void SceneViewport::setProjectRoot(const std::filesystem::path &root) { m_models
 
 void SceneViewport::refreshAssets() { m_models->refresh(); }
 
+std::span<const SceneModelAsset> SceneViewport::getModelAssets() { return m_models->getModelAssets(); }
+
 math::Vec3 SceneViewport::forward() const {
     return {-std::sin(m_yaw) * std::cos(m_pitch), std::sin(m_pitch), -std::cos(m_yaw) * std::cos(m_pitch)};
 }
@@ -227,6 +230,39 @@ void SceneViewport::cancelGizmo() {
         m_drag.reset();
         ImGuizmo::Enable(false);
     }
+}
+
+void SceneViewport::acceptModelDrop(EditorDocument &document, ImVec2 origin, ImVec2 size) {
+    if (!ImGui::BeginDragDropTarget()) {
+        return;
+    }
+    const auto *payload = ImGui::AcceptDragDropPayload(k_scene_model_payload);
+    if (payload && payload->IsDelivery() && payload->DataSize == sizeof(Guid)) {
+        Guid guid;
+        std::memcpy(&guid, payload->Data, sizeof(guid));
+        const auto assets = getModelAssets();
+        const auto asset = std::ranges::find(assets, guid, &SceneModelAsset::guid);
+        if (asset != assets.end()) {
+            const auto camera = cameraView();
+            const ImVec2 mouse = ImGui::GetIO().MousePos;
+            const float x = (2.0F * (mouse.x - origin.x) / size.x - 1.0F) * size.x / size.y;
+            const float y = 1.0F - 2.0F * (mouse.y - origin.y) / size.y;
+            const auto offset = camera.right * x + camera.up * y;
+            const auto eye = m_orthographic ? camera.eye + offset * (m_ortho_height * 0.5F) : camera.eye;
+            const auto ray = m_orthographic ? camera.forward : camera.forward + offset * std::tan(camera.fov * 0.5F);
+            math::Vec3 position{};
+            if (std::abs(ray.y) > 1e-5F) {
+                if (const float distance = -eye.y / ray.y; distance > 0.0F && distance < camera.far_plane) {
+                    position = eye + ray * distance;
+                    position.y = 0.0F;
+                }
+            }
+            MeshRenderer mesh;
+            mesh.mesh = guid;
+            document.execute(std::make_unique<CreateObjectCommand>(asset->source.stem().string(), mesh, position));
+        }
+    }
+    ImGui::EndDragDropTarget();
 }
 
 bool SceneViewport::drawGizmo(EditorDocument &document, ImVec2 origin, ImVec2 size, bool hovered) {
@@ -397,6 +433,9 @@ void SceneViewport::draw(EditorDocument &document, float delta_seconds, bool gam
     m_draw_grid = !game_view;
     m_model_instances.clear();
     const bool hovered = ImGui::IsItemHovered();
+    if (!game_view && !document.isRecovering() && !scene.getWorld().isPlaying()) {
+        acceptModelDrop(document, origin, size);
+    }
     const ImGuiIO &io = ImGui::GetIO();
     if (!game_view && !m_drag && hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
         m_looking = true;

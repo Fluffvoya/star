@@ -37,6 +37,7 @@ resolveProperty(Scene &scene, const Guid &object, reflect::TypeId component, std
 class STAR_EDITORCORE_API CreateObjectCommand final : public EditorCommand {
   public:
     CreateObjectCommand(std::string name, Guid parent = {});
+    CreateObjectCommand(std::string name, MeshRenderer mesh, math::Vec3 position);
     [[nodiscard]] std::string_view getName() const noexcept override;
     [[nodiscard]] bool execute(EditorDocument &document) override;
     [[nodiscard]] bool undo(EditorDocument &document) override;
@@ -46,6 +47,8 @@ class STAR_EDITORCORE_API CreateObjectCommand final : public EditorCommand {
     std::string m_name;
     Guid m_parent;
     Guid m_guid;
+    std::optional<MeshRenderer> m_mesh;
+    math::Vec3 m_position;
 };
 
 class STAR_EDITORCORE_API DeleteObjectCommand final : public EditorCommand {

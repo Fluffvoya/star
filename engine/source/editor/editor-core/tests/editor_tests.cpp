@@ -76,6 +76,27 @@ STAR_TEST(documentEditsTransformPropertiesThroughCommands) {
     STAR_CHECK(again != nullptr && std::abs(again->position.x - 2.5F) < 0.001F);
 }
 
+STAR_TEST(documentPlacesModelWithStableIdentityAndUndo) {
+    using namespace star;
+    using namespace star::editor;
+    auto document = EditorDocument::createEmpty("Model Placement").value();
+    MeshRenderer mesh;
+    mesh.mesh = Guid::generate();
+    const math::Vec3 position{3.0F, 0, -2.0F};
+    document->execute(std::make_unique<CreateObjectCommand>("Model", mesh, position));
+    const auto *object = document->findSelected();
+    STAR_CHECK(object);
+    const auto guid = object->getGuid();
+    STAR_CHECK(object->getName() == "Model" && object->getTransform().position == position);
+    const auto *placed = object->tryGetComponent<MeshRenderer>();
+    STAR_CHECK(placed && placed->mesh == mesh.mesh);
+    STAR_CHECK(document->undo() && document->getScene().findObject(guid) == nullptr);
+    STAR_CHECK(document->redo());
+    object = document->findSelected();
+    STAR_CHECK(object && object->getGuid() == guid && object->getTransform().position == position);
+    STAR_CHECK(object->tryGetComponent<MeshRenderer>()->mesh == mesh.mesh);
+}
+
 STAR_TEST(documentRenamesAndDeletesWithRestore) {
     auto created = star::editor::EditorDocument::createEmpty("Test");
     STAR_CHECK(created);

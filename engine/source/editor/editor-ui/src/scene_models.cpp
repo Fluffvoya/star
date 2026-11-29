@@ -70,6 +70,32 @@ struct SceneModels::Impl {
 #if defined(STAR_EDITOR_MODEL_IMPORT)
     asset_pipeline::AssetDatabase assets;
     bool scanned = false;
+    std::string scan_error;
+    std::vector<SceneModelAsset> model_assets;
+
+    void scanAssets() {
+        if (scanned) {
+            return;
+        }
+        scanned = true;
+        const auto content = root / "Content";
+        std::error_code error;
+        if (!std::filesystem::exists(content, error) && !error) {
+            return;
+        }
+        if (const auto scan = assets.scan(content); !scan) {
+            scan_error = "Cannot index " + scan.error().path.string();
+            log::warning(k_log_category, "{}", scan_error);
+            return;
+        }
+        for (const auto &source : assets.getSources()) {
+            const auto &meta = *assets.findMeta(source);
+            if (meta.importer == "star::GltfImporter" || meta.importer == "star::FbxImporter" ||
+                meta.importer == "star::ObjImporter") {
+                model_assets.push_back({meta.guid, source});
+            }
+        }
+    }
 
     [[nodiscard]] std::expected<std::vector<std::byte>, asset_pipeline::ModelImportError>
     readGltfDependency(const std::filesystem::path &source, std::string_view uri) const {
@@ -94,12 +120,9 @@ struct SceneModels::Impl {
 
     [[nodiscard]] std::expected<asset_pipeline::ImportedStaticModel, asset_pipeline::ModelImportError>
     import(Guid guid) {
-        if (!scanned) {
-            scanned = true;
-            const auto content = root / "Content";
-            if (const auto scan = assets.scan(content); !scan) {
-                return std::unexpected(asset_pipeline::ModelImportError{"Cannot index " + scan.error().path.string()});
-            }
+        scanAssets();
+        if (!scan_error.empty()) {
+            return std::unexpected(asset_pipeline::ModelImportError{scan_error});
         }
         const auto *location = assets.findAsset(guid);
         if (!location) {
@@ -252,7 +275,19 @@ void SceneModels::refresh() {
 #if defined(STAR_EDITOR_MODEL_IMPORT)
     m_impl->assets = {};
     m_impl->scanned = false;
+    m_impl->scan_error.clear();
+    m_impl->model_assets.clear();
 #endif
+}
+
+std::span<const SceneModelAsset> SceneModels::getModelAssets() {
+#if defined(STAR_EDITOR_MODEL_IMPORT)
+    if (isReady()) {
+        m_impl->scanAssets();
+        return m_impl->model_assets;
+    }
+#endif
+    return {};
 }
 
 void SceneModels::draw(rhi::CommandList &commands, std::span<const SceneModelInstance> instances) {

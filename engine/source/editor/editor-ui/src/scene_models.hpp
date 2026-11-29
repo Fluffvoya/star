@@ -15,6 +15,13 @@ struct SceneModelInstance {
     math::Mat4 clip_from_model;
 };
 
+struct SceneModelAsset {
+    Guid guid;
+    std::filesystem::path source;
+};
+
+inline constexpr char k_scene_model_payload[] = "STAR_SCENE_MODEL";
+
 class SceneModels final {
   public:
     SceneModels(rhi::Device &device, const std::filesystem::path &shader_directory);
@@ -25,6 +32,7 @@ class SceneModels final {
     [[nodiscard]] bool isReady() const noexcept;
     void setProjectRoot(const std::filesystem::path &root);
     void refresh();
+    [[nodiscard]] std::span<const SceneModelAsset> getModelAssets();
     void draw(rhi::CommandList &commands, std::span<const SceneModelInstance> instances);
 
   private:
