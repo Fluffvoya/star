@@ -231,12 +231,17 @@ int main(int argc, char **argv) {
     }
     shell.setDocument(document);
 
+    auto swapchain_width = width;
+    auto swapchain_height = height;
     const auto recreate_swapchain = [&](std::uint32_t next_width, std::uint32_t next_height) {
         const auto resized = device->resizeSwapchain(swapchain, next_width, next_height);
         if (!resized) {
             star::log::error(k_log_category, "Swapchain resize failed ({})", static_cast<int>(resized.error()));
+            return false;
         }
-        return static_cast<bool>(resized);
+        swapchain_width = next_width;
+        swapchain_height = next_height;
+        return true;
     };
 
     const std::array<float, 4> clear_color{0.10F, 0.11F, 0.13F, 1.0F};
@@ -269,6 +274,12 @@ int main(int argc, char **argv) {
         const auto drawable_width = static_cast<std::uint32_t>(std::max(native_width, 0));
         const auto drawable_height = static_cast<std::uint32_t>(std::max(native_height, 0));
         const bool draw_main = drawable_width > 0 && drawable_height > 0;
+        // A compositor can keep presenting the old images scaled to the new window without reporting Outdated.
+        if (draw_main && (drawable_width != swapchain_width || drawable_height != swapchain_height) &&
+            !recreate_swapchain(drawable_width, drawable_height)) {
+            running = false;
+            break;
+        }
         if (!draw_main) {
             std::this_thread::sleep_for(std::chrono::milliseconds(16));
             if (!layer->usesPlatformViewports()) {
