@@ -24,6 +24,7 @@ class SceneViewport final {
     [[nodiscard]] std::expected<void, UiError> initialize(const std::filesystem::path &shader_directory);
     void setProjectRoot(const std::filesystem::path &root);
     void refreshAssets();
+    [[nodiscard]] std::span<const SceneModelAsset> getModelAssets();
     void draw(EditorDocument &document, float delta_seconds, bool game_view);
     void render(rhi::CommandList &commands);
 
@@ -54,6 +55,7 @@ class SceneViewport final {
     [[nodiscard]] CameraView cameraView() const;
     [[nodiscard]] math::Mat4::Vector4 project(math::Vec3 point, float aspect) const;
     [[nodiscard]] math::Mat4 clipFromModel(const math::Mat4 &world, float aspect) const;
+    void acceptModelDrop(EditorDocument &document, ImVec2 origin, ImVec2 size);
     [[nodiscard]] bool drawGizmo(EditorDocument &document, ImVec2 origin, ImVec2 size, bool hovered);
     void cancelGizmo();
 

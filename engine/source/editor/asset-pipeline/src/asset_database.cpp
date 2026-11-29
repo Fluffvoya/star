@@ -223,4 +223,13 @@ const AssetLocation *AssetDatabase::findAsset(Guid guid) const {
     return it == m_locations.end() ? nullptr : &it->second;
 }
 
+std::vector<std::filesystem::path> AssetDatabase::getSources() const {
+    std::vector<std::filesystem::path> sources;
+    sources.reserve(m_metadata.size());
+    for (const auto &[path, meta] : m_metadata) {
+        sources.push_back(path);
+    }
+    return sources;
+}
+
 } // namespace star::asset_pipeline

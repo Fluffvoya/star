@@ -75,7 +75,10 @@ bool writePropertyText(const PropertySlot &slot, std::string_view text) {
 CreateObjectCommand::CreateObjectCommand(std::string name, Guid parent)
     : m_name(std::move(name)), m_parent(parent), m_guid(Guid::generate()) {}
 
-std::string_view CreateObjectCommand::getName() const noexcept { return "Create Object"; }
+CreateObjectCommand::CreateObjectCommand(std::string name, MeshRenderer mesh, math::Vec3 position)
+    : m_name(std::move(name)), m_guid(Guid::generate()), m_mesh(std::move(mesh)), m_position(position) {}
+
+std::string_view CreateObjectCommand::getName() const noexcept { return m_mesh ? "Place Model" : "Create Object"; }
 
 bool CreateObjectCommand::execute(EditorDocument &document) {
     Scene &scene = document.getScene();
@@ -83,12 +86,26 @@ bool CreateObjectCommand::execute(EditorDocument &document) {
     if (!created) {
         return false;
     }
+    if (m_mesh) {
+        if (!scene.queueAddComponent(*created, componentTypeId<MeshRenderer>(), &*m_mesh)) {
+            static_cast<void>(scene.queueDestroy(*created));
+            static_cast<void>(scene.commitCommands());
+            return false;
+        }
+        Transform transform;
+        transform.position = m_position;
+        scene.findObject(*created)->setTransform(transform);
+    }
     if (m_parent.isValid()) {
         if (GameObject *parent = scene.findObject(m_parent); parent != nullptr) {
             static_cast<void>(scene.queueSetParent(*created, parent->getHandle(), true));
         }
     }
-    static_cast<void>(scene.commitCommands());
+    if (!scene.commitCommands()) {
+        static_cast<void>(scene.queueDestroy(*created));
+        static_cast<void>(scene.commitCommands());
+        return false;
+    }
     document.select(m_guid, false);
     document.markDirty();
     return true;

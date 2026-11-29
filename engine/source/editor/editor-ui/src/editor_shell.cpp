@@ -675,8 +675,12 @@ struct EditorShell::Impl {
         ImGui::SameLine();
         ImGui::TextDisabled("%s", project_root.empty() ? "." : project_root.string().c_str());
         ImGui::Separator();
-        if (scenes.empty()) {
-            ImGui::TextDisabled("No .scene files under Content/");
+        const auto model_assets =
+            scene_viewport ? scene_viewport->getModelAssets() : std::span<const SceneModelAsset>{};
+        if (scenes.empty() && model_assets.empty()) {
+            ImGui::TextDisabled("No scene or model assets under Content/");
+        } else if (!scenes.empty()) {
+            ImGui::SeparatorText("Scenes");
         }
         std::shared_ptr<EditorDocument> pending;
         for (const std::filesystem::path &scene : scenes) {
@@ -698,6 +702,30 @@ struct EditorShell::Impl {
         }
         if (pending) {
             requestTransition(std::move(pending));
+        }
+        if (!model_assets.empty()) {
+            ImGui::SeparatorText("Models");
+            const bool can_place = document && !document->isRecovering() && !play_document;
+            for (const auto &asset : model_assets) {
+                const std::string label = asset.source.filename().string();
+                ImGui::PushID(asset.guid.toString().c_str());
+                if (ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick) &&
+                    ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && can_place) {
+                    MeshRenderer mesh;
+                    mesh.mesh = asset.guid;
+                    document->execute(
+                        std::make_unique<CreateObjectCommand>(asset.source.stem().string(), mesh, math::Vec3{}));
+                }
+                if (can_place && ImGui::BeginDragDropSource()) {
+                    ImGui::SetDragDropPayload(k_scene_model_payload, &asset.guid, sizeof(asset.guid));
+                    ImGui::TextUnformatted(label.c_str());
+                    ImGui::EndDragDropSource();
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s", asset.source.string().c_str());
+                }
+                ImGui::PopID();
+            }
         }
         ImGui::End();
     }

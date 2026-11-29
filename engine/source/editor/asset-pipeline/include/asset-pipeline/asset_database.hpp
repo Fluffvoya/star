@@ -64,6 +64,7 @@ class STAR_ASSETPIPELINE_API AssetDatabase final {
     [[nodiscard]] std::expected<void, AssetDatabaseError> scan(const std::filesystem::path &content_root);
     [[nodiscard]] const AssetMeta *findMeta(const std::filesystem::path &source) const;
     [[nodiscard]] const AssetLocation *findAsset(Guid guid) const;
+    [[nodiscard]] std::vector<std::filesystem::path> getSources() const;
 
   private:
     std::map<std::filesystem::path, AssetMeta> m_metadata;
