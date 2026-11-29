@@ -746,7 +746,7 @@ void ImGuiLayer::Impl::renderPlatformWindow(ImGuiViewport *viewport, void *) {
     if (!data->handle.isValid()) {
         const auto created = device.createSwapchain({.width = pixel_width,
                                                      .height = pixel_height,
-                                                     .vsync = false,
+                                                     .vsync = true,
                                                      .debugName = "Editor Platform Viewport",
                                                      .native_window = window});
         if (!created) {
