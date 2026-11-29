@@ -18,5 +18,6 @@
 | 14 内容浏览器模型摆放 | [Linux x64 验证记录](14-content-model-placement.md) |
 | 15 检视器添加组件与分离窗口同步呈现 | [Linux x64 X11 Vulkan 验证记录](15-inspector-components-and-present.md) |
 | 16 检视器底部按钮与层级悬停排查 | [Linux x64 X11 和 Wayland 验证记录](16-inspector-footer-and-hover.md) |
+| 17 主窗口放大后的交换链尺寸修复 | [Linux x64 Wayland Vulkan 验证记录](17-main-window-swapchain-resize.md) |
 
 M5 按实现方案 §20 的验收目标推进：ImGui 集成与主框架、面板、选择与操纵器、撤销/重做、PIE、热重载。每个阶段独立合并，阶段边界与未验证项写在对应报告中。
