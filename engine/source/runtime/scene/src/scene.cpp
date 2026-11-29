@@ -892,6 +892,15 @@ std::expected<void, SceneError> Scene::queueSetParent(ObjectHandle child, Object
     return {};
 }
 
+std::vector<reflect::TypeId> Scene::getRegisteredComponentTypes() const {
+    std::vector<reflect::TypeId> result;
+    result.reserve(m_impl->components.size());
+    for (const auto &entry : m_impl->components) {
+        result.push_back(entry.first);
+    }
+    return result;
+}
+
 const reflect::TypeInfo *Scene::findComponentType(reflect::TypeId type) const noexcept {
     const auto pool = m_impl->components.find(type);
     return pool == m_impl->components.end() ? nullptr : pool->second.type;

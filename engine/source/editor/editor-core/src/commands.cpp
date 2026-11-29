@@ -201,6 +201,41 @@ bool RenameObjectCommand::undo(EditorDocument &document) {
     return true;
 }
 
+AddComponentCommand::AddComponentCommand(Guid object, reflect::TypeId component)
+    : m_object(object), m_component(component) {}
+
+std::string_view AddComponentCommand::getName() const noexcept { return "Add Component"; }
+
+bool AddComponentCommand::execute(EditorDocument &document) {
+    Scene &scene = document.getScene();
+    const auto *object = scene.findObject(m_object);
+    if (object == nullptr) {
+        return false;
+    }
+    const auto handle = object->getHandle();
+    if (std::as_const(scene).findComponent(handle, m_component) != nullptr ||
+        !scene.queueAddComponent(handle, m_component) || !scene.commitCommands()) {
+        return false;
+    }
+    document.markDirty();
+    return true;
+}
+
+bool AddComponentCommand::undo(EditorDocument &document) {
+    Scene &scene = document.getScene();
+    const auto *object = scene.findObject(m_object);
+    if (object == nullptr) {
+        return false;
+    }
+    const auto handle = object->getHandle();
+    if (std::as_const(scene).findComponent(handle, m_component) == nullptr ||
+        !scene.queueRemoveComponent(handle, m_component) || !scene.commitCommands()) {
+        return false;
+    }
+    document.markDirty();
+    return true;
+}
+
 SetPropertyCommand::SetPropertyCommand(Guid object, reflect::TypeId component, std::vector<std::string> path,
                                        std::string text)
     : m_object(object), m_component(component), m_path(std::move(path)), m_text(std::move(text)) {}

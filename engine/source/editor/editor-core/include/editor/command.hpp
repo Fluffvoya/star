@@ -80,6 +80,18 @@ class STAR_EDITORCORE_API RenameObjectCommand final : public EditorCommand {
     bool m_has_before = false;
 };
 
+class STAR_EDITORCORE_API AddComponentCommand final : public EditorCommand {
+  public:
+    AddComponentCommand(Guid object, reflect::TypeId component);
+    [[nodiscard]] std::string_view getName() const noexcept override;
+    [[nodiscard]] bool execute(EditorDocument &document) override;
+    [[nodiscard]] bool undo(EditorDocument &document) override;
+
+  private:
+    Guid m_object;
+    reflect::TypeId m_component;
+};
+
 class STAR_EDITORCORE_API SetPropertyCommand final : public EditorCommand {
   public:
     SetPropertyCommand(Guid object, reflect::TypeId component, std::vector<std::string> path, std::string text);
