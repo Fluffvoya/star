@@ -28,6 +28,43 @@ enum class WindowEventType : std::uint8_t {
     // `code` holds the Unicode codepoint.
     TextInput,
     FocusLost,
+    GamepadAdded,
+    GamepadRemoved,
+    GamepadButtonDown,
+    GamepadButtonUp,
+    GamepadAxisMotion,
+};
+
+enum class GamepadAxis : std::uint32_t { LeftX, LeftY, RightX, RightY, LeftTrigger, RightTrigger, Count };
+
+enum class GamepadButton : std::uint32_t {
+    South,
+    East,
+    West,
+    North,
+    Back,
+    Guide,
+    Start,
+    LeftStick,
+    RightStick,
+    LeftShoulder,
+    RightShoulder,
+    DpadUp,
+    DpadDown,
+    DpadLeft,
+    DpadRight,
+    Misc1,
+    RightPaddle1,
+    LeftPaddle1,
+    RightPaddle2,
+    LeftPaddle2,
+    Touchpad,
+    Misc2,
+    Misc3,
+    Misc4,
+    Misc5,
+    Misc6,
+    Count,
 };
 
 struct WindowEvent {
@@ -41,6 +78,8 @@ struct WindowEvent {
     float xrel = 0.0F;
     float yrel = 0.0F;
     bool repeat = false;
+    // Gamepad instance ID. Gamepad axis values are normalized to [-1, 1] in x.
+    std::uint32_t device_id = 0;
 };
 
 struct WindowDescriptor {
@@ -48,6 +87,8 @@ struct WindowDescriptor {
     std::int32_t width = 1280;
     std::int32_t height = 720;
     bool vulkan = false;
+    // Enable gamepad input on the window responsible for polling the application event queue.
+    bool gamepads = false;
 };
 
 class STAR_PLATFORM_API Window final {

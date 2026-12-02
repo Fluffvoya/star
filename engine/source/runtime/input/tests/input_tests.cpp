@@ -83,4 +83,40 @@ STAR_TEST(inputValidatesDefinitionsAndRebindsOnlyTheTargetPlayer) {
     STAR_CHECK(!first->read("Unknown", "Jump").held);
 }
 
+STAR_TEST(inputUsesAssignedGamepadsAndClearsDisconnectedControls) {
+    constexpr auto south = Control::gamepadButton(star::GamepadButton::South);
+    constexpr auto left_x = Control::gamepadAxis(star::GamepadAxis::LeftX);
+    const ActionMap gameplay{"Gameplay",
+                             true,
+                             {{"Jump", ActionType::Button, {{jump_key}, {south}}},
+                              {"Move", ActionType::Axis1D, {{left_x, {-1.0F, 0.0F}, 0.25F}}}}};
+    auto first = PlayerInput::create({gameplay});
+    auto second = PlayerInput::create({gameplay});
+    STAR_CHECK(first && second);
+    second->setDesktopEnabled(false);
+    STAR_CHECK(!first->assignGamepad(0));
+    STAR_CHECK(first->assignGamepad(10));
+    STAR_CHECK(second->assignGamepad(20));
+
+    const std::array events{
+        WindowEvent{.type = WindowEventType::GamepadButtonDown, .code = south.code, .device_id = 20},
+        WindowEvent{.type = WindowEventType::GamepadAxisMotion, .code = left_x.code, .x = 0.625F, .device_id = 10},
+        WindowEvent{.type = WindowEventType::GamepadAxisMotion, .code = left_x.code, .x = -0.2F, .device_id = 20},
+        WindowEvent{.type = WindowEventType::KeyDown, .code = jump_key.code},
+        WindowEvent{.type = WindowEventType::FocusLost}};
+    first->update(events);
+    second->update(events);
+    STAR_CHECK(first->read("Gameplay", "Move").value.x == -0.5F);
+    STAR_CHECK(!first->read("Gameplay", "Jump").held);
+    STAR_CHECK(!second->read("Gameplay", "Move").held);
+    STAR_CHECK(second->read("Gameplay", "Jump").pressed);
+
+    first->unassignGamepad(10);
+    first->update({});
+    STAR_CHECK(first->read("Gameplay", "Move").released);
+    second->update(std::array{WindowEvent{.type = WindowEventType::GamepadRemoved, .device_id = 20}, events[0]});
+    STAR_CHECK(second->read("Gameplay", "Jump").released);
+    STAR_CHECK(!second->read("Gameplay", "Jump").held);
+}
+
 } // namespace

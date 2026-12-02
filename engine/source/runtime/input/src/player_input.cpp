@@ -2,18 +2,33 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
 #include <utility>
 
 namespace star::input {
 namespace {
 
 bool isValidControl(Control control) {
-    return (control.type == ControlType::Key || control.type == ControlType::MouseButton) && control.code != 0;
+    switch (control.type) {
+    case ControlType::Key:
+    case ControlType::MouseButton:
+        return control.code != 0;
+    case ControlType::GamepadAxis:
+        return control.code < static_cast<std::uint32_t>(GamepadAxis::Count);
+    case ControlType::GamepadButton:
+        return control.code < static_cast<std::uint32_t>(GamepadButton::Count);
+    }
+    return false;
 }
 
 bool isValidBinding(const Binding &binding) {
     return isValidControl(binding.control) && std::abs(binding.contribution.x) <= 1.0F &&
-           std::abs(binding.contribution.y) <= 1.0F;
+           std::abs(binding.contribution.y) <= 1.0F && binding.dead_zone >= 0.0F && binding.dead_zone < 1.0F;
+}
+
+float applyDeadZone(float value, float dead_zone) {
+    const float magnitude = std::max(0.0F, std::abs(value) - dead_zone) / (1.0F - dead_zone);
+    return std::copysign(magnitude, value);
 }
 
 } // namespace
@@ -55,20 +70,36 @@ void PlayerInput::update(std::span<const WindowEvent> events) {
         bool changed = false;
         switch (event.type) {
         case WindowEventType::KeyDown:
-            changed = !event.repeat && m_held_controls.insert({ControlType::Key, event.code}).second;
+            changed = !event.repeat && updateControl(0, {ControlType::Key, event.code}, 1.0F);
             break;
         case WindowEventType::KeyUp:
-            changed = m_held_controls.erase({ControlType::Key, event.code}) != 0;
+            changed = updateControl(0, {ControlType::Key, event.code}, 0.0F);
             break;
         case WindowEventType::MouseButtonDown:
-            changed = m_held_controls.insert({ControlType::MouseButton, event.code}).second;
+            changed = updateControl(0, {ControlType::MouseButton, event.code}, 1.0F);
             break;
         case WindowEventType::MouseButtonUp:
-            changed = m_held_controls.erase({ControlType::MouseButton, event.code}) != 0;
+            changed = updateControl(0, {ControlType::MouseButton, event.code}, 0.0F);
             break;
         case WindowEventType::FocusLost:
-            changed = !m_held_controls.empty();
-            m_held_controls.clear();
+            if (auto desktop = m_devices.find(0); desktop != m_devices.end()) {
+                changed = !desktop->second.empty();
+                desktop->second.clear();
+            }
+            break;
+        case WindowEventType::GamepadButtonDown:
+        case WindowEventType::GamepadButtonUp:
+            changed =
+                event.device_id != 0 && updateControl(event.device_id, {ControlType::GamepadButton, event.code},
+                                                      event.type == WindowEventType::GamepadButtonDown ? 1.0F : 0.0F);
+            break;
+        case WindowEventType::GamepadAxisMotion:
+            changed = event.device_id != 0 && std::isfinite(event.x) &&
+                      updateControl(event.device_id, {ControlType::GamepadAxis, event.code},
+                                    std::clamp(event.x, -1.0F, 1.0F));
+            break;
+        case WindowEventType::GamepadRemoved:
+            changed = event.device_id != 0 && m_devices.erase(event.device_id) != 0;
             break;
         default:
             break;
@@ -77,6 +108,50 @@ void PlayerInput::update(std::span<const WindowEvent> events) {
             evaluate();
         }
     }
+}
+
+void PlayerInput::setDesktopEnabled(bool enabled) {
+    if (enabled) {
+        m_devices.try_emplace(0);
+    } else {
+        m_devices.erase(0);
+    }
+}
+
+bool PlayerInput::assignGamepad(std::uint32_t device_id) {
+    return device_id != 0 && m_devices.try_emplace(device_id).second;
+}
+
+void PlayerInput::unassignGamepad(std::uint32_t device_id) {
+    if (device_id != 0) {
+        m_devices.erase(device_id);
+    }
+}
+
+bool PlayerInput::updateControl(std::uint32_t device_id, Control control, float value) {
+    const auto device = m_devices.find(device_id);
+    if (device == m_devices.end() || !isValidControl(control)) {
+        return false;
+    }
+    if (value == 0.0F) {
+        return device->second.erase(control) != 0;
+    }
+    auto [entry, inserted] = device->second.try_emplace(control, value);
+    if (inserted) {
+        return true;
+    }
+    return std::exchange(entry->second, value) != value;
+}
+
+float PlayerInput::readControl(Control control) const {
+    float value = 0.0F;
+    for (const auto &[id, controls] : m_devices) {
+        const auto entry = controls.find(control);
+        if (entry != controls.end() && std::abs(entry->second) > std::abs(value)) {
+            value = entry->second;
+        }
+    }
+    return value;
 }
 
 bool PlayerInput::setEnabled(std::string_view map, bool enabled) {
@@ -124,14 +199,18 @@ void PlayerInput::evaluate() {
             math::Vec2 value;
             if (map.definition.enabled) {
                 for (const auto &binding : action.bindings) {
-                    if (consumed.contains(binding.control) || !m_held_controls.contains(binding.control)) {
+                    if (consumed.contains(binding.control)) {
+                        continue;
+                    }
+                    const float input = applyDeadZone(readControl(binding.control), binding.dead_zone);
+                    if (input == 0.0F) {
                         continue;
                     }
                     if (action.type == ActionType::Button) {
                         value.x = 1.0F;
                         break;
                     }
-                    value = value + binding.contribution;
+                    value = value + binding.contribution * input;
                 }
             }
             if (action.type != ActionType::Axis2D) {

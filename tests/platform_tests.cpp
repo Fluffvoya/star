@@ -84,6 +84,50 @@ STAR_TEST(frameClockReportsElapsedTime) {
     STAR_CHECK(second_tick >= 0.0);
 }
 
+STAR_TEST(platformPollsVirtualGamepadLifecycle) {
+    auto platform = star::PlatformContext::initialize();
+    STAR_CHECK(platform);
+    auto window = star::createWindow({.title = "Gamepad Test", .gamepads = true});
+    STAR_CHECK(window);
+
+    SDL_VirtualJoystickDesc descriptor;
+    SDL_INIT_INTERFACE(&descriptor);
+    descriptor.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+    descriptor.naxes = 1;
+    descriptor.nbuttons = 1;
+    descriptor.axis_mask = 1U << SDL_GAMEPAD_AXIS_LEFTX;
+    descriptor.button_mask = 1U << SDL_GAMEPAD_BUTTON_SOUTH;
+    const auto device = SDL_AttachVirtualJoystick(&descriptor);
+    STAR_CHECK(device != 0);
+
+    const auto added = (*window)->pollEvents();
+    STAR_CHECK(std::ranges::count_if(added, [device](const auto &event) {
+                   return event.type == star::WindowEventType::GamepadAdded && event.device_id == device;
+               }) == 1);
+
+    SDL_Gamepad *gamepad = SDL_GetGamepadFromID(device);
+    STAR_CHECK(gamepad != nullptr);
+    SDL_Joystick *joystick = SDL_GetGamepadJoystick(gamepad);
+    STAR_CHECK(SDL_SetJoystickVirtualAxis(joystick, 0, SDL_JOYSTICK_AXIS_MIN));
+    STAR_CHECK(SDL_SetJoystickVirtualButton(joystick, 0, true));
+    const auto active = (*window)->pollEvents();
+    STAR_CHECK(std::ranges::any_of(active, [device](const auto &event) {
+        return event.type == star::WindowEventType::GamepadAxisMotion && event.device_id == device &&
+               event.code == static_cast<std::uint32_t>(star::GamepadAxis::LeftX) && event.x == -1.0F;
+    }));
+    STAR_CHECK(std::ranges::any_of(active, [device](const auto &event) {
+        return event.type == star::WindowEventType::GamepadButtonDown && event.device_id == device &&
+               event.code == static_cast<std::uint32_t>(star::GamepadButton::South);
+    }));
+
+    STAR_CHECK(SDL_DetachVirtualJoystick(device));
+    const auto removed = (*window)->pollEvents();
+    STAR_CHECK(std::ranges::count_if(removed, [device](const auto &event) {
+                   return event.type == star::WindowEventType::GamepadRemoved && event.device_id == device;
+               }) == 1);
+    STAR_CHECK(SDL_GetGamepadFromID(device) == nullptr);
+}
+
 STAR_TEST(dynamicLibraryOwnsAndReleasesModule) {
     using NextValue = int (*)();
     {

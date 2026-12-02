@@ -103,7 +103,7 @@ file(GENERATE OUTPUT "$<TARGET_FILE_DIR:StarPlatformTestModule>/star-platform-ma
 
 set_tests_properties(jobs-tests jobs-worker-count platform-tests PROPERTIES TIMEOUT 30)
 set_tests_properties(platform-tests PROPERTIES
-    ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy"
+    ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy;SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1"
     WORKING_DIRECTORY "$<TARGET_FILE_DIR:StarPlatformTestModule>"
 )
 

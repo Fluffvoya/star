@@ -5,3 +5,4 @@ M6 的交付要求见[实现方案 §20](../../architecture/implementation-plan.
 | 阶段 | 报告 |
 | --- | --- |
 | 01 输入动作基础 | [Windows x64 MinGW 验证记录](01-input-actions.md) |
+| 02 手柄与玩家设备分配 | [Windows x64 MinGW 验证记录](02-gamepad-input.md) |
