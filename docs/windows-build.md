@@ -98,3 +98,17 @@ ctest --test-dir $buildDir -L windows-vulkan --output-on-failure
 ```
 
 `--material=` 指定材质文件，`.smdl` 参数按派生数据路径加载模型。标准场景来源、帧时和派生数据复验步骤见 [M4 Windows 验收阶段报告](progress/m4/19-windows-acceptance.md)。
+
+## 运行 M5 编辑器
+
+具有 Vulkan 1.3 GPU 的 Windows 桌面会话可运行 `star-editor.exe`。开发配置需启用编辑器构建并能找到 `slangc.exe`，运行时沿用上文的依赖 DLL 路径。以下命令启用 Vulkan 同步验证并保存一张界面截图。
+
+```powershell
+$editor = (Resolve-Path "$buildDir/bin/star-editor.exe").Path
+$env:VK_LAYER_VALIDATE_SYNC = '1'
+& $editor --validation --frames=120 --screenshot=editor.ppm
+```
+
+日常编辑时可省略 `--frames`。传入 `--project=<文件.starproject>` 以打开项目，或用 `--single-window` 将面板限制在主窗口内。`View > Reset Layout` 可恢复默认停靠布局。
+
+同时设置 `STAR_TEST_WINDOWS_VULKAN=ON` 和 `STAR_TEST_VULKAN=ON` 可运行 Windows Vulkan 专项及通用 Vulkan 场景和三角形样例测试。实机覆盖范围见 [M5 Windows 验收阶段报告](progress/m5/18-windows-acceptance.md)。
