@@ -36,6 +36,21 @@ struct ConsoleEntry {
     std::string message;
 };
 
+[[nodiscard]] std::string componentLabel(const reflect::TypeInfo &type) {
+    constexpr std::string_view prefix = "star::";
+    return std::string(type.name.starts_with(prefix) ? type.name.substr(prefix.size()) : type.name);
+}
+
+void drawPropertyLabel(const std::string &name) {
+    const float start = ImGui::GetCursorPosX();
+    const float label_width = ImGui::GetContentRegionAvail().x * 0.40F;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(name.c_str());
+    if (ImGui::CalcTextSize(name.c_str()).x + ImGui::GetStyle().ItemSpacing.x <= label_width) {
+        ImGui::SameLine(start + label_width);
+    }
+}
+
 [[nodiscard]] ImVec4 level_color(LogLevel level) {
     switch (level) {
     case LogLevel::Trace:
@@ -63,6 +78,7 @@ struct EditorShell::Impl {
     std::shared_ptr<EditorDocument> next_document;
     std::string save_error;
     bool layout_initialized = false;
+    bool reset_layout = false;
     bool show_console = true;
     bool show_stats = true;
     bool show_hierarchy = true;
@@ -210,14 +226,21 @@ struct EditorShell::Impl {
         }
     }
 
-    void drawPlayControls() {
-        if (ImGui::MenuItem("Play", nullptr, false, document && !document->isRecovering() && !play_document)) {
-            if (auto play = document->createPlayCopy(); play) {
-                play_document = std::move(*play);
-                rename_target = {};
-            } else {
-                log::error(k_log_category, "Play failed: {}", play.error().message);
-            }
+    [[nodiscard]] bool canSave() const { return document && !document->isRecovering() && !play_document; }
+
+    void startPlay() {
+        if (auto play = document->createPlayCopy(); play) {
+            play_document = std::move(*play);
+            show_viewport = true;
+            rename_target = {};
+        } else {
+            log::error(k_log_category, "Play failed: {}", play.error().message);
+        }
+    }
+
+    void drawPlayMenu() {
+        if (ImGui::MenuItem("Play", nullptr, false, canSave())) {
+            startPlay();
         }
         if (ImGui::MenuItem(play_paused ? "Resume" : "Pause", nullptr, false, static_cast<bool>(play_document))) {
             play_paused = !play_paused;
@@ -347,7 +370,7 @@ struct EditorShell::Impl {
         }
     }
 
-    void draw_menu_bar() {
+    void drawMenuBar() {
         if (!ImGui::BeginMainMenuBar()) {
             return;
         }
@@ -360,13 +383,8 @@ struct EditorShell::Impl {
                     log::error(k_log_category, "New scene failed: {}", created.error().message);
                 }
             }
-            if (ImGui::MenuItem("Save", "Ctrl+S", false, document && !document->isRecovering() && !play_document)) {
+            if (ImGui::MenuItem("Save Scene", "Ctrl+S", false, canSave())) {
                 saveDocument();
-            }
-            if (ImGui::MenuItem("Project Settings", nullptr, &show_project_settings, static_cast<bool>(project)) &&
-                show_project_settings) {
-                project_draft = project->getSettings();
-                project_save_error.clear();
             }
             ImGui::Separator();
             if (ImGui::MenuItem("Quit", "Alt+F4")) {
@@ -393,7 +411,15 @@ struct EditorShell::Impl {
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Play")) {
-            drawPlayControls();
+            drawPlayMenu();
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Project")) {
+            if (ImGui::MenuItem("Project Settings", nullptr, &show_project_settings, static_cast<bool>(project)) &&
+                show_project_settings) {
+                project_draft = project->getSettings();
+                project_save_error.clear();
+            }
             ImGui::Separator();
             const bool can_reload = !gameModulePaths().empty() && !project_build.isRunning();
             if (ImGui::MenuItem("Reload Game Modules", nullptr, false, can_reload)) {
@@ -413,45 +439,97 @@ struct EditorShell::Impl {
             ImGui::MenuItem("Console", nullptr, &show_console);
             ImGui::MenuItem("Statistics", nullptr, &show_stats);
             ImGui::Separator();
+            if (ImGui::MenuItem("Reset Layout")) {
+                reset_layout = true;
+            }
             ImGui::MenuItem("ImGui Demo", nullptr, &show_demo);
             ImGui::EndMenu();
         }
-        if (ImGui::BeginMenu("Help")) {
-            ImGui::MenuItem("About", nullptr, false, false);
-            ImGui::EndMenu();
-        }
-        if (document) {
-            const char *dirty = document->isDirty() ? " *" : "";
-            ImGui::Separator();
-            ImGui::TextDisabled("%s%s", document->getName().c_str(), dirty);
-            if (document->isRecovering()) {
-                ImGui::TextColored(ImVec4(0.95F, 0.47F, 0.38F, 1.0F), "Recovery");
-            }
-            if (play_document) {
-                ImGui::TextColored(ImVec4(0.95F, 0.74F, 0.32F, 1.0F), "%s", play_paused ? "Paused" : "Playing");
-            }
-        }
-        if (project_build.isRunning()) {
-            ImGui::TextDisabled("%s", quit_after_build ? "Closing after build" : "Building...");
-        }
         ImGui::EndMainMenuBar();
+    }
+
+    void drawToolbar(ImGuiViewport *viewport) {
+        constexpr ImGuiWindowFlags flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
+                                           ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing;
+        const float height = ImGui::GetFrameHeight() + 14.0F;
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::GetStyleColorVec4(ImGuiCol_MenuBarBg));
+        if (ImGui::BeginViewportSideBar("##EditorToolbar", viewport, ImGuiDir_Up, height, flags)) {
+            ImGui::SetCursorPos({12.0F, 7.0F});
+            ImGui::BeginDisabled(!canSave());
+            if (ImGui::Button("Save Scene")) {
+                saveDocument();
+            }
+            ImGui::SetItemTooltip("Ctrl+S");
+            ImGui::EndDisabled();
+            ImGui::SameLine(0.0F, 20.0F);
+
+            ImGui::BeginDisabled(!canSave());
+            ImGui::PushStyleColor(ImGuiCol_Button, {0.16F, 0.38F, 0.55F, 1.0F});
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, {0.20F, 0.46F, 0.65F, 1.0F});
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, {0.14F, 0.31F, 0.46F, 1.0F});
+            if (ImGui::Button("Play")) {
+                startPlay();
+            }
+            ImGui::PopStyleColor(3);
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!play_document);
+            const float pause_width = ImGui::CalcTextSize("Resume").x + 2.0F * ImGui::GetStyle().FramePadding.x;
+            if (ImGui::Button(play_paused ? "Resume" : "Pause", {pause_width, 0.0F})) {
+                play_paused = !play_paused;
+            }
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!play_paused);
+            if (ImGui::Button("Step")) {
+                step_requested = true;
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if (ImGui::Button("Stop")) {
+                stopPlay();
+            }
+            ImGui::EndDisabled();
+
+            ImGui::SameLine(0.0F, 20.0F);
+            ImGui::AlignTextToFramePadding();
+            if (project_build.isRunning()) {
+                ImGui::TextDisabled("%s", quit_after_build ? "Closing after build" : "Building...");
+            } else if (document && document->isRecovering()) {
+                ImGui::TextColored({0.98F, 0.54F, 0.48F, 1.0F}, "Recovery");
+            } else if (play_document) {
+                ImGui::TextColored({0.98F, 0.76F, 0.42F, 1.0F}, "%s", play_paused ? "Paused" : "Playing");
+            } else {
+                ImGui::TextDisabled("Edit Mode");
+            }
+            if (document) {
+                ImGui::SameLine(0.0F, 14.0F);
+                ImGui::Text("%s%s", document->getName().c_str(), document->isDirty() ? " *" : "");
+            }
+            if (!reload_status.empty() || !save_error.empty()) {
+                ImGui::SameLine(0.0F, 14.0F);
+                ImGui::TextColored({0.98F, 0.54F, 0.48F, 1.0F}, "%s",
+                                   reload_status.empty() ? "Save failed" : "Build / reload failed");
+                ImGui::SetItemTooltip("%s", reload_status.empty() ? save_error.c_str() : reload_status.c_str());
+            }
+        }
+        ImGui::End();
+        ImGui::PopStyleColor();
     }
 
     void build_default_layout(ImGuiID dockspace_id) {
         ImGui::DockBuilderRemoveNode(dockspace_id);
         ImGui::DockBuilderAddNode(dockspace_id, ImGuiDockNodeFlags_DockSpace);
-        ImGui::DockBuilderSetNodeSize(dockspace_id, ImGui::GetMainViewport()->Size);
+        ImGui::DockBuilderSetNodeSize(dockspace_id, ImGui::GetMainViewport()->WorkSize);
 
         ImGuiID center = dockspace_id;
-        ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.30F, nullptr, &center);
-        ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.30F, nullptr, &center);
-        ImGuiID right_bottom = ImGui::DockBuilderSplitNode(right, ImGuiDir_Down, 0.45F, nullptr, &right);
-        ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.22F, nullptr, &center);
+        ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.26F, nullptr, &center);
+        ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.23F, nullptr, &center);
+        ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.27F, nullptr, &center);
         ImGui::DockBuilderDockWindow("Hierarchy", left);
         ImGui::DockBuilderDockWindow("Inspector", right);
         ImGui::DockBuilderDockWindow("Content", bottom);
         ImGui::DockBuilderDockWindow("Console", bottom);
-        ImGui::DockBuilderDockWindow("Statistics", right_bottom);
+        ImGui::DockBuilderDockWindow("Statistics", bottom);
         ImGui::DockBuilderDockWindow("Scene", center);
         ImGui::DockBuilderFinish(dockspace_id);
     }
@@ -465,16 +543,20 @@ struct EditorShell::Impl {
             return;
         }
         if (auto *active = activeDocument()) {
+            ImGui::BeginDisabled(active->isRecovering());
             if (ImGui::Button("Create Object")) {
                 active->execute(std::make_unique<CreateObjectCommand>("Object"));
             }
             ImGui::SameLine();
             const bool has_selection = active->findSelected() != nullptr;
-            if (ImGui::Button("Delete") && has_selection) {
+            ImGui::BeginDisabled(!has_selection);
+            if (ImGui::Button("Delete")) {
                 const Guid target = active->getSelection().front();
                 active->execute(std::make_unique<DeleteObjectCommand>(target));
                 rename_target = {};
             }
+            ImGui::EndDisabled();
+            ImGui::EndDisabled();
             ImGui::Separator();
             Scene &scene = active->getScene();
             std::map<Guid, std::vector<const GameObject *>> children;
@@ -484,7 +566,11 @@ struct EditorShell::Impl {
                     children[parent ? parent->getGuid() : Guid{}].push_back(object);
                 }
             }
-            drawHierarchyChildren(*active, children, {});
+            if (children.empty()) {
+                ImGui::TextDisabled("No objects in this scene");
+            } else {
+                drawHierarchyChildren(*active, children, {});
+            }
         } else {
             ImGui::TextDisabled("No scene open");
         }
@@ -500,7 +586,8 @@ struct EditorShell::Impl {
         for (const GameObject *object : siblings->second) {
             const Guid guid = object->getGuid();
             const auto &selection = active.getSelection();
-            ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
+            ImGuiTreeNodeFlags flags =
+                ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_FramePadding;
             if (!children.contains(guid)) {
                 flags |= ImGuiTreeNodeFlags_Leaf;
             }
@@ -539,7 +626,8 @@ struct EditorShell::Impl {
             }
             const reflect::TypeInfo *nested = property.nestedType();
             if (property.container != nullptr) {
-                ImGui::LabelText(name.c_str(), "%zu item(s)", property.container->size(member));
+                drawPropertyLabel(name);
+                ImGui::TextDisabled("%zu items", property.container->size(member));
                 path.pop_back();
                 continue;
             }
@@ -548,9 +636,12 @@ struct EditorShell::Impl {
                 bool current = *static_cast<bool *>(member);
                 const bool read_only = reflect::hasFlag(property.flags, reflect::PropertyFlags::ReadOnly);
                 ImGui::BeginDisabled(read_only);
-                if (ImGui::Checkbox(name.c_str(), &current)) {
+                ImGui::PushID(name.c_str());
+                drawPropertyLabel(name);
+                if (ImGui::Checkbox("##value", &current)) {
                     push_property_command(target, object, component, path, current ? "true" : "false");
                 }
+                ImGui::PopID();
                 ImGui::EndDisabled();
                 break;
             }
@@ -559,22 +650,28 @@ struct EditorShell::Impl {
             case reflect::PropertyKind::UnsignedInteger:
             case reflect::PropertyKind::String: {
                 const std::string current = property.format_scalar ? property.format_scalar(member) : "";
+                drawPropertyLabel(name);
                 if (property.kind == reflect::PropertyKind::String ||
                     reflect::hasFlag(property.flags, reflect::PropertyFlags::ReadOnly) || !property.parse_scalar) {
-                    ImGui::LabelText(name.c_str(), "%s", current.c_str());
+                    ImGui::TextDisabled("%s", current.c_str());
+                    ImGui::SetItemTooltip("%s", current.c_str());
                     break;
                 }
                 char input[128]{};
                 current.copy(input, sizeof(input) - 1);
-                if (ImGui::InputText(name.c_str(), input, sizeof(input), ImGuiInputTextFlags_EnterReturnsTrue) &&
+                ImGui::PushID(name.c_str());
+                ImGui::SetNextItemWidth(-1.0F);
+                if (ImGui::InputText("##value", input, sizeof(input), ImGuiInputTextFlags_EnterReturnsTrue) &&
                     current != input) {
                     push_property_command(target, object, component, path, input);
                 }
+                ImGui::PopID();
                 break;
             }
             case reflect::PropertyKind::Reflected: {
                 if (nested == nullptr) {
-                    ImGui::LabelText(name.c_str(), "(unknown type)");
+                    drawPropertyLabel(name);
+                    ImGui::TextDisabled("Unknown type");
                     break;
                 }
                 if (nested->kind == reflect::TypeKind::Enum) {
@@ -589,7 +686,8 @@ struct EditorShell::Impl {
                             break;
                         }
                     }
-                    ImGui::LabelText(name.c_str(), "%s", label.c_str());
+                    drawPropertyLabel(name);
+                    ImGui::TextDisabled("%s", label.c_str());
                 } else if (nested->kind == reflect::TypeKind::Struct) {
                     if (ImGui::TreeNodeEx(name.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
                         ImGui::BeginDisabled(reflect::hasFlag(property.flags, reflect::PropertyFlags::ReadOnly));
@@ -598,7 +696,8 @@ struct EditorShell::Impl {
                         ImGui::TreePop();
                     }
                 } else {
-                    ImGui::LabelText(name.c_str(), "%s", std::string(nested->name).c_str());
+                    drawPropertyLabel(name);
+                    ImGui::TextDisabled("%s", std::string(nested->name).c_str());
                 }
                 break;
             }
@@ -616,12 +715,8 @@ struct EditorShell::Impl {
             return;
         }
         auto *active = activeDocument();
-        if (!reload_status.empty()) {
-            ImGui::TextWrapped("%s", reload_status.c_str());
-            ImGui::Separator();
-        }
         if (play_document) {
-            ImGui::TextWrapped("Runtime changes are discarded when play stops.");
+            ImGui::TextWrapped("Runtime changes apply to this play session.");
         }
         GameObject *selected = active ? active->findSelected() : nullptr;
         if (selected == nullptr) {
@@ -633,17 +728,22 @@ struct EditorShell::Impl {
         const auto selection_id = object.toString();
         ImGui::PushID(selection_id.c_str());
         sync_name_buffer(selected);
+        ImGui::TextUnformatted("Object Name");
+        ImGui::BeginDisabled(active->isRecovering());
         ImGui::SetNextItemWidth(-1.0F);
         if (ImGui::InputText("##name", rename_buffer, sizeof(rename_buffer), ImGuiInputTextFlags_EnterReturnsTrue)) {
             active->execute(std::make_unique<RenameObjectCommand>(selected->getGuid(), rename_buffer));
         }
-        ImGui::TextDisabled("Guid %s", selected->getGuid().toString().c_str());
+        ImGui::EndDisabled();
+        ImGui::TextDisabled("Object ID %.8s", selection_id.c_str());
+        ImGui::SetItemTooltip("%s", selection_id.c_str());
         if (play_document && document->getScene().findObject(selected->getGuid()) && ImGui::Button("Keep Transform")) {
             document->execute(std::make_unique<SetTransformCommand>(selected->getGuid(), selected->getTransform()));
         }
 
         Scene &scene = active->getScene();
         const ObjectHandle handle = selected->getHandle();
+        ImGui::SeparatorText("Components");
         const float footer_height = ImGui::GetFrameHeightWithSpacing();
         if (ImGui::BeginChild("Components", {0.0F, -footer_height})) {
             for (const reflect::TypeId component : scene.getComponentTypes(handle)) {
@@ -652,22 +752,20 @@ struct EditorShell::Impl {
                 if (type == nullptr || value == nullptr) {
                     continue;
                 }
-                ImGui::Separator();
-                if (ImGui::CollapsingHeader(std::string(type->name).c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+                ImGui::PushID(std::string(type->name).c_str());
+                if (ImGui::CollapsingHeader(componentLabel(*type).c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
                     std::vector<std::string> path;
                     draw_properties(*active, object, component, *type, value, path);
                 }
+                ImGui::PopID();
             }
         }
         ImGui::EndChild();
 
         std::optional<reflect::TypeId> pending_component;
         ImGui::BeginDisabled(active->isRecovering());
-        if (ImGui::Button("Add Component")) {
-            ImGui::OpenPopup("Add Component Menu");
-        }
-        ImGui::EndDisabled();
-        if (ImGui::BeginPopup("Add Component Menu")) {
+        ImGui::SetNextItemWidth(-1.0F);
+        if (ImGui::BeginCombo("##AddComponent", "Add Component", ImGuiComboFlags_HeightLarge)) {
             std::vector<const reflect::TypeInfo *> available;
             for (const auto id : scene.getRegisteredComponentTypes()) {
                 if (std::as_const(scene).findComponent(handle, id) == nullptr) {
@@ -676,15 +774,19 @@ struct EditorShell::Impl {
             }
             std::ranges::sort(available, {}, &reflect::TypeInfo::name);
             for (const auto *type : available) {
-                if (ImGui::MenuItem(std::string(type->name).c_str())) {
+                ImGui::PushID(std::string(type->name).c_str());
+                if (ImGui::Selectable(componentLabel(*type).c_str())) {
                     pending_component = type->id;
                 }
+                ImGui::SetItemTooltip("%s", std::string(type->name).c_str());
+                ImGui::PopID();
             }
             if (available.empty()) {
                 ImGui::TextDisabled("No components available");
             }
-            ImGui::EndPopup();
+            ImGui::EndCombo();
         }
+        ImGui::EndDisabled();
         ImGui::PopID();
         ImGui::End();
         if (pending_component && !active->isRecovering()) {
@@ -692,9 +794,12 @@ struct EditorShell::Impl {
         }
     }
 
-    void draw_content() {
+    void draw_content(bool focus) {
         if (!show_content) {
             return;
+        }
+        if (focus) {
+            ImGui::SetNextWindowFocus();
         }
         if (!ImGui::Begin("Content", &show_content)) {
             ImGui::End();
@@ -707,7 +812,8 @@ struct EditorShell::Impl {
             }
         }
         ImGui::SameLine();
-        ImGui::TextDisabled("%s", project_root.empty() ? "." : project_root.string().c_str());
+        ImGui::TextDisabled("Content/");
+        ImGui::SetItemTooltip("%s", (project_root / "Content").string().c_str());
         ImGui::Separator();
         const auto model_assets =
             scene_viewport ? scene_viewport->getModelAssets() : std::span<const SceneModelAsset>{};
@@ -720,13 +826,13 @@ struct EditorShell::Impl {
         for (const std::filesystem::path &scene : scenes) {
             const std::string label = scene.filename().string();
             ImGui::PushID(scene.string().c_str());
-            if (ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick)) {
-                if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                    if (auto opened = document ? document->openScene(scene) : EditorDocument::open(scene); opened) {
-                        pending = *opened;
-                    } else {
-                        log::error(k_log_category, "Open failed: {}", opened.error().message);
-                    }
+            const bool is_open = document && document->getPath().lexically_normal() == scene.lexically_normal();
+            if (ImGui::Selectable(label.c_str(), is_open, ImGuiSelectableFlags_AllowDoubleClick) &&
+                ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !is_open) {
+                if (auto opened = document ? document->openScene(scene) : EditorDocument::open(scene); opened) {
+                    pending = *opened;
+                } else {
+                    log::error(k_log_category, "Open failed: {}", opened.error().message);
                 }
             }
             if (ImGui::IsItemHovered()) {
@@ -768,7 +874,8 @@ struct EditorShell::Impl {
         if (!show_project_settings || !project || !project_draft) {
             return;
         }
-        ImGui::SetNextWindowSize(ImVec2{440.0F, 260.0F}, ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_FirstUseEver, {0.5F, 0.5F});
+        ImGui::SetNextWindowSize({540.0F, 410.0F}, ImGuiCond_FirstUseEver);
         if (ImGui::Begin("Project Settings", &show_project_settings)) {
             ImGui::TextWrapped("%s", project->getPath().string().c_str());
             auto &settings = *project_draft;
@@ -841,7 +948,7 @@ struct EditorShell::Impl {
             return;
         }
         ImGui::SetNextWindowSize(ImVec2(720.0F, 240.0F), ImGuiCond_FirstUseEver);
-        if (!ImGui::Begin("Console", &show_console)) {
+        if (!ImGui::Begin("Console", &show_console, ImGuiWindowFlags_NoFocusOnAppearing)) {
             ImGui::End();
             return;
         }
@@ -888,7 +995,7 @@ struct EditorShell::Impl {
             return;
         }
         ImGui::SetNextWindowSize(ImVec2(320.0F, 240.0F), ImGuiCond_FirstUseEver);
-        if (!ImGui::Begin("Statistics", &show_stats)) {
+        if (!ImGui::Begin("Statistics", &show_stats, ImGuiWindowFlags_NoFocusOnAppearing)) {
             ImGui::End();
             return;
         }
@@ -915,7 +1022,7 @@ struct EditorShell::Impl {
             return;
         }
         auto *active = activeDocument();
-        if (!play_document && ImGui::IsKeyPressed(ImGuiKey_S, false)) {
+        if (canSave() && ImGui::IsKeyPressed(ImGuiKey_S, false)) {
             saveDocument();
         }
         if (ImGui::IsKeyPressed(ImGuiKey_Z, false) && active->undo()) {
@@ -927,22 +1034,27 @@ struct EditorShell::Impl {
     }
 
     void draw_frame(const EditorShellStatus &status, double now) {
-        ImGuiViewport *viewport = ImGui::GetMainViewport();
-        const ImGuiID dockspace_id = ImGui::DockSpaceOverViewport(0, viewport, ImGuiDockNodeFlags_PassthruCentralNode);
-        if (!layout_initialized) {
-            const auto *node = ImGui::DockBuilderGetNode(dockspace_id);
-            if (node == nullptr || !node->IsSplitNode()) {
-                build_default_layout(dockspace_id);
-            }
-            layout_initialized = true;
-        }
         if (now >= next_scan) {
             rescan_content();
             next_scan = now + 2.0;
         }
         pollBuild();
         handleShortcuts();
-        draw_menu_bar();
+        ImGuiViewport *viewport = ImGui::GetMainViewport();
+        drawMenuBar();
+        drawToolbar(viewport);
+        const ImGuiID dockspace_id = ImGui::DockSpaceOverViewport(0, viewport, ImGuiDockNodeFlags_PassthruCentralNode);
+        bool focus_content = false;
+        if (reset_layout || !layout_initialized) {
+            const auto *node = ImGui::DockBuilderGetNode(dockspace_id);
+            if (reset_layout || node == nullptr || !node->IsSplitNode()) {
+                show_hierarchy = show_inspector = show_viewport = show_content = show_console = show_stats = true;
+                build_default_layout(dockspace_id);
+                focus_content = true;
+            }
+            layout_initialized = true;
+            reset_layout = false;
+        }
         tickPlay(status.frame_time_ms * 0.001F);
         draw_hierarchy();
         draw_inspector();
@@ -957,7 +1069,7 @@ struct EditorShell::Impl {
             }
             ImGui::End();
         }
-        draw_content();
+        draw_content(focus_content);
         drawProjectSettings();
         draw_console();
         draw_statistics(status);

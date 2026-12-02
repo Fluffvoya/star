@@ -24,6 +24,64 @@ namespace {
 
 const LogCategory k_log_category("EditorUI", LogLevel::Info);
 
+void applyEditorStyle() {
+    ImGui::StyleColorsDark();
+    ImGuiStyle &style = ImGui::GetStyle();
+    style.WindowPadding = {12.0F, 10.0F};
+    style.FramePadding = {8.0F, 5.0F};
+    style.ItemSpacing = {8.0F, 6.0F};
+    style.ItemInnerSpacing = {6.0F, 5.0F};
+    style.CellPadding = {8.0F, 4.0F};
+    style.IndentSpacing = 17.0F;
+    style.WindowRounding = 6.0F;
+    style.ChildRounding = 4.0F;
+    style.PopupRounding = 6.0F;
+    style.FrameRounding = 4.0F;
+    style.ScrollbarRounding = 5.0F;
+    style.GrabRounding = 4.0F;
+    style.TabRounding = 4.0F;
+    style.TabBarBorderSize = 1.0F;
+    style.TabBarOverlineSize = 2.0F;
+
+    const ImVec4 canvas{0.07F, 0.09F, 0.12F, 1.0F};
+    const ImVec4 panel{0.10F, 0.13F, 0.17F, 1.0F};
+    const ImVec4 surface{0.15F, 0.19F, 0.24F, 1.0F};
+    const ImVec4 raised{0.20F, 0.25F, 0.32F, 1.0F};
+    const ImVec4 selected{0.17F, 0.30F, 0.43F, 1.0F};
+    const ImVec4 accent{0.36F, 0.73F, 0.96F, 1.0F};
+    auto &colors = style.Colors;
+    colors[ImGuiCol_Text] = {0.90F, 0.93F, 0.96F, 1.0F};
+    colors[ImGuiCol_TextDisabled] = {0.58F, 0.65F, 0.73F, 1.0F};
+    colors[ImGuiCol_WindowBg] = panel;
+    colors[ImGuiCol_PopupBg] = surface;
+    colors[ImGuiCol_Border] = surface;
+    colors[ImGuiCol_MenuBarBg] = canvas;
+    colors[ImGuiCol_TitleBg] = canvas;
+    colors[ImGuiCol_TitleBgActive] = panel;
+    colors[ImGuiCol_TitleBgCollapsed] = canvas;
+    colors[ImGuiCol_FrameBg] = canvas;
+    colors[ImGuiCol_FrameBgHovered] = raised;
+    colors[ImGuiCol_FrameBgActive] = selected;
+    colors[ImGuiCol_Button] = surface;
+    colors[ImGuiCol_ButtonHovered] = raised;
+    colors[ImGuiCol_ButtonActive] = selected;
+    colors[ImGuiCol_Header] = selected;
+    colors[ImGuiCol_HeaderHovered] = raised;
+    colors[ImGuiCol_HeaderActive] = selected;
+    colors[ImGuiCol_Tab] = canvas;
+    colors[ImGuiCol_TabHovered] = raised;
+    colors[ImGuiCol_TabSelected] = panel;
+    colors[ImGuiCol_TabSelectedOverline] = accent;
+    colors[ImGuiCol_TabDimmed] = canvas;
+    colors[ImGuiCol_TabDimmedSelected] = panel;
+    colors[ImGuiCol_TabDimmedSelectedOverline] = raised;
+    colors[ImGuiCol_DockingEmptyBg] = canvas;
+    colors[ImGuiCol_DockingPreview] = {accent.x, accent.y, accent.z, 0.55F};
+    colors[ImGuiCol_Separator] = raised;
+    colors[ImGuiCol_CheckMark] = accent;
+    colors[ImGuiCol_NavCursor] = accent;
+}
+
 struct UiVertex {
     float position[2];
     float uv[2];
@@ -356,7 +414,7 @@ std::expected<std::unique_ptr<ImGuiLayer>, UiError> ImGuiLayer::create(const ImG
     } else {
         io.IniFilename = nullptr;
     }
-    ImGui::StyleColorsDark();
+    applyEditorStyle();
 
     const std::string font_path = locate_cjk_font();
     if (!font_path.empty()) {

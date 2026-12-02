@@ -400,11 +400,13 @@ void SceneViewport::draw(EditorDocument &document, float delta_seconds, bool gam
             break;
         }
         if (!m_game_camera) {
-            ImGui::TextDisabled("No active game camera. Use Play > Simulation Camera to inspect the scene.");
+            ImGui::TextWrapped("No active game camera. Use Play > Simulation Camera to inspect the scene.");
             return;
         }
         ImGui::TextDisabled("Game Camera");
     } else {
+        constexpr float projection_width = 124.0F;
+        const float content_right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
         if (!scene.getWorld().isPlaying()) {
             constexpr const char *operations[] = {"Move (W)", "Rotate (E)", "Scale (R)"};
             ImGui::BeginDisabled(m_drag.has_value());
@@ -415,10 +417,22 @@ void SceneViewport::draw(EditorDocument &document, float delta_seconds, bool gam
             ImGui::SameLine();
             ImGui::Checkbox("Snap", &m_snap_gizmo);
             ImGui::EndDisabled();
+            if (content_right - ImGui::GetItemRectMax().x >= projection_width + ImGui::GetStyle().ItemSpacing.x) {
+                ImGui::SameLine();
+            }
         }
-        ImGui::Checkbox("Orthographic", &m_orthographic);
-        ImGui::SameLine();
-        ImGui::TextDisabled("RMB + WASD to fly  |  F to focus");
+        const char *projection = m_orthographic ? "Orthographic" : "Perspective";
+        ImGui::SetNextItemWidth(projection_width);
+        if (ImGui::BeginCombo("##projection", projection)) {
+            if (ImGui::Selectable("Perspective", !m_orthographic)) {
+                m_orthographic = false;
+            }
+            if (ImGui::Selectable("Orthographic", m_orthographic)) {
+                m_orthographic = true;
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SetItemTooltip("Editor camera\nRight mouse + WASD to fly\nF to focus selection");
     }
     const ImVec2 size = ImGui::GetContentRegionAvail();
     if (size.x < 2.0F || size.y < 2.0F ||
