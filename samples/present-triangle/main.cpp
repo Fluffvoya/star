@@ -72,6 +72,7 @@ int main(int argc, char **argv) {
         .title = "Star Present Triangle",
         .width = 1280,
         .height = 720,
+        .vulkan = true,
     });
     if (!window) {
         star::log::warning(k_log_category, "Window creation failed: {}", window.error().message);
