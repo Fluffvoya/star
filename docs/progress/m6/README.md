@@ -9,3 +9,4 @@ M6 的交付要求见[实现方案 §20](../../architecture/implementation-plan.
 | 03 音频设备与播放基础 | [Windows x64 MinGW 验证记录](03-audio-playback.md) |
 | 04 Box2D 世界与刚体 | [Windows x64 MinGW 验证记录](04-box2d-world.md) |
 | 05 Jolt 世界与刚体 | [Windows x64 MinGW 验证记录](05-jolt-world.md) |
+| 06 3D 角色与关节 | [Windows x64 MinGW 验证记录](06-character-joints.md) |

@@ -15,9 +15,13 @@ namespace star::physics3d {
 
 namespace detail {
 struct Body;
-}
+struct Character;
+struct Joint;
+} // namespace detail
 
 using BodyHandle = SlotMap<std::unique_ptr<detail::Body>>::Handle;
+using CharacterHandle = SlotMap<std::unique_ptr<detail::Character>>::Handle;
+using JointHandle = SlotMap<std::unique_ptr<detail::Joint>>::Handle;
 
 enum class Error : std::uint8_t { InvalidArgument, AllocationFailed, BackendFailure };
 enum class MotionType : std::uint8_t { Static, Kinematic, Dynamic };
@@ -78,6 +82,45 @@ struct RayHit {
     float fraction = 0.0F;
 };
 
+struct CharacterDescriptor {
+    // The character position is the bottom of its capsule in a Y-up world.
+    math::Vec3 position;
+    float radius = 0.35F;
+    float half_height = 0.55F;
+    float mass = 70.0F;
+    float push_strength = 100.0F;
+    float max_slope = 50.0F * math::pi / 180.0F;
+    float step_height = 0.4F;
+    float stick_distance = 0.5F;
+};
+
+struct CharacterState {
+    math::Vec3 position;
+    math::Vec3 velocity;
+    bool grounded = false;
+};
+
+struct FixedJoint {};
+
+struct DistanceJoint {
+    math::Vec3 first_anchor;
+    math::Vec3 second_anchor;
+    float min_distance = 0.0F;
+    float max_distance = 1.0F;
+};
+
+struct HingeJoint {
+    math::Vec3 anchor;
+    math::Vec3 axis{0.0F, 1.0F, 0.0F};
+};
+
+struct JointDescriptor {
+    BodyHandle first;
+    BodyHandle second;
+    // Anchors and axes use world space at creation.
+    std::variant<FixedJoint, DistanceJoint, HingeJoint> constraint;
+};
+
 class STAR_PHYSICS_API PhysicsScene final {
   public:
     static constexpr float fixed_step = 1.0F / 60.0F;
@@ -93,6 +136,15 @@ class STAR_PHYSICS_API PhysicsScene final {
     [[nodiscard]] std::optional<BodyState> readBody(BodyHandle body) const;
     [[nodiscard]] bool setVelocity(BodyHandle body, math::Vec3 velocity);
     [[nodiscard]] bool applyImpulse(BodyHandle body, math::Vec3 impulse);
+
+    [[nodiscard]] std::expected<CharacterHandle, Error> createCharacter(const CharacterDescriptor &descriptor);
+    [[nodiscard]] bool destroyCharacter(CharacterHandle character);
+    [[nodiscard]] std::optional<CharacterState> readCharacter(CharacterHandle character) const;
+    // Horizontal velocity uses X and Z. A positive jump speed is consumed on the next step.
+    [[nodiscard]] bool moveCharacter(CharacterHandle character, math::Vec2 velocity, float jump_speed = 0.0F);
+
+    [[nodiscard]] std::expected<JointHandle, Error> createJoint(const JointDescriptor &descriptor);
+    [[nodiscard]] bool destroyJoint(JointHandle joint);
 
     // Events are borrowed until the next step or destruction of the scene.
     [[nodiscard]] std::expected<std::span<const ContactEvent>, Error> step();

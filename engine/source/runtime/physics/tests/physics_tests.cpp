@@ -193,4 +193,100 @@ STAR_TEST(physics3dQueriesPrimitiveShapesAndCleansMultipleWorlds) {
     STAR_CHECK(other->step());
 }
 
+STAR_TEST(physics3dCharacterWalksPushesAndJumps) {
+    auto scene = p3::PhysicsScene::create();
+    STAR_CHECK(scene);
+    p3::BodyDescriptor floor;
+    floor.collider = p3::BoxCollider{{20.0F, 0.5F, 4.0F}};
+    floor.position = {0.0F, -0.5F, 0.0F};
+    STAR_CHECK(scene->createBody(floor));
+
+    p3::BodyDescriptor box;
+    box.motion = p3::MotionType::Dynamic;
+    box.position = {2.0F, 0.52F, 0.0F};
+    box.mass = 5.0F;
+    const auto crate = scene->createBody(box);
+    STAR_CHECK(crate);
+
+    p3::CharacterDescriptor descriptor;
+    descriptor.position = {0.0F, 0.2F, 0.0F};
+    descriptor.push_strength = 500.0F;
+    const auto player = scene->createCharacter(descriptor);
+    STAR_CHECK(player);
+    for (int step = 0; step < 30; ++step) {
+        STAR_CHECK(scene->step());
+    }
+    const auto grounded = scene->readCharacter(*player);
+    STAR_CHECK(grounded && grounded->grounded);
+    STAR_CHECK(scene->moveCharacter(*player, {3.0F, 0.0F}));
+    for (int step = 0; step < 90; ++step) {
+        STAR_CHECK(scene->step());
+    }
+    const auto pushed = scene->readBody(*crate);
+    const auto walked = scene->readCharacter(*player);
+    STAR_CHECK(pushed && pushed->position.x > 2.5F);
+    STAR_CHECK(walked && walked->grounded && walked->position.x > 1.5F);
+
+    STAR_CHECK(scene->moveCharacter(*player, {}, 5.0F));
+    for (int step = 0; step < 8; ++step) {
+        STAR_CHECK(scene->step());
+    }
+    const auto jumped = scene->readCharacter(*player);
+    STAR_CHECK(jumped && !jumped->grounded && jumped->position.y > walked->position.y + 0.3F);
+    STAR_CHECK(scene->destroyCharacter(*player) && !scene->readCharacter(*player));
+    STAR_CHECK(!scene->moveCharacter(*player, {}));
+}
+
+STAR_TEST(physics3dJointsConstrainBodiesAndExpireWithTheirBodies) {
+    auto scene = p3::PhysicsScene::create();
+    STAR_CHECK(scene);
+    p3::BodyDescriptor descriptor;
+    descriptor.position = {0.0F, 5.0F, 0.0F};
+    const auto first = scene->createBody(descriptor);
+    descriptor.motion = p3::MotionType::Dynamic;
+    descriptor.position = {0.0F, 3.0F, 0.0F};
+    const auto second = scene->createBody(descriptor);
+    STAR_CHECK(first && second);
+    const auto fixed = scene->createJoint({*first, *second, p3::FixedJoint{}});
+    STAR_CHECK(fixed);
+
+    descriptor.motion = p3::MotionType::Static;
+    descriptor.position = {4.0F, 5.0F, 0.0F};
+    const auto pin = scene->createBody(descriptor);
+    descriptor.motion = p3::MotionType::Dynamic;
+    descriptor.position = {4.0F, 3.0F, 0.0F};
+    const auto pendulum = scene->createBody(descriptor);
+    STAR_CHECK(pin && pendulum);
+    const auto hinge = scene->createJoint({*pin, *pendulum, p3::HingeJoint{{4.0F, 4.0F, 0.0F}, {0.0F, 0.0F, 1.0F}}});
+    STAR_CHECK(hinge);
+
+    descriptor.motion = p3::MotionType::Static;
+    descriptor.position = {8.0F, 5.0F, 0.0F};
+    const auto anchor = scene->createBody(descriptor);
+    descriptor.motion = p3::MotionType::Dynamic;
+    descriptor.position.y = 3.0F;
+    const auto weight = scene->createBody(descriptor);
+    STAR_CHECK(anchor && weight);
+    const auto tether =
+        scene->createJoint({*anchor, *weight, p3::DistanceJoint{{8.0F, 5.0F, 0.0F}, descriptor.position, 1.0F, 2.0F}});
+    STAR_CHECK(tether);
+    STAR_CHECK(!scene->createJoint({*pin, *pin, p3::FixedJoint{}}));
+
+    for (int step = 0; step < 60; ++step) {
+        STAR_CHECK(scene->step());
+    }
+    for (const auto body : {*second, *pendulum, *weight}) {
+        const auto state = scene->readBody(body);
+        STAR_CHECK(state && std::abs(state->position.y - 3.0F) < 0.05F);
+    }
+    STAR_CHECK(scene->destroyBody(*first) && !scene->destroyJoint(*fixed));
+    STAR_CHECK(scene->destroyJoint(*hinge));
+    STAR_CHECK(scene->applyImpulse(*second, {0.0F, -1.0F, 0.0F}));
+    for (int step = 0; step < 20; ++step) {
+        STAR_CHECK(scene->step());
+    }
+    const auto falling = scene->readBody(*second);
+    STAR_CHECK(falling && falling->position.y < 2.5F);
+}
+
 } // namespace
