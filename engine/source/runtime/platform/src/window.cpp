@@ -4,10 +4,23 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <map>
 #include <utility>
 #include <vector>
 
 namespace star {
+namespace {
+
+static_assert(static_cast<int>(GamepadAxis::LeftX) == SDL_GAMEPAD_AXIS_LEFTX);
+static_assert(static_cast<int>(GamepadAxis::RightTrigger) == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
+static_assert(static_cast<int>(GamepadAxis::Count) <= SDL_GAMEPAD_AXIS_COUNT);
+static_assert(static_cast<int>(GamepadButton::South) == SDL_GAMEPAD_BUTTON_SOUTH);
+static_assert(static_cast<int>(GamepadButton::DpadRight) == SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+static_assert(static_cast<int>(GamepadButton::Count) <= SDL_GAMEPAD_BUTTON_COUNT);
+
+float normalizeGamepadAxis(std::int16_t value) { return static_cast<float>(value) / (value < 0 ? 32768.0F : 32767.0F); }
+
+} // namespace
 
 struct Window::Impl final {
     SDL_Window *handle = nullptr;
@@ -17,8 +30,74 @@ struct Window::Impl final {
     std::int32_t height = 0;
     bool should_close = false;
     std::vector<WindowEvent> events;
+    bool gamepads_initialized = false;
+    bool scan_gamepads = false;
+    std::map<SDL_JoystickID, std::unique_ptr<SDL_Gamepad, decltype(&SDL_CloseGamepad)>> gamepads;
+
+    void openGamepad(SDL_JoystickID device_id) {
+        if (gamepads.contains(device_id)) {
+            return;
+        }
+        std::unique_ptr<SDL_Gamepad, decltype(&SDL_CloseGamepad)> gamepad(SDL_OpenGamepad(device_id), SDL_CloseGamepad);
+        if (!gamepad) {
+            return;
+        }
+        events.push_back({.type = WindowEventType::GamepadAdded, .device_id = device_id});
+        for (std::uint32_t axis = 0; axis < static_cast<std::uint32_t>(GamepadAxis::Count); ++axis) {
+            const auto value = SDL_GetGamepadAxis(gamepad.get(), static_cast<SDL_GamepadAxis>(axis));
+            if (value != 0) {
+                events.push_back({.type = WindowEventType::GamepadAxisMotion,
+                                  .code = axis,
+                                  .x = normalizeGamepadAxis(value),
+                                  .device_id = device_id});
+            }
+        }
+        for (std::uint32_t button = 0; button < static_cast<std::uint32_t>(GamepadButton::Count); ++button) {
+            if (SDL_GetGamepadButton(gamepad.get(), static_cast<SDL_GamepadButton>(button))) {
+                events.push_back({.type = WindowEventType::GamepadButtonDown, .code = button, .device_id = device_id});
+            }
+        }
+        gamepads.emplace(device_id, std::move(gamepad));
+    }
+
+    void pollGamepadEvent(const SDL_Event &event) {
+        switch (event.type) {
+        case SDL_EVENT_GAMEPAD_ADDED:
+            openGamepad(event.gdevice.which);
+            break;
+        case SDL_EVENT_GAMEPAD_REMOVED:
+            if (gamepads.erase(event.gdevice.which) != 0) {
+                events.push_back({.type = WindowEventType::GamepadRemoved, .device_id = event.gdevice.which});
+            }
+            break;
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        case SDL_EVENT_GAMEPAD_BUTTON_UP:
+            if (gamepads.contains(event.gbutton.which)) {
+                events.push_back({.type = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN
+                                              ? WindowEventType::GamepadButtonDown
+                                              : WindowEventType::GamepadButtonUp,
+                                  .code = event.gbutton.button,
+                                  .device_id = event.gbutton.which});
+            }
+            break;
+        case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+            if (gamepads.contains(event.gaxis.which)) {
+                events.push_back({.type = WindowEventType::GamepadAxisMotion,
+                                  .code = event.gaxis.axis,
+                                  .x = normalizeGamepadAxis(event.gaxis.value),
+                                  .device_id = event.gaxis.which});
+            }
+            break;
+        default:
+            break;
+        }
+    }
 
     ~Impl() {
+        gamepads.clear();
+        if (gamepads_initialized) {
+            SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+        }
         if (handle != nullptr) {
             SDL_DestroyWindow(handle);
         }
@@ -41,11 +120,21 @@ std::span<const WindowEvent> Window::pollEvents(NativeEventObserver observer, vo
     }
 
     m_implementation->events.clear();
+    if (std::exchange(m_implementation->scan_gamepads, false)) {
+        int count = 0;
+        std::unique_ptr<SDL_JoystickID, decltype(&SDL_free)> devices(SDL_GetGamepads(&count), SDL_free);
+        for (int index = 0; devices && index < count; ++index) {
+            m_implementation->openGamepad(devices.get()[index]);
+        }
+    }
 
     SDL_Event event{};
     while (SDL_PollEvent(&event)) {
         if (observer) {
             observer(&event, context);
+        }
+        if (m_implementation->gamepads_initialized) {
+            m_implementation->pollGamepadEvent(event);
         }
         if (event.type == SDL_EVENT_QUIT) {
             m_implementation->should_close = true;
@@ -211,6 +300,13 @@ std::expected<std::unique_ptr<Window>, PlatformError> createWindow(const WindowD
     }
 
     implementation->id = SDL_GetWindowID(implementation->handle);
+    if (descriptor.gamepads) {
+        if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
+            return std::unexpected(PlatformError{SDL_GetError()});
+        }
+        implementation->gamepads_initialized = true;
+        implementation->scan_gamepads = true;
+    }
     return std::make_unique<Window>(Window(std::move(implementation)));
 }
 

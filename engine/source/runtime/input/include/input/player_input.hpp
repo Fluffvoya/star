@@ -8,7 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <set>
+#include <map>
 #include <span>
 #include <string>
 #include <string_view>
@@ -16,12 +16,20 @@
 
 namespace star::input {
 
-enum class ControlType : std::uint8_t { Key, MouseButton };
+enum class ControlType : std::uint8_t { Key, MouseButton, GamepadButton, GamepadAxis };
 
 struct Control {
     ControlType type = ControlType::Key;
-    // Platform keyboard scancode or mouse button code.
+    // Platform keyboard scancode, mouse button, gamepad button, or gamepad axis code.
     std::uint32_t code = 0;
+
+    [[nodiscard]] static constexpr Control gamepadButton(GamepadButton button) {
+        return {ControlType::GamepadButton, static_cast<std::uint32_t>(button)};
+    }
+
+    [[nodiscard]] static constexpr Control gamepadAxis(GamepadAxis axis) {
+        return {ControlType::GamepadAxis, static_cast<std::uint32_t>(axis)};
+    }
 
     friend auto operator<=>(const Control &, const Control &) = default;
 };
@@ -31,6 +39,7 @@ enum class ActionType : std::uint8_t { Button, Axis1D, Axis2D };
 struct Binding {
     Control control;
     math::Vec2 contribution{1.0F, 0.0F};
+    float dead_zone = 0.0F;
 };
 
 struct Action {
@@ -62,6 +71,10 @@ class STAR_INPUT_API PlayerInput {
     // Configuration changes take effect at the next update.
     [[nodiscard]] bool setEnabled(std::string_view map, bool enabled);
     [[nodiscard]] bool rebind(std::string_view map, std::string_view action, std::size_t index, Control control);
+    // Desktop input is enabled by default. Assign gamepads by their GamepadAdded event's instance ID.
+    void setDesktopEnabled(bool enabled);
+    [[nodiscard]] bool assignGamepad(std::uint32_t device_id);
+    void unassignGamepad(std::uint32_t device_id);
     [[nodiscard]] ActionState read(std::string_view map, std::string_view action) const;
 
   private:
@@ -71,10 +84,13 @@ class STAR_INPUT_API PlayerInput {
     };
 
     PlayerInput() = default;
+    bool updateControl(std::uint32_t device_id, Control control, float value);
+    [[nodiscard]] float readControl(Control control) const;
     void evaluate();
 
     std::vector<MapState> m_maps;
-    std::set<Control> m_held_controls;
+    // Device zero represents the keyboard and mouse for this window.
+    std::map<std::uint32_t, std::map<Control, float>> m_devices{{0, {}}};
 };
 
 } // namespace star::input

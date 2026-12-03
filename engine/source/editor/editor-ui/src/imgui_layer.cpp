@@ -595,6 +595,12 @@ void ImGuiLayer::processEvent(const WindowEvent &event) {
         break;
     case WindowEventType::CloseRequested:
     case WindowEventType::Resized:
+    case WindowEventType::FocusLost:
+    case WindowEventType::GamepadAdded:
+    case WindowEventType::GamepadRemoved:
+    case WindowEventType::GamepadButtonDown:
+    case WindowEventType::GamepadButtonUp:
+    case WindowEventType::GamepadAxisMotion:
         break;
     }
 }
