@@ -21,6 +21,7 @@ foreach(module IN ITEMS Core Reflection Serialization Scene RHI Jobs Platform In
         list(APPEND test_source "${module_source_dir}/tests/derived_data_cache_tests.cpp")
         list(APPEND test_source "${module_source_dir}/tests/texture_importer_tests.cpp")
         list(APPEND test_source "${module_source_dir}/tests/model_importer_tests.cpp")
+        list(APPEND test_source "${module_source_dir}/tests/convex_decomposition_tests.cpp")
     elseif(module MATCHES "^(Serialization|Scene|Input|Audio|Physics|Asset|Renderer|EditorCore)$")
         set(test_source "${module_source_dir}/tests/${module_slug}_tests.cpp")
     else()

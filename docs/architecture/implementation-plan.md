@@ -108,6 +108,7 @@ Star Engine 是一个用 C++23 编写的通用游戏引擎，3D 和 2D 游戏都
 | 游戏代码迭代 | 游戏模块编译为动态库，编辑器内热重载；失败恢复旧模块和未保存编辑状态 | [决定] |
 | 编辑期数据兼容 | 未识别的数据可往返保留；Cook 拒绝无法处理的可达内容 | [决定] |
 | 3D 物理 | Jolt Physics | [决定] |
+| 编辑器凸分解 | CoACD，后端经统一接口接入 | [决定] |
 | 2D 物理 | Box2D v3 | [决定] |
 | 音频 | miniaudio | [决定] |
 | 编辑期资产格式 | YAML 文本（rapidyaml 解析） | [决定] |
@@ -1276,7 +1277,7 @@ public:
    - 生成 LOD（`meshopt_simplify`，默认 4 级，屏幕尺寸阈值可配置）
    - 可选：生成 meshlet（`meshopt_buildMeshlets`），供 mesh shader 或 GPU 剔除使用
    - 计算包围盒和包围球
-   - 可选：生成物理碰撞体（凸包分解用 V-HACD 或 CoACD，三角网格碰撞直接用渲染网格的低 LOD）
+   - 可选：生成物理碰撞体。凸包分解由资产管线经统一接口调用 CoACD，参数和后端版本参与 DDC 缓存键。失败保留已有有效产物并报告阶段错误。三角网格碰撞直接用渲染网格的低 LOD。
 3. 顶点格式：位置 float3；法线和切线用八面体编码压缩；UV half2（超出范围时用 float2）；蒙皮权重 4 个骨骼（uint8 索引 + unorm8 权重），超过 4 个时保留最大的 4 个并重新归一化。
 
 ### 10.8 烘焙（Cook）
@@ -2163,6 +2164,7 @@ M0 提供同名的配置、构建与测试预设。例如在 Linux 主机依次�
 ### M6 物理、音频、输入、2D
 
 - Jolt 集成（刚体、碰撞体、角色控制器、关节、查询、事件）、Box2D v3 集成。
+- 编辑器使用 CoACD 凸分解，验证闭合网格、参数变更、结果缓存以及失败处理。
 - miniaudio 集成（组件、总线、流式播放）。
 - 输入动作映射。
 - 2D 管线：精灵批处理、图集、瓦片地图（含编辑器）、2D 物理组件。
@@ -2272,7 +2274,7 @@ M7 可从 M4 后期开始推进，并且必须在 M9 三平台发包验收前完
 | HarfBuzz | 文字排版 | MIT | SYSTEM_THEN_VCPKG | |
 | msdfgen | MSDF 生成 | MIT | VCPKG_ONLY | |
 | Yoga | Flexbox 布局 | MIT | VCPKG_ONLY | |
-| V-HACD 或 CoACD | 凸分解 | BSD-3 / MIT | VCPKG_ONLY | 仅编辑器，M6 时二选一 |
+| CoACD 与 CDT | 凸分解与约束三角剖分 | MIT / MPL-2.0 | VCPKG_ONLY | 仅编辑器，使用固定版本 overlay port，参见 ADR-0020 |
 | doctest | 单元测试 | MIT | SYSTEM_THEN_VCPKG | |
 
 许可证要求：发布的游戏需要附带所有运行时库的许可证文本（打包流程自动收集到 `ThirdPartyLicenses.txt`）。本表中没有 GPL/LGPL 的运行时依赖；新增依赖时必须保持这一点，或者经 ADR 批准。
@@ -2327,3 +2329,4 @@ M7 可从 M4 后期开始推进，并且必须在 M9 三平台发包验收前完
 | [ADR-0017](../adr/0017-build-artifacts.md) | 构建产物形态 | 独立构建目录：开发版动态库，发布版静态单体 | 热重载需要动态库；发布版需要性能和可移植性 |
 | [ADR-0018](../adr/0018-implementation-baseline.md) | 实施基线补充 | 三平台本地验收、Ninja、工程风格、私有 ECS、无损编辑及热重载回滚 | 单人维护，保证兼容性与编辑数据安全 |
 | [ADR-0019](../adr/0019-renderer-vulkan-boundary.md) | 渲染器与 RHI 的边界（提议） | M4 允许 Renderer 实现单元直接调用 Vulkan；M5 的 ImGui 后端前补齐 RHI 或另立后端化决定 | 先验证渲染与贴图管线，同时记录偏差与退出条件 |
+| [ADR-0020](../adr/0020-convex-decomposition.md) | 编辑器凸分解 | CoACD 默认后端，统一接口、参数化 DDC 和可恢复失败 | 场景和运行时消费凸包数据，保留后端替换能力 |

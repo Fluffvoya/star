@@ -1,4 +1,5 @@
 {
+  "overlay-ports": ["cmake/vcpkg-ports"],
   "default-registry": {
     "kind": "builtin",
     "baseline": "d5ec528843d29e3a52d745a64b469f810b2cedbf"

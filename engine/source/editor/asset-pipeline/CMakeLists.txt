@@ -1,5 +1,6 @@
 star_add_module(AssetPipeline asset-pipeline
     include/asset-pipeline/asset_database.hpp
+    include/asset-pipeline/convex_decomposition.hpp
     include/asset-pipeline/derived_data_cache.hpp
     include/asset-pipeline/texture_importer.hpp
     include/asset-pipeline/texture_compress.hpp
@@ -7,6 +8,7 @@ star_add_module(AssetPipeline asset-pipeline
     include/asset-pipeline/model_importer.hpp
     include/asset-pipeline/cached_model_import.hpp
     src/asset_database.cpp
+    src/convex_decomposition.cpp
     src/derived_data_cache.cpp
     src/texture_importer.cpp
     src/texture_compress.cpp
@@ -17,6 +19,11 @@ star_add_module(AssetPipeline asset-pipeline
 )
 
 target_link_libraries(StarAssetPipeline PUBLIC Star::Core Star::Serialization Star::Asset)
+if(STAR_BUILD_COACD)
+    find_package(CoACD CONFIG REQUIRED)
+    target_compile_definitions(StarAssetPipeline PRIVATE STAR_WITH_COACD=1)
+    target_link_libraries(StarAssetPipeline PRIVATE CoACD::coacd)
+endif()
 target_include_directories(StarAssetPipeline SYSTEM PRIVATE "${PROJECT_SOURCE_DIR}/engine/source/third-party/stb")
 
 find_package(xxHash 0.8 CONFIG QUIET)
