@@ -77,6 +77,11 @@ endif()
 target_sources(StarAssetTests PRIVATE "${PROJECT_SOURCE_DIR}/engine/source/runtime/asset/tests/material_tests.cpp")
 target_sources(StarRendererTests PRIVATE "${PROJECT_SOURCE_DIR}/engine/source/runtime/renderer/tests/sprite_tests.cpp")
 
+if(TARGET StarPlatformer)
+    add_test(NAME platformer-verify COMMAND StarPlatformer --verify)
+    set_tests_properties(platformer-verify PROPERTIES TIMEOUT 30)
+endif()
+
 if(TARGET StarSpriteShaders)
     get_target_property(sprite_shaders StarSpriteShaders STAR_SPRITE_SPIRV)
     add_executable(StarSpriteVulkanSmoke sprite_vulkan_smoke.cpp)

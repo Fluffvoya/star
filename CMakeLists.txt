@@ -132,6 +132,7 @@ if(STAR_BUILD_SAMPLES)
     add_subdirectory(samples/vulkan-forward)
     add_subdirectory(samples/scene-forward)
     add_subdirectory(samples/present-triangle)
+    add_subdirectory(samples/platformer)
 endif()
 
 if(STAR_BUILD_TESTS AND BUILD_TESTING)
