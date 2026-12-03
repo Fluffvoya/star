@@ -54,6 +54,47 @@ struct Light {
     float range = 10.0F;
 };
 
+enum class RigidBodyMotion : std::uint8_t { Static, Kinematic, Dynamic };
+
+struct RigidBody2D {
+    RigidBodyMotion motion = RigidBodyMotion::Static;
+    float density = 1.0F;
+    float linear_damping = 0.0F;
+    float gravity_scale = 1.0F;
+    bool fixed_rotation = false;
+    bool continuous = false;
+    friend bool operator==(const RigidBody2D &, const RigidBody2D &) = default;
+};
+
+struct BoxCollider2D {
+    math::Vec2 half_extents{0.5F, 0.5F};
+    math::Vec2 offset;
+    float angle = 0.0F;
+    friend bool operator==(const BoxCollider2D &, const BoxCollider2D &) = default;
+};
+
+struct CircleCollider2D {
+    float radius = 0.5F;
+    math::Vec2 offset;
+    friend bool operator==(const CircleCollider2D &, const CircleCollider2D &) = default;
+};
+
+struct AudioSource {
+    Guid clip;
+    float gain = 1.0F;
+    float pitch = 1.0F;
+    float min_distance = 1.0F;
+    float max_distance = 100.0F;
+    bool play_on_start = false;
+    bool spatial = false;
+    bool stream = false;
+    bool loop = false;
+};
+
+struct AudioListener {
+    bool enabled = true;
+};
+
 template <> struct ComponentTraits<Transform> {
     static constexpr auto name = "star::Transform";
 };
@@ -65,6 +106,21 @@ template <> struct ComponentTraits<MeshRenderer> {
 };
 template <> struct ComponentTraits<Light> {
     static constexpr auto name = "star::Light";
+};
+template <> struct ComponentTraits<RigidBody2D> {
+    static constexpr auto name = "star::RigidBody2D";
+};
+template <> struct ComponentTraits<BoxCollider2D> {
+    static constexpr auto name = "star::BoxCollider2D";
+};
+template <> struct ComponentTraits<CircleCollider2D> {
+    static constexpr auto name = "star::CircleCollider2D";
+};
+template <> struct ComponentTraits<AudioSource> {
+    static constexpr auto name = "star::AudioSource";
+};
+template <> struct ComponentTraits<AudioListener> {
+    static constexpr auto name = "star::AudioListener";
 };
 
 } // namespace star

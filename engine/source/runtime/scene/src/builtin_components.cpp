@@ -38,11 +38,65 @@ std::span<const reflect::TypeInfo> builtinComponents() noexcept {
         makeProperty<Light, float, &Light::intensity>("intensity"),
         makeProperty<Light, float, &Light::range>("range"),
     };
+    static constexpr std::array motions{
+        reflect::EnumEntry{"Static", std::uint64_t(RigidBodyMotion::Static)},
+        reflect::EnumEntry{"Kinematic", std::uint64_t(RigidBodyMotion::Kinematic)},
+        reflect::EnumEntry{"Dynamic", std::uint64_t(RigidBodyMotion::Dynamic)},
+    };
+    static const reflect::TypeInfo motion_type{.id = reflect::makeTypeId("star::RigidBodyMotion"),
+                                               .name = "star::RigidBodyMotion",
+                                               .kind = reflect::TypeKind::Enum,
+                                               .size = sizeof(RigidBodyMotion),
+                                               .alignment = alignof(RigidBodyMotion),
+                                               .properties = {},
+                                               .ops = reflect::makeTypeOps<RigidBodyMotion>(),
+                                               .owner = reflect::builtin_module,
+                                               .version = 1,
+                                               .base = nullptr,
+                                               .enum_entries = motions,
+                                               .enum_ops = reflect::makeEnumOps<RigidBodyMotion>()};
+    static const std::array rigid_body{
+        makeProperty<RigidBody2D, RigidBodyMotion, &RigidBody2D::motion>("motion", reflect::PropertyFlags::None,
+                                                                         &motion_type),
+        makeProperty<RigidBody2D, float, &RigidBody2D::density>("density"),
+        makeProperty<RigidBody2D, float, &RigidBody2D::linear_damping>("linear_damping"),
+        makeProperty<RigidBody2D, float, &RigidBody2D::gravity_scale>("gravity_scale"),
+        makeProperty<RigidBody2D, bool, &RigidBody2D::fixed_rotation>("fixed_rotation"),
+        makeProperty<RigidBody2D, bool, &RigidBody2D::continuous>("continuous"),
+    };
+    static const std::array box_collider{
+        makeProperty<BoxCollider2D, math::Vec2, &BoxCollider2D::half_extents>("half_extents"),
+        makeProperty<BoxCollider2D, math::Vec2, &BoxCollider2D::offset>("offset"),
+        makeProperty<BoxCollider2D, float, &BoxCollider2D::angle>("angle"),
+    };
+    static const std::array circle_collider{
+        makeProperty<CircleCollider2D, float, &CircleCollider2D::radius>("radius"),
+        makeProperty<CircleCollider2D, math::Vec2, &CircleCollider2D::offset>("offset"),
+    };
+    static const std::array audio_source{
+        makeProperty<AudioSource, Guid, &AudioSource::clip>("clip"),
+        makeProperty<AudioSource, float, &AudioSource::gain>("gain"),
+        makeProperty<AudioSource, float, &AudioSource::pitch>("pitch"),
+        makeProperty<AudioSource, float, &AudioSource::min_distance>("min_distance"),
+        makeProperty<AudioSource, float, &AudioSource::max_distance>("max_distance"),
+        makeProperty<AudioSource, bool, &AudioSource::play_on_start>("play_on_start"),
+        makeProperty<AudioSource, bool, &AudioSource::spatial>("spatial"),
+        makeProperty<AudioSource, bool, &AudioSource::stream>("stream"),
+        makeProperty<AudioSource, bool, &AudioSource::loop>("loop"),
+    };
+    static const std::array audio_listener{
+        makeProperty<AudioListener, bool, &AudioListener::enabled>("enabled"),
+    };
     static const std::array types{
         describe<Transform>(transform),
         describe<Camera>(camera),
         describe<MeshRenderer>(mesh),
         describe<Light>(light),
+        describe<RigidBody2D>(rigid_body),
+        describe<BoxCollider2D>(box_collider),
+        describe<CircleCollider2D>(circle_collider),
+        describe<AudioSource>(audio_source),
+        describe<AudioListener>(audio_listener),
     };
     return types;
 }

@@ -125,6 +125,7 @@ file(GENERATE OUTPUT "$<TARGET_FILE_DIR:StarPlatformTestModule>/star-platform-ma
 set_tests_properties(jobs-tests jobs-worker-count platform-tests PROPERTIES TIMEOUT 30)
 if(TARGET StarPhysics)
     set_tests_properties(physics-tests PROPERTIES TIMEOUT 30)
+    target_compile_definitions(StarSceneTests PRIVATE STAR_TEST_PHYSICS_2D=1)
 endif()
 set_tests_properties(platform-tests PROPERTIES
     ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy;SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1"

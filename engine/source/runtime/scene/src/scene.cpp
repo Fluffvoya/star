@@ -5,6 +5,10 @@
 #include "scene_archive_access.hpp"
 #include "transform_math.hpp"
 
+#ifdef STAR_WITH_PHYSICS_2D
+#include "scene_physics_2d.hpp"
+#endif
+
 #include <entt/entity/registry.hpp>
 
 #include <algorithm>
@@ -131,6 +135,9 @@ class MutationScope {
 } // namespace
 
 struct Scene::Impl {
+#ifdef STAR_WITH_PHYSICS_2D
+    scene_detail::ScenePhysics2D physics2d;
+#endif
     const std::uint64_t id = allocateSceneId();
     entt::registry registry;
     ObjectStorage objects;
@@ -718,6 +725,35 @@ void Scene::endPlay(EndPlayReason reason) noexcept {
             impl.invoke(entry, [reason](GameObject &object) { object.onEndPlay(reason); });
         }
     }
+#ifdef STAR_WITH_PHYSICS_2D
+    impl.physics2d.clear();
+#endif
+}
+
+std::expected<void, SceneError> Scene::stepPhysics2D([[maybe_unused]] float time_step) noexcept {
+#ifdef STAR_WITH_PHYSICS_2D
+    return m_impl->physics2d.step(*this, time_step);
+#else
+    return {};
+#endif
+}
+
+bool Scene::setPhysicsVelocity2D([[maybe_unused]] ObjectHandle handle, [[maybe_unused]] math::Vec2 velocity) noexcept {
+#ifdef STAR_WITH_PHYSICS_2D
+    const auto *object = std::as_const(*this).findObject(handle);
+    return object != nullptr && m_impl->physics2d.setVelocity(*object, velocity);
+#else
+    return false;
+#endif
+}
+
+bool Scene::applyPhysicsImpulse2D([[maybe_unused]] ObjectHandle handle, [[maybe_unused]] math::Vec2 impulse) noexcept {
+#ifdef STAR_WITH_PHYSICS_2D
+    const auto *object = std::as_const(*this).findObject(handle);
+    return object != nullptr && m_impl->physics2d.applyImpulse(*object, impulse);
+#else
+    return false;
+#endif
 }
 
 bool Scene::hasComponentsOwnedBy(reflect::ModuleId owner) const noexcept {

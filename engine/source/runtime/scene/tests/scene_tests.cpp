@@ -13,6 +13,74 @@
 
 namespace {
 
+STAR_TEST(scenePersistsPhysicalAndAudioComponents) {
+    using namespace star;
+    World world;
+    auto scene = world.createScene();
+    STAR_CHECK(scene);
+    auto object = (*scene)->createObject("Moving source");
+    STAR_CHECK(object);
+    const Guid identity = (*scene)->findObject(*object)->getGuid();
+    const RigidBody2D body{.motion = RigidBodyMotion::Dynamic, .density = 2.0F, .fixed_rotation = true};
+    const CircleCollider2D collider{0.25F, {0.1F, 0.2F}};
+    const AudioSource source{.clip = Guid::generate(), .gain = 0.5F, .spatial = true, .loop = true};
+    const AudioListener listener{false};
+    STAR_CHECK((*scene)->queueAddComponent(*object, componentTypeId<RigidBody2D>(), &body));
+    STAR_CHECK((*scene)->queueAddComponent(*object, componentTypeId<CircleCollider2D>(), &collider));
+    STAR_CHECK((*scene)->queueAddComponent(*object, componentTypeId<AudioSource>(), &source));
+    STAR_CHECK((*scene)->queueAddComponent(*object, componentTypeId<AudioListener>(), &listener));
+    STAR_CHECK((*scene)->commitCommands());
+    const auto saved = saveSceneYaml(**scene);
+    STAR_CHECK(saved);
+    const auto loaded = loadSceneYaml(world, *saved, serialization::LoadPolicy::Strict);
+    STAR_CHECK(loaded);
+    const auto *restored = loaded->scene->findObject(identity);
+    STAR_CHECK(restored);
+    const auto *read_body = restored->tryGetComponent<RigidBody2D>();
+    const auto *read_collider = restored->tryGetComponent<CircleCollider2D>();
+    const auto *read_source = restored->tryGetComponent<AudioSource>();
+    const auto *read_listener = restored->tryGetComponent<AudioListener>();
+    STAR_CHECK(read_body && *read_body == body && read_collider && *read_collider == collider);
+    STAR_CHECK(read_source && read_source->clip == source.clip && read_source->gain == 0.5F && read_source->loop);
+    STAR_CHECK(read_listener && !read_listener->enabled);
+}
+
+#ifdef STAR_TEST_PHYSICS_2D
+STAR_TEST(sceneSteps2DBodiesAndReleasesPhysicsAtEndPlay) {
+    using namespace star;
+    World world;
+    auto scene = world.createScene();
+    STAR_CHECK(scene);
+    const auto floor = (*scene)->createObject("Floor");
+    const auto ball = (*scene)->createObject("Ball");
+    STAR_CHECK(floor && ball);
+    (*scene)->findComponent<Transform>(*floor)->position.y = -0.5F;
+    (*scene)->findComponent<Transform>(*ball)->position = {0.0F, 3.0F, 7.0F};
+    const BoxCollider2D box{{5.0F, 0.5F}, {}, 0.0F};
+    const RigidBody2D dynamic_body{.motion = RigidBodyMotion::Dynamic, .fixed_rotation = true};
+    STAR_CHECK((*scene)->queueAddComponent(*floor, componentTypeId<RigidBody2D>()));
+    STAR_CHECK((*scene)->queueAddComponent(*floor, componentTypeId<BoxCollider2D>(), &box));
+    STAR_CHECK((*scene)->queueAddComponent(*ball, componentTypeId<RigidBody2D>(), &dynamic_body));
+    STAR_CHECK((*scene)->queueAddComponent(*ball, componentTypeId<CircleCollider2D>()));
+    STAR_CHECK(world.configureFixedStep(1.0F / 120.0F, 4));
+    STAR_CHECK(world.beginPlay());
+    for (int step = 0; step < 120; ++step) {
+        STAR_CHECK(world.tick(1.0F / 120.0F));
+    }
+    const auto position = (*scene)->findComponent<Transform>(*ball)->position;
+    STAR_CHECK(std::abs(position.y - 0.5F) < 0.05F && position.z == 7.0F);
+    STAR_CHECK((*scene)->applyPhysicsImpulse2D(*ball, {0.0F, 5.0F}));
+    STAR_CHECK(world.tick(1.0F / 30.0F));
+    STAR_CHECK((*scene)->findComponent<Transform>(*ball)->position.y > position.y);
+    STAR_CHECK((*scene)->queueRemoveComponent(*ball, componentTypeId<CircleCollider2D>()));
+    STAR_CHECK(world.tick(1.0F / 60.0F));
+    STAR_CHECK(!(*scene)->setPhysicsVelocity2D(*ball, {}));
+    STAR_CHECK(world.endPlay());
+    STAR_CHECK(!(*scene)->applyPhysicsImpulse2D(*floor, {}));
+    STAR_CHECK(world.unloadScene(**scene));
+}
+#endif
+
 STAR_TEST(sceneCreatesObjectsAndResolvesTheirIdentity) {
     star::World world;
     auto created = world.createScene();
