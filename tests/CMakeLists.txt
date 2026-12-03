@@ -82,6 +82,11 @@ if(TARGET StarPlatformer)
     set_tests_properties(platformer-verify PROPERTIES TIMEOUT 30)
 endif()
 
+if(TARGET StarPushBoxes)
+    add_test(NAME push-boxes-verify COMMAND StarPushBoxes --verify)
+    set_tests_properties(push-boxes-verify PROPERTIES TIMEOUT 30)
+endif()
+
 if(TARGET StarSpriteShaders)
     get_target_property(sprite_shaders StarSpriteShaders STAR_SPRITE_SPIRV)
     add_executable(StarSpriteVulkanSmoke sprite_vulkan_smoke.cpp)
