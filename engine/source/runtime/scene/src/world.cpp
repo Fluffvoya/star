@@ -1,5 +1,7 @@
 #include "scene/world.hpp"
 
+#include "world_audio.hpp"
+
 #include <algorithm>
 #include <new>
 #include <stdexcept>
@@ -42,6 +44,9 @@ std::expected<void, SceneError> World::endPlay() noexcept {
     for (const auto &scene : m_scenes) {
         scene->endPlay(EndPlayReason::WorldStopped);
     }
+    if (m_audio) {
+        m_audio->stopAll();
+    }
     m_dispatching = false;
     return {};
 }
@@ -69,6 +74,9 @@ bool World::unloadScene(Scene &scene) noexcept {
     auto entry = std::ranges::find_if(m_scenes, [&scene](const auto &owned) { return owned.get() == &scene; });
     if (m_dispatching || entry == m_scenes.end() || scene.isBusy()) {
         return false;
+    }
+    if (m_audio) {
+        m_audio->removeScene(scene);
     }
     auto removed = std::move(*entry);
     m_scenes.erase(entry);

@@ -73,6 +73,25 @@ std::span<const reflect::TypeInfo> builtinComponents() noexcept {
         makeProperty<CircleCollider2D, float, &CircleCollider2D::radius>("radius"),
         makeProperty<CircleCollider2D, math::Vec2, &CircleCollider2D::offset>("offset"),
     };
+    static constexpr std::array audio_buses{
+        reflect::EnumEntry{"Master", std::uint64_t(AudioOutputBus::Master)},
+        reflect::EnumEntry{"Music", std::uint64_t(AudioOutputBus::Music)},
+        reflect::EnumEntry{"Sfx", std::uint64_t(AudioOutputBus::Sfx)},
+        reflect::EnumEntry{"Voice", std::uint64_t(AudioOutputBus::Voice)},
+        reflect::EnumEntry{"UI", std::uint64_t(AudioOutputBus::UI)},
+    };
+    static const reflect::TypeInfo audio_bus_type{.id = reflect::makeTypeId("star::AudioOutputBus"),
+                                                  .name = "star::AudioOutputBus",
+                                                  .kind = reflect::TypeKind::Enum,
+                                                  .size = sizeof(AudioOutputBus),
+                                                  .alignment = alignof(AudioOutputBus),
+                                                  .properties = {},
+                                                  .ops = reflect::makeTypeOps<AudioOutputBus>(),
+                                                  .owner = reflect::builtin_module,
+                                                  .version = 1,
+                                                  .base = nullptr,
+                                                  .enum_entries = audio_buses,
+                                                  .enum_ops = reflect::makeEnumOps<AudioOutputBus>()};
     static const std::array audio_source{
         makeProperty<AudioSource, Guid, &AudioSource::clip>("clip"),
         makeProperty<AudioSource, float, &AudioSource::gain>("gain"),
@@ -83,6 +102,8 @@ std::span<const reflect::TypeInfo> builtinComponents() noexcept {
         makeProperty<AudioSource, bool, &AudioSource::spatial>("spatial"),
         makeProperty<AudioSource, bool, &AudioSource::stream>("stream"),
         makeProperty<AudioSource, bool, &AudioSource::loop>("loop"),
+        makeProperty<AudioSource, AudioOutputBus, &AudioSource::bus>("bus", reflect::PropertyFlags::None,
+                                                                     &audio_bus_type),
     };
     static const std::array audio_listener{
         makeProperty<AudioListener, bool, &AudioListener::enabled>("enabled"),

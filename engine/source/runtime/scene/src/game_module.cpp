@@ -1,6 +1,7 @@
 #include "scene/world.hpp"
 
 #include "platform/dynamic_library.hpp"
+#include "world_audio.hpp"
 
 #include <algorithm>
 #include <utility>
@@ -65,6 +66,9 @@ World::World() = default;
 
 World::~World() {
     m_dispatching = true;
+    if (m_audio) {
+        m_audio->stopAll();
+    }
     m_scenes.clear();
     m_systems.clear();
     for (auto it = m_game_modules.rbegin(); it != m_game_modules.rend(); ++it) {
