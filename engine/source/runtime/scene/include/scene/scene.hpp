@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <expected>
+#include <filesystem>
 #include <memory>
 #include <string_view>
 
@@ -112,6 +113,10 @@ class STAR_SCENE_API Scene final {
     // Call on the scene owner thread after the first physics step creates the object's rigid body.
     [[nodiscard]] bool setPhysicsVelocity2D(ObjectHandle handle, math::Vec2 velocity) noexcept;
     [[nodiscard]] bool applyPhysicsImpulse2D(ObjectHandle handle, math::Vec2 impulse) noexcept;
+    [[nodiscard]] bool setPhysicsVelocity3D(ObjectHandle handle, math::Vec3 velocity) noexcept;
+    [[nodiscard]] bool applyPhysicsImpulse3D(ObjectHandle handle, math::Vec3 impulse) noexcept;
+    // Configure the location of GUID-named baked SMDL files before the first 3D physics step.
+    [[nodiscard]] bool setConvexColliderDirectory(const std::filesystem::path &directory) noexcept;
     [[nodiscard]] std::expected<void, SceneError> unregisterComponents(reflect::ModuleId owner) noexcept;
 
     // Component pointers are borrowed until the next structural commit.
@@ -164,7 +169,7 @@ class STAR_SCENE_API Scene final {
     void releaseModuleObjects(reflect::ModuleId owner) noexcept;
     [[nodiscard]] bool hasComponentsOwnedBy(reflect::ModuleId owner) const noexcept;
     void endPlay(EndPlayReason reason) noexcept;
-    std::expected<void, SceneError> stepPhysics2D(float time_step) noexcept;
+    std::expected<void, SceneError> stepPhysics(float time_step) noexcept;
     std::expected<void, SceneError> tickObjects(TickGroup group, float dt, std::uint64_t frame) noexcept;
     using ComponentVisitor = void (*)(const void *, ObjectHandle, void *const *) noexcept;
     [[nodiscard]] std::expected<void, SceneError> visitComponents(std::span<const reflect::TypeId> types,

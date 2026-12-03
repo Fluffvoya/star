@@ -56,6 +56,46 @@ struct Light {
 
 enum class RigidBodyMotion : std::uint8_t { Static, Kinematic, Dynamic };
 
+struct RigidBody3D {
+    RigidBodyMotion motion = RigidBodyMotion::Static;
+    float mass = 1.0F;
+    float friction = 0.6F;
+    float restitution = 0.0F;
+    float linear_damping = 0.05F;
+    float gravity_scale = 1.0F;
+    bool continuous = false;
+    bool allow_sleep = true;
+    friend bool operator==(const RigidBody3D &, const RigidBody3D &) = default;
+};
+
+struct BoxCollider3D {
+    math::Vec3 half_extents{0.5F, 0.5F, 0.5F};
+    friend bool operator==(const BoxCollider3D &, const BoxCollider3D &) = default;
+};
+
+struct SphereCollider3D {
+    float radius = 0.5F;
+    friend bool operator==(const SphereCollider3D &, const SphereCollider3D &) = default;
+};
+
+struct CapsuleCollider3D {
+    float half_height = 0.5F;
+    float radius = 0.5F;
+    friend bool operator==(const CapsuleCollider3D &, const CapsuleCollider3D &) = default;
+};
+
+struct CylinderCollider3D {
+    float half_height = 0.5F;
+    float radius = 0.5F;
+    friend bool operator==(const CylinderCollider3D &, const CylinderCollider3D &) = default;
+};
+
+struct ConvexCollider3D {
+    // An empty GUID uses the model assigned to MeshRenderer.
+    Guid model;
+    friend bool operator==(const ConvexCollider3D &, const ConvexCollider3D &) = default;
+};
+
 struct RigidBody2D {
     RigidBodyMotion motion = RigidBodyMotion::Static;
     float density = 1.0F;
@@ -110,6 +150,24 @@ template <> struct ComponentTraits<MeshRenderer> {
 };
 template <> struct ComponentTraits<Light> {
     static constexpr auto name = "star::Light";
+};
+template <> struct ComponentTraits<RigidBody3D> {
+    static constexpr auto name = "star::RigidBody3D";
+};
+template <> struct ComponentTraits<BoxCollider3D> {
+    static constexpr auto name = "star::BoxCollider3D";
+};
+template <> struct ComponentTraits<SphereCollider3D> {
+    static constexpr auto name = "star::SphereCollider3D";
+};
+template <> struct ComponentTraits<CapsuleCollider3D> {
+    static constexpr auto name = "star::CapsuleCollider3D";
+};
+template <> struct ComponentTraits<CylinderCollider3D> {
+    static constexpr auto name = "star::CylinderCollider3D";
+};
+template <> struct ComponentTraits<ConvexCollider3D> {
+    static constexpr auto name = "star::ConvexCollider3D";
 };
 template <> struct ComponentTraits<RigidBody2D> {
     static constexpr auto name = "star::RigidBody2D";

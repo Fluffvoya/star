@@ -21,3 +21,4 @@ M6 的交付要求见[实现方案 §20](../../architecture/implementation-plan.
 | 15 场景音频播放 | [Windows x64 MinGW 验证记录](15-scene-audio.md) |
 | 16 输入动作修饰器 | [Windows x64 MinGW 验证记录](16-input-modifiers.md) |
 | 17 编辑器凸包烘焙 | [Windows x64 Vulkan 实机记录](17-editor-convex-bake.md) |
+| 18 3D 物理场景组件 | [Windows x64 MinGW 验证记录](18-scene-physics-3d.md) |

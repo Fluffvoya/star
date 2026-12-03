@@ -29,6 +29,13 @@ STAR_TEST(scenePersistsPhysicalAndAudioComponents) {
     STAR_CHECK((*scene)->queueAddComponent(*object, componentTypeId<CircleCollider2D>(), &collider));
     STAR_CHECK((*scene)->queueAddComponent(*object, componentTypeId<AudioSource>(), &source));
     STAR_CHECK((*scene)->queueAddComponent(*object, componentTypeId<AudioListener>(), &listener));
+    const auto prop = (*scene)->createObject("3D prop");
+    STAR_CHECK(prop);
+    const auto prop_guid = (*scene)->findObject(*prop)->getGuid();
+    const RigidBody3D rigid_body{.motion = RigidBodyMotion::Dynamic, .mass = 4.0F, .continuous = true};
+    const ConvexCollider3D convex{Guid::generate()};
+    STAR_CHECK((*scene)->queueAddComponent(*prop, componentTypeId<RigidBody3D>(), &rigid_body));
+    STAR_CHECK((*scene)->queueAddComponent(*prop, componentTypeId<ConvexCollider3D>(), &convex));
     STAR_CHECK((*scene)->commitCommands());
     const auto saved = saveSceneYaml(**scene);
     STAR_CHECK(saved);
@@ -43,6 +50,11 @@ STAR_TEST(scenePersistsPhysicalAndAudioComponents) {
     STAR_CHECK(read_body && *read_body == body && read_collider && *read_collider == collider);
     STAR_CHECK(read_source && read_source->clip == source.clip && read_source->gain == 0.5F && read_source->loop);
     STAR_CHECK(read_listener && !read_listener->enabled);
+    const auto *restored_prop = loaded->scene->findObject(prop_guid);
+    STAR_CHECK(restored_prop);
+    const auto *read_rigid_body = restored_prop->tryGetComponent<RigidBody3D>();
+    const auto *read_convex = restored_prop->tryGetComponent<ConvexCollider3D>();
+    STAR_CHECK(read_rigid_body && *read_rigid_body == rigid_body && read_convex && *read_convex == convex);
 }
 
 STAR_TEST(worldAudioPlaysComponentsAndStopsOnUnload) {
@@ -108,7 +120,7 @@ STAR_TEST(worldAudioPlaysComponentsAndStopsOnUnload) {
     STAR_CHECK(world.endPlay());
 }
 
-#ifdef STAR_TEST_PHYSICS_2D
+#ifdef STAR_TEST_SCENE_PHYSICS
 STAR_TEST(sceneSteps2DBodiesAndReleasesPhysicsAtEndPlay) {
     using namespace star;
     World world;
@@ -141,6 +153,84 @@ STAR_TEST(sceneSteps2DBodiesAndReleasesPhysicsAtEndPlay) {
     STAR_CHECK(world.endPlay());
     STAR_CHECK(!(*scene)->applyPhysicsImpulse2D(*floor, {}));
     STAR_CHECK(world.unloadScene(**scene));
+}
+
+STAR_TEST(sceneLoadsBakedConvexPartsAndSynchronizes3DBodies) {
+    using namespace star;
+    struct ColliderFiles {
+        Guid model = Guid::generate();
+        std::filesystem::path directory = std::filesystem::temp_directory_path() / Guid::generate().toString();
+        std::filesystem::path path = directory / (model.toString() + ".smdl");
+        ~ColliderFiles() {
+            std::error_code error;
+            std::filesystem::remove(path, error);
+            std::filesystem::remove(directory, error);
+        }
+    } files;
+    STAR_CHECK(std::filesystem::create_directory(files.directory));
+    World world;
+    const auto created = world.createScene();
+    STAR_CHECK(created);
+    auto &scene = **created;
+    STAR_CHECK(scene.setConvexColliderDirectory(files.directory));
+    const auto floor = scene.createObject("Compound floor");
+    const auto supported = scene.createObject("Supported ball");
+    const auto gap = scene.createObject("Ball in gap");
+    STAR_CHECK(floor && supported && gap);
+    const MeshRenderer mesh{.mesh = files.model, .materials = {}};
+    STAR_CHECK(scene.queueAddComponent(*floor, componentTypeId<MeshRenderer>(), &mesh));
+    STAR_CHECK(scene.queueAddComponent(*floor, componentTypeId<RigidBody3D>()));
+    STAR_CHECK(scene.queueAddComponent(*floor, componentTypeId<ConvexCollider3D>()));
+    const RigidBody3D dynamic{.motion = RigidBodyMotion::Dynamic, .linear_damping = 0.0F};
+    for (const auto object : {*supported, *gap}) {
+        STAR_CHECK(scene.queueAddComponent(object, componentTypeId<RigidBody3D>(), &dynamic));
+        STAR_CHECK(scene.queueAddComponent(object, componentTypeId<SphereCollider3D>()));
+    }
+    scene.findComponent<Transform>(*supported)->position = {-2.0F, 2.0F, 0.0F};
+    scene.findComponent<Transform>(*gap)->position = {0.0F, 2.0F, 0.0F};
+    constexpr float step = 1.0F / 120.0F;
+    STAR_CHECK(world.configureFixedStep(step, 4));
+    STAR_CHECK(world.beginPlay());
+    const auto missing = world.tick(step);
+    STAR_CHECK(!missing && missing.error() == SceneError::InvalidComponent);
+
+    StaticModelAsset model;
+    for (const float center : {-2.0F, 2.0F}) {
+        auto &part = model.parts.emplace_back();
+        for (const float x : {center - 0.75F, center + 0.75F}) {
+            for (const float y : {-0.5F, 0.0F}) {
+                for (const float z : {-0.75F, 0.75F}) {
+                    part.vertices.push_back({{x, y, z}, {}, {}});
+                }
+            }
+        }
+        part.indices = {0, 1, 2, 1, 3, 2, 4, 6, 5, 5, 6, 7, 0, 4, 1, 1, 4, 5,
+                        2, 3, 6, 3, 7, 6, 0, 2, 4, 2, 6, 4, 1, 5, 3, 3, 5, 7};
+    }
+    const auto payload = writeModelAsset(model);
+    STAR_CHECK(payload);
+    std::ofstream file(files.path, std::ios::binary);
+    file.write(reinterpret_cast<const char *>(payload->data()), static_cast<std::streamsize>(payload->size()));
+    file.close();
+    STAR_CHECK(file);
+    for (int frame = 0; frame < 120; ++frame) {
+        STAR_CHECK(world.tick(step));
+    }
+    const auto y = [&](ObjectHandle object) { return scene.findComponent<Transform>(object)->position.y; };
+    STAR_CHECK(std::abs(y(*supported) - 0.5F) < 0.05F);
+    STAR_CHECK(y(*gap) < -2.0F);
+    STAR_CHECK(scene.applyPhysicsImpulse3D(*supported, {0.0F, 2.0F, 0.0F}));
+    STAR_CHECK(world.tick(step) && y(*supported) > 0.5F);
+    scene.findComponent<Transform>(*floor)->position.x = 20.0F;
+    for (int frame = 0; frame < 100; ++frame) {
+        STAR_CHECK(world.tick(step));
+    }
+    STAR_CHECK(y(*supported) < -0.5F);
+    STAR_CHECK(scene.queueRemoveComponent(*supported, componentTypeId<SphereCollider3D>()));
+    STAR_CHECK(scene.commitCommands() && world.tick(step));
+    STAR_CHECK(!scene.setPhysicsVelocity3D(*supported, {}));
+    STAR_CHECK(world.endPlay());
+    STAR_CHECK(!scene.setPhysicsVelocity3D(*gap, {}));
 }
 #endif
 

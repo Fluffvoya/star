@@ -76,6 +76,26 @@ STAR_TEST(documentEditsTransformPropertiesThroughCommands) {
     STAR_CHECK(again != nullptr && std::abs(again->position.x - 2.5F) < 0.001F);
 }
 
+STAR_TEST(documentEditsReflectedMotionWithUndo) {
+    using namespace star;
+    using namespace star::editor;
+    auto document = EditorDocument::createEmpty("Physics").value();
+    document->execute(std::make_unique<CreateObjectCommand>("Crate"));
+    const auto *object = document->findSelected();
+    STAR_CHECK(object);
+    const auto guid = object->getGuid();
+    const auto type = componentTypeId<RigidBody3D>();
+    document->execute(std::make_unique<AddComponentCommand>(guid, type));
+    const auto *body = object->tryGetComponent<RigidBody3D>();
+    STAR_CHECK(body && body->motion == RigidBodyMotion::Static);
+    document->execute(std::make_unique<SetPropertyCommand>(guid, type, std::vector<std::string>{"motion"}, "Dynamic"));
+    STAR_CHECK(body->motion == RigidBodyMotion::Dynamic);
+    document->execute(std::make_unique<SetPropertyCommand>(guid, type, std::vector<std::string>{"motion"}, "Unknown"));
+    STAR_CHECK(body->motion == RigidBodyMotion::Dynamic);
+    STAR_CHECK(document->undo() && body->motion == RigidBodyMotion::Static);
+    STAR_CHECK(document->redo() && body->motion == RigidBodyMotion::Dynamic);
+}
+
 STAR_TEST(documentAddsComponentsWithoutDuplicatingThem) {
     using namespace star;
     using namespace star::editor;

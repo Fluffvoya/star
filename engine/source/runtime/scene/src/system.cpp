@@ -189,7 +189,7 @@ std::expected<void, SceneError> World::runPhase(TickPhase phase, float delta) no
     }
     if (m_playing && phase == TickPhase::Physics) {
         for (const auto &scene : m_scenes) {
-            if (const auto physics = scene->stepPhysics2D(delta); !physics) {
+            if (const auto physics = scene->stepPhysics(delta); !physics) {
                 return physics;
             }
         }
