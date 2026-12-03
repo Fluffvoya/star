@@ -6,8 +6,8 @@ endif()
 
 add_custom_target(StarPublicHeadersCheck)
 
-foreach(module IN ITEMS Core Reflection Serialization Scene RHI Jobs Platform Input Audio Asset AssetPipeline Renderer EditorCore)
-    if(module STREQUAL "AssetPipeline" AND NOT TARGET StarAssetPipeline)
+foreach(module IN ITEMS Core Reflection Serialization Scene RHI Jobs Platform Input Audio Physics Asset AssetPipeline Renderer EditorCore)
+    if((module STREQUAL "AssetPipeline" OR module STREQUAL "Physics") AND NOT TARGET Star${module})
         continue()
     endif()
     get_target_property(module_output Star${module} OUTPUT_NAME)
@@ -21,7 +21,7 @@ foreach(module IN ITEMS Core Reflection Serialization Scene RHI Jobs Platform In
         list(APPEND test_source "${module_source_dir}/tests/derived_data_cache_tests.cpp")
         list(APPEND test_source "${module_source_dir}/tests/texture_importer_tests.cpp")
         list(APPEND test_source "${module_source_dir}/tests/model_importer_tests.cpp")
-    elseif(module MATCHES "^(Serialization|Scene|Input|Audio|Asset|Renderer|EditorCore)$")
+    elseif(module MATCHES "^(Serialization|Scene|Input|Audio|Physics|Asset|Renderer|EditorCore)$")
         set(test_source "${module_source_dir}/tests/${module_slug}_tests.cpp")
     else()
         set(test_source "${module_slug}_tests.cpp")
@@ -102,6 +102,9 @@ file(GENERATE OUTPUT "$<TARGET_FILE_DIR:StarPlatformTestModule>/star-platform-ma
 file(GENERATE OUTPUT "$<TARGET_FILE_DIR:StarPlatformTestModule>/star-platform-map-empty.txt" CONTENT "")
 
 set_tests_properties(jobs-tests jobs-worker-count platform-tests PROPERTIES TIMEOUT 30)
+if(TARGET StarPhysics)
+    set_tests_properties(physics-tests PROPERTIES TIMEOUT 30)
+endif()
 set_tests_properties(platform-tests PROPERTIES
     ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy;SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1"
     WORKING_DIRECTORY "$<TARGET_FILE_DIR:StarPlatformTestModule>"

@@ -16,9 +16,14 @@
     "asset-pipeline": {
       "description": "Source asset import and derived data tools",
       "dependencies": ["fastgltf"]
+    },
+    "physics": {
+      "description": "Runtime physics backends",
+      "dependencies": ["box2d"]
     }
   },
   "overrides": [
+    { "name": "box2d", "version": "3.1.1" },
     { "name": "volk", "version": "1.4.363.0" },
     { "name": "vulkan-headers", "version": "1.4.363.0" }
   ]

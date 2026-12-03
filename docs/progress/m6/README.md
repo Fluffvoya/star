@@ -7,3 +7,4 @@ M6 的交付要求见[实现方案 §20](../../architecture/implementation-plan.
 | 01 输入动作基础 | [Windows x64 MinGW 验证记录](01-input-actions.md) |
 | 02 手柄与玩家设备分配 | [Windows x64 MinGW 验证记录](02-gamepad-input.md) |
 | 03 音频设备与播放基础 | [Windows x64 MinGW 验证记录](03-audio-playback.md) |
+| 04 Box2D 世界与刚体 | [Windows x64 MinGW 验证记录](04-box2d-world.md) |
