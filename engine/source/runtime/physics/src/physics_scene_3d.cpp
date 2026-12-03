@@ -10,13 +10,19 @@
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Body/BodyLockMulti.h>
+#include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
+#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Constraints/DistanceConstraint.h>
+#include <Jolt/Physics/Constraints/FixedConstraint.h>
+#include <Jolt/Physics/Constraints/HingeConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/RegisterTypes.h>
 
@@ -26,6 +32,7 @@
 #include <mutex>
 #include <new>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -46,6 +53,7 @@ math::Vec3 fromJoltPosition(JPH::RVec3Arg value) {
 
 bool isFinite(math::Vec3 value) { return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z); }
 bool isPositive(float value) { return std::isfinite(value) && value > 0.0F; }
+bool isNonNegative(float value) { return std::isfinite(value) && value >= 0.0F; }
 
 class JoltRuntime final {
   public:
@@ -204,6 +212,40 @@ makeShape(const std::variant<BoxCollider, SphereCollider, CapsuleCollider, Cylin
         shape);
 }
 
+JPH::Ref<JPH::TwoBodyConstraint> makeJoint(const JointDescriptor &descriptor, JPH::Body &first, JPH::Body &second) {
+    return std::visit(
+        [&first, &second]<typename Joint>(const Joint &joint) -> JPH::Ref<JPH::TwoBodyConstraint> {
+            if constexpr (std::is_same_v<Joint, FixedJoint>) {
+                JPH::FixedConstraintSettings settings;
+                settings.mAutoDetectPoint = true;
+                return settings.Create(first, second);
+            } else if constexpr (std::is_same_v<Joint, DistanceJoint>) {
+                if (!isFinite(joint.first_anchor) || !isFinite(joint.second_anchor) ||
+                    !isNonNegative(joint.min_distance) || !isPositive(joint.max_distance) ||
+                    joint.min_distance > joint.max_distance) {
+                    return {};
+                }
+                JPH::DistanceConstraintSettings settings;
+                settings.mPoint1 = toJoltPosition(joint.first_anchor);
+                settings.mPoint2 = toJoltPosition(joint.second_anchor);
+                settings.mMinDistance = joint.min_distance;
+                settings.mMaxDistance = joint.max_distance;
+                return settings.Create(first, second);
+            } else {
+                const float axis_length = math::length(joint.axis);
+                if (!isFinite(joint.anchor) || !isPositive(axis_length)) {
+                    return {};
+                }
+                JPH::HingeConstraintSettings settings;
+                settings.mPoint1 = settings.mPoint2 = toJoltPosition(joint.anchor);
+                settings.mHingeAxis1 = settings.mHingeAxis2 = toJolt(joint.axis / axis_length);
+                settings.mNormalAxis1 = settings.mNormalAxis2 = settings.mHingeAxis1.GetNormalizedPerpendicular();
+                return settings.Create(first, second);
+            }
+        },
+        descriptor.constraint);
+}
+
 } // namespace
 
 namespace detail {
@@ -222,6 +264,26 @@ struct Body {
     }
 };
 
+struct Character {
+    JPH::Ref<JPH::CharacterVirtual> controller;
+    JPH::CharacterVirtual::ExtendedUpdateSettings movement;
+    math::Vec2 requested_velocity;
+    float jump_speed = 0.0F;
+};
+
+struct Joint {
+    JPH::PhysicsSystem *world = nullptr;
+    JPH::Ref<JPH::TwoBodyConstraint> constraint;
+    BodyHandle first;
+    BodyHandle second;
+
+    ~Joint() {
+        if (world != nullptr) {
+            world->RemoveConstraint(constraint.GetPtr());
+        }
+    }
+};
+
 } // namespace detail
 
 struct PhysicsScene::Impl {
@@ -231,17 +293,44 @@ struct PhysicsScene::Impl {
     Listener listener;
     JPH::PhysicsSystem world;
     SlotMap<std::unique_ptr<detail::Body>> bodies;
+    SlotMap<std::unique_ptr<detail::Character>> characters;
+    SlotMap<std::unique_ptr<detail::Joint>> joints;
     std::vector<ContactEvent> events;
 
     ~Impl() {
         jobs.drain();
         world.SetContactListener(nullptr);
+        characters.clear();
+        joints.clear();
         bodies.clear();
     }
 
     const detail::Body *getBody(JPH::BodyID id) const {
         const JPH::BodyLockRead lock(world.GetBodyLockInterface(), id);
         return lock.Succeeded() ? reinterpret_cast<const detail::Body *>(lock.GetBody().GetUserData()) : nullptr;
+    }
+
+    void moveCharacters() {
+        const auto gravity = world.GetGravity();
+        for (std::size_t index = 0; index < characters.getSize(); ++index) {
+            auto &character = **characters.get(characters.getHandleAt(index));
+            auto &controller = *character.controller;
+            controller.UpdateGroundVelocity();
+            const float vertical_speed = controller.GetLinearVelocity().GetY();
+            const auto ground_velocity = controller.GetGroundVelocity();
+            JPH::Vec3 velocity(character.requested_velocity.x, 0.0F, character.requested_velocity.y);
+            const float jump_speed = std::exchange(character.jump_speed, 0.0F);
+            if (controller.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround &&
+                vertical_speed - ground_velocity.GetY() < 0.1F) {
+                velocity += ground_velocity + JPH::Vec3(0.0F, jump_speed, 0.0F);
+            } else {
+                velocity.SetY(vertical_speed);
+            }
+            controller.SetLinearVelocity(velocity + gravity * fixed_step);
+            controller.ExtendedUpdate(fixed_step, gravity, character.movement,
+                                      world.GetDefaultBroadPhaseLayerFilter(moving_layer),
+                                      world.GetDefaultLayerFilter(moving_layer), {}, {}, temporary);
+        }
     }
 };
 
@@ -319,7 +408,19 @@ std::expected<BodyHandle, Error> PhysicsScene::createBody(const BodyDescriptor &
     }
 }
 
-bool PhysicsScene::destroyBody(BodyHandle body) { return m_impl && m_impl->bodies.erase(body); }
+bool PhysicsScene::destroyBody(BodyHandle body) {
+    if (!m_impl || !m_impl->bodies.contains(body)) {
+        return false;
+    }
+    for (std::size_t index = m_impl->joints.getSize(); index > 0; --index) {
+        const auto handle = m_impl->joints.getHandleAt(index - 1);
+        const auto &joint = **m_impl->joints.get(handle);
+        if (joint.first == body || joint.second == body) {
+            m_impl->joints.erase(handle);
+        }
+    }
+    return m_impl->bodies.erase(body);
+}
 
 std::optional<BodyState> PhysicsScene::readBody(BodyHandle body) const {
     const auto *entry = m_impl ? m_impl->bodies.get(body) : nullptr;
@@ -356,6 +457,102 @@ bool PhysicsScene::applyImpulse(BodyHandle body, math::Vec3 impulse) {
     return true;
 }
 
+std::expected<CharacterHandle, Error> PhysicsScene::createCharacter(const CharacterDescriptor &descriptor) {
+    if (!m_impl || !isFinite(descriptor.position) || !isPositive(descriptor.radius) ||
+        !isPositive(descriptor.half_height) || !isPositive(descriptor.mass) ||
+        !isNonNegative(descriptor.push_strength) || !isPositive(descriptor.max_slope) ||
+        descriptor.max_slope >= math::pi * 0.5F || !isNonNegative(descriptor.step_height) ||
+        !isNonNegative(descriptor.stick_distance)) {
+        return std::unexpected(Error::InvalidArgument);
+    }
+    try {
+        auto character = std::make_unique<detail::Character>();
+        const JPH::RefConst<JPH::Shape> capsule = new JPH::CapsuleShape(descriptor.half_height, descriptor.radius);
+        const float center_height = descriptor.half_height + descriptor.radius;
+        JPH::CharacterVirtualSettings settings;
+        settings.mShape = new JPH::RotatedTranslatedShape(JPH::Vec3(0.0F, center_height, 0.0F), JPH::Quat::sIdentity(),
+                                                          capsule.GetPtr());
+        settings.mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), -descriptor.radius);
+        settings.mMaxSlopeAngle = descriptor.max_slope;
+        settings.mMass = descriptor.mass;
+        settings.mMaxStrength = descriptor.push_strength;
+        character->controller = new JPH::CharacterVirtual(&settings, toJoltPosition(descriptor.position),
+                                                          JPH::Quat::sIdentity(), &m_impl->world);
+        character->movement.mWalkStairsStepUp = JPH::Vec3(0.0F, descriptor.step_height, 0.0F);
+        character->movement.mStickToFloorStepDown = JPH::Vec3(0.0F, -descriptor.stick_distance, 0.0F);
+        const auto handle = m_impl->characters.emplace(std::move(character));
+        if (!handle) {
+            return std::unexpected(Error::AllocationFailed);
+        }
+        return *handle;
+    } catch (const std::bad_alloc &) {
+        return std::unexpected(Error::AllocationFailed);
+    }
+}
+
+bool PhysicsScene::destroyCharacter(CharacterHandle character) { return m_impl && m_impl->characters.erase(character); }
+
+std::optional<CharacterState> PhysicsScene::readCharacter(CharacterHandle character) const {
+    const auto *entry = m_impl ? m_impl->characters.get(character) : nullptr;
+    if (entry == nullptr) {
+        return std::nullopt;
+    }
+    const auto &controller = *(*entry)->controller;
+    return CharacterState{fromJoltPosition(controller.GetPosition()), fromJolt(controller.GetLinearVelocity()),
+                          controller.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround};
+}
+
+bool PhysicsScene::moveCharacter(CharacterHandle character, math::Vec2 velocity, float jump_speed) {
+    auto *entry = m_impl ? m_impl->characters.get(character) : nullptr;
+    if (entry == nullptr || !std::isfinite(velocity.x) || !std::isfinite(velocity.y) || !isNonNegative(jump_speed)) {
+        return false;
+    }
+    (*entry)->requested_velocity = velocity;
+    (*entry)->jump_speed = std::max((*entry)->jump_speed, jump_speed);
+    return true;
+}
+
+std::expected<JointHandle, Error> PhysicsScene::createJoint(const JointDescriptor &descriptor) {
+    if (!m_impl || descriptor.first == descriptor.second) {
+        return std::unexpected(Error::InvalidArgument);
+    }
+    const auto *first = m_impl->bodies.get(descriptor.first);
+    const auto *second = m_impl->bodies.get(descriptor.second);
+    if (first == nullptr || second == nullptr) {
+        return std::unexpected(Error::InvalidArgument);
+    }
+    try {
+        auto joint = std::make_unique<detail::Joint>();
+        {
+            const JPH::BodyID ids[] = {(*first)->id, (*second)->id};
+            const JPH::BodyLockMultiWrite lock(m_impl->world.GetBodyLockInterface(), ids, 2);
+            auto *locked_first = lock.GetBody(0);
+            auto *locked_second = lock.GetBody(1);
+            if (locked_first == nullptr || locked_second == nullptr ||
+                (!locked_first->IsDynamic() && !locked_second->IsDynamic())) {
+                return std::unexpected(Error::InvalidArgument);
+            }
+            joint->constraint = makeJoint(descriptor, *locked_first, *locked_second);
+        }
+        if (joint->constraint == nullptr) {
+            return std::unexpected(Error::InvalidArgument);
+        }
+        joint->first = descriptor.first;
+        joint->second = descriptor.second;
+        m_impl->world.AddConstraint(joint->constraint.GetPtr());
+        joint->world = &m_impl->world;
+        const auto handle = m_impl->joints.emplace(std::move(joint));
+        if (!handle) {
+            return std::unexpected(Error::AllocationFailed);
+        }
+        return *handle;
+    } catch (const std::bad_alloc &) {
+        return std::unexpected(Error::AllocationFailed);
+    }
+}
+
+bool PhysicsScene::destroyJoint(JointHandle joint) { return m_impl && m_impl->joints.erase(joint); }
+
 std::expected<std::span<const ContactEvent>, Error> PhysicsScene::step() {
     if (!m_impl || Jobs::isWorkerThread()) {
         return std::unexpected(Error::InvalidArgument);
@@ -364,6 +561,7 @@ std::expected<std::span<const ContactEvent>, Error> PhysicsScene::step() {
     impl.events.clear();
     impl.listener.contacts.clear();
     impl.listener.allocation_failed = false;
+    impl.moveCharacters();
     const auto result = impl.world.Update(fixed_step, 1, &impl.temporary, &impl.jobs);
     impl.jobs.drain();
     if (result != JPH::EPhysicsUpdateError::None) {
