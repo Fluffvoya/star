@@ -1,7 +1,12 @@
 star_add_module(Renderer renderer
     include/renderer/forward_renderer.hpp
     include/renderer/render_scene.hpp
+    include/renderer/sprite_mesh.hpp
+    include/renderer/tile_map.hpp
     src/forward_renderer.cpp
+    src/sprite_mesh.cpp
+    src/sprite_mesh_internal.hpp
+    src/tile_map.cpp
 )
 
 target_link_libraries(StarRenderer PUBLIC Star::Asset PRIVATE Star::RHI)

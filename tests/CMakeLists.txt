@@ -75,6 +75,7 @@ if(TARGET StarHeaderTool)
 endif()
 
 target_sources(StarAssetTests PRIVATE "${PROJECT_SOURCE_DIR}/engine/source/runtime/asset/tests/material_tests.cpp")
+target_sources(StarRendererTests PRIVATE "${PROJECT_SOURCE_DIR}/engine/source/runtime/renderer/tests/sprite_tests.cpp")
 
 find_package(Threads REQUIRED)
 find_package(SDL3 3.2 REQUIRED CONFIG)
