@@ -19,11 +19,12 @@
     },
     "physics": {
       "description": "Runtime physics backends",
-      "dependencies": ["box2d"]
+      "dependencies": ["box2d", "joltphysics"]
     }
   },
   "overrides": [
     { "name": "box2d", "version": "3.1.1" },
+    { "name": "joltphysics", "version": "5.2.0#1" },
     { "name": "volk", "version": "1.4.363.0" },
     { "name": "vulkan-headers", "version": "1.4.363.0" }
   ]
