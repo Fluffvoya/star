@@ -1,5 +1,7 @@
 #include "test_support.hpp"
 
+#include "core/guid.hpp"
+#include "input/input_actions.hpp"
 #include "input/player_input.hpp"
 
 #include <array>
@@ -117,6 +119,79 @@ STAR_TEST(inputUsesAssignedGamepadsAndClearsDisconnectedControls) {
     second->update(std::array{WindowEvent{.type = WindowEventType::GamepadRemoved, .device_id = 20}, events[0]});
     STAR_CHECK(second->read("Gameplay", "Jump").released);
     STAR_CHECK(!second->read("Gameplay", "Jump").held);
+}
+
+constexpr std::string_view input_asset = R"yaml(
+Type: InputActions
+Version: 1
+Properties:
+  Maps:
+    - Name: Gameplay
+      Actions:
+        - Name: Jump
+          Type: Button
+          Bindings:
+            - Id: Gamepad
+              Control: GamepadButton:south
+            - Id: Primary
+              Control: Key:Space
+)yaml";
+
+STAR_TEST(inputAssetsLoadNamedControlsAndValidateBindings) {
+    const auto actions = InputActions::readYaml(input_asset);
+    STAR_CHECK(actions);
+    auto input = actions->createPlayer();
+    STAR_CHECK(input);
+    input->update(std::array{WindowEvent{.type = WindowEventType::KeyDown, .code = jump_key.code}});
+    STAR_CHECK(input->read("Gameplay", "Jump").pressed);
+
+    std::string unsupported(input_asset);
+    unsupported.replace(unsupported.find("Version: 1"), 10, "Version: 2");
+    STAR_CHECK(!InputActions::readYaml(unsupported));
+    std::string invalid(input_asset);
+    invalid.replace(invalid.find("Key:Space"), 9, "Key:UnknownPhysicalKey");
+    STAR_CHECK(!InputActions::readYaml(invalid));
+    std::string duplicates(input_asset);
+    duplicates.replace(duplicates.find("Id: Primary"), 11, "Id: Gamepad");
+    STAR_CHECK(!InputActions::readYaml(duplicates));
+}
+
+STAR_TEST(inputProfilesRoundTripAndTargetTheStableBindingId) {
+    struct ProfileFile {
+        std::filesystem::path path =
+            std::filesystem::temp_directory_path() / (star::Guid::generate().toString() + ".yaml");
+        ~ProfileFile() {
+            std::error_code error;
+            std::filesystem::remove(path, error);
+        }
+    } file;
+    constexpr Control new_key{ControlType::Key, 4};
+    const BindingOverride override{"Gameplay", "Jump", "Primary", new_key};
+    const std::array profile{override};
+    STAR_CHECK(saveBindingOverrides(file.path, profile));
+    const auto loaded = loadBindingOverrides(file.path);
+    STAR_CHECK(loaded && loaded->size() == 1 && loaded->front() == override);
+
+    const auto actions = InputActions::readYaml(input_asset);
+    STAR_CHECK(actions);
+    auto player = actions->createPlayer(*loaded);
+    auto defaults = actions->createPlayer();
+    STAR_CHECK(player && defaults);
+    const std::array events{WindowEvent{.type = WindowEventType::KeyDown, .code = new_key.code}};
+    player->update(events);
+    defaults->update(events);
+    STAR_CHECK(player->read("Gameplay", "Jump").pressed);
+    STAR_CHECK(!defaults->read("Gameplay", "Jump").held);
+
+    const std::array duplicates{override, override};
+    STAR_CHECK(!saveBindingOverrides(file.path, duplicates));
+    const auto unchanged = loadBindingOverrides(file.path);
+    STAR_CHECK(unchanged && *unchanged == *loaded);
+    const std::array missing{BindingOverride{"Gameplay", "Jump", "Removed", new_key}};
+    STAR_CHECK(!actions->createPlayer(missing));
+    STAR_CHECK(saveBindingOverrides(file.path, {}));
+    const auto cleared = loadBindingOverrides(file.path);
+    STAR_CHECK(cleared && cleared->empty());
 }
 
 } // namespace

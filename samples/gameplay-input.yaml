@@ -1,0 +1,55 @@
+Type: InputActions
+Version: 1
+Properties:
+  Maps:
+    - Name: Gameplay
+      Actions:
+        - Name: Move
+          Type: Axis2D
+          Bindings:
+            - Id: Left
+              Control: Key:A
+              Contribution: [-1, 0]
+            - Id: Right
+              Control: Key:D
+            - Id: ArrowLeft
+              Control: Key:Left
+              Contribution: [-1, 0]
+            - Id: ArrowRight
+              Control: Key:Right
+            - Id: Forward
+              Control: Key:W
+              Contribution: [0, -1]
+            - Id: Back
+              Control: Key:S
+              Contribution: [0, 1]
+            - Id: StickHorizontal
+              Control: GamepadAxis:leftx
+              DeadZone: 0.2
+            - Id: StickVertical
+              Control: GamepadAxis:lefty
+              Contribution: [0, 1]
+              DeadZone: 0.2
+        - Name: Horizontal
+          Type: Axis1D
+          Bindings:
+            - Id: Left
+              Control: Key:A
+              Contribution: [-1, 0]
+            - Id: Right
+              Control: Key:D
+            - Id: ArrowLeft
+              Control: Key:Left
+              Contribution: [-1, 0]
+            - Id: ArrowRight
+              Control: Key:Right
+            - Id: Stick
+              Control: GamepadAxis:leftx
+              DeadZone: 0.2
+        - Name: Jump
+          Type: Button
+          Bindings:
+            - Id: Primary
+              Control: Key:Space
+            - Id: Gamepad
+              Control: GamepadButton:south

@@ -8,21 +8,8 @@
 namespace star::input {
 namespace {
 
-bool isValidControl(Control control) {
-    switch (control.type) {
-    case ControlType::Key:
-    case ControlType::MouseButton:
-        return control.code != 0;
-    case ControlType::GamepadAxis:
-        return control.code < static_cast<std::uint32_t>(GamepadAxis::Count);
-    case ControlType::GamepadButton:
-        return control.code < static_cast<std::uint32_t>(GamepadButton::Count);
-    }
-    return false;
-}
-
 bool isValidBinding(const Binding &binding) {
-    return isValidControl(binding.control) && std::abs(binding.contribution.x) <= 1.0F &&
+    return binding.control.isValid() && std::abs(binding.contribution.x) <= 1.0F &&
            std::abs(binding.contribution.y) <= 1.0F && binding.dead_zone >= 0.0F && binding.dead_zone < 1.0F;
 }
 
@@ -45,7 +32,10 @@ std::expected<PlayerInput, std::string> PlayerInput::create(std::vector<ActionMa
             if (action.name.empty() || !action_names.insert(action.name).second) {
                 return std::unexpected("Empty or duplicate action name in " + map.name + ": " + action.name);
             }
-            if (!std::ranges::all_of(action.bindings, isValidBinding)) {
+            std::set<std::string_view> binding_ids;
+            if (action.type > ActionType::Axis2D || !std::ranges::all_of(action.bindings, [&](const Binding &binding) {
+                    return isValidBinding(binding) && (binding.id.empty() || binding_ids.insert(binding.id).second);
+                })) {
                 return std::unexpected("Invalid binding for " + map.name + "/" + action.name);
             }
         }
@@ -130,7 +120,7 @@ void PlayerInput::unassignGamepad(std::uint32_t device_id) {
 
 bool PlayerInput::updateControl(std::uint32_t device_id, Control control, float value) {
     const auto device = m_devices.find(device_id);
-    if (device == m_devices.end() || !isValidControl(control)) {
+    if (device == m_devices.end() || !control.isValid()) {
         return false;
     }
     if (value == 0.0F) {
@@ -165,7 +155,7 @@ bool PlayerInput::setEnabled(std::string_view map, bool enabled) {
 
 bool PlayerInput::rebind(std::string_view map, std::string_view action, std::size_t index, Control control) {
     const auto it = std::ranges::find_if(m_maps, [map](const auto &entry) { return entry.definition.name == map; });
-    if (it == m_maps.end() || !isValidControl(control)) {
+    if (it == m_maps.end() || !control.isValid()) {
         return false;
     }
     auto &actions = it->definition.actions;
@@ -174,6 +164,24 @@ bool PlayerInput::rebind(std::string_view map, std::string_view action, std::siz
         return false;
     }
     definition->bindings[index].control = control;
+    return true;
+}
+
+bool PlayerInput::rebind(std::string_view map, std::string_view action, std::string_view binding, Control control) {
+    const auto it = std::ranges::find_if(m_maps, [map](const auto &entry) { return entry.definition.name == map; });
+    if (it == m_maps.end() || binding.empty() || !control.isValid()) {
+        return false;
+    }
+    auto &actions = it->definition.actions;
+    const auto definition = std::ranges::find(actions, action, &Action::name);
+    if (definition == actions.end()) {
+        return false;
+    }
+    const auto entry = std::ranges::find(definition->bindings, binding, &Binding::id);
+    if (entry == definition->bindings.end()) {
+        return false;
+    }
+    entry->control = control;
     return true;
 }
 

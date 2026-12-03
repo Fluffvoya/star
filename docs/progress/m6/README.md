@@ -14,3 +14,4 @@ M6 的交付要求见[实现方案 §20](../../architecture/implementation-plan.
 | 08 RHI 精灵渲染 | [Windows x64 Vulkan 实机记录](08-sprite-renderer.md) |
 | 09 瓦片平台跳跃示例 | [Windows x64 Vulkan 实机记录](09-platformer.md) |
 | 10 3D 角色推箱和音效示例 | [Windows x64 Vulkan 与音频实机记录](10-push-boxes.md) |
+| 11 输入动作资产与重绑配置 | [Windows x64 MinGW 验证记录](11-input-assets.md) |
