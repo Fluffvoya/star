@@ -15,6 +15,7 @@ enum class MemTag : std::uint8_t {
     Core,
     Renderer,
     Physics,
+    Audio,
     Count,
 };
 
