@@ -47,6 +47,7 @@ STAR_TEST(platformPollsKeyboardAndMouseEvents) {
     key.key.windowID = window_id;
     key.key.scancode = SDL_SCANCODE_A;
     key.key.mod = SDL_KMOD_CTRL;
+    key.key.repeat = true;
     STAR_CHECK(SDL_PushEvent(&key) == 1);
 
     SDL_Event motion{};
@@ -59,12 +60,19 @@ STAR_TEST(platformPollsKeyboardAndMouseEvents) {
     motion.motion.yrel = -1.0F;
     STAR_CHECK(SDL_PushEvent(&motion) == 1);
 
+    SDL_Event focus{};
+    focus.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+    focus.window.windowID = window_id;
+    STAR_CHECK(SDL_PushEvent(&focus) == 1);
+
     const auto events = (*window)->pollEvents();
-    STAR_CHECK(events.size() == 2);
+    STAR_CHECK(events.size() == 3);
     STAR_CHECK(events[0].type == star::WindowEventType::KeyDown);
     STAR_CHECK(events[0].code == SDL_SCANCODE_A && events[0].modifiers == SDL_KMOD_CTRL);
+    STAR_CHECK(events[0].repeat);
     STAR_CHECK(events[1].type == star::WindowEventType::MouseMotion);
     STAR_CHECK(events[1].x == 12.0F && events[1].yrel == -1.0F);
+    STAR_CHECK(events[2].type == star::WindowEventType::FocusLost);
 }
 
 STAR_TEST(frameClockReportsElapsedTime) {

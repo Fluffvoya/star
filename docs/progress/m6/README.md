@@ -1,0 +1,7 @@
+# M6 物理、音频、输入、2D
+
+M6 的交付要求见[实现方案 §20](../../architecture/implementation-plan.md#m6-物理音频输入2d)。最终验收包括角色行走、推箱与音效的 3D 示例，以及带瓦片地图关卡的平台跳跃 2D 示例。
+
+| 阶段 | 报告 |
+| --- | --- |
+| 01 输入动作基础 | [Windows x64 MinGW 验证记录](01-input-actions.md) |

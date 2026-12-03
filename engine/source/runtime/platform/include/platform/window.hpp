@@ -27,6 +27,7 @@ enum class WindowEventType : std::uint8_t {
     MouseWheel,
     // `code` holds the Unicode codepoint.
     TextInput,
+    FocusLost,
 };
 
 struct WindowEvent {
@@ -39,6 +40,7 @@ struct WindowEvent {
     float y = 0.0F;
     float xrel = 0.0F;
     float yrel = 0.0F;
+    bool repeat = false;
 };
 
 struct WindowDescriptor {

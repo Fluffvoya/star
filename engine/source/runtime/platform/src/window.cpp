@@ -70,14 +70,18 @@ std::span<const WindowEvent> Window::pollEvents(NativeEventObserver observer, vo
             continue;
         }
 
+        if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST && event.window.windowID == m_implementation->id) {
+            m_implementation->events.push_back(WindowEvent{WindowEventType::FocusLost});
+            continue;
+        }
+
         if ((event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) &&
             event.key.windowID == m_implementation->id) {
             m_implementation->events.push_back(WindowEvent{
-                event.type == SDL_EVENT_KEY_DOWN ? WindowEventType::KeyDown : WindowEventType::KeyUp,
-                0,
-                0,
-                static_cast<std::uint32_t>(event.key.scancode),
-                static_cast<std::uint32_t>(event.key.mod),
+                .type = event.type == SDL_EVENT_KEY_DOWN ? WindowEventType::KeyDown : WindowEventType::KeyUp,
+                .code = static_cast<std::uint32_t>(event.key.scancode),
+                .modifiers = static_cast<std::uint32_t>(event.key.mod),
+                .repeat = event.key.repeat,
             });
             continue;
         }
