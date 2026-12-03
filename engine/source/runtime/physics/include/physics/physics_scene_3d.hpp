@@ -10,6 +10,7 @@
 #include <optional>
 #include <span>
 #include <variant>
+#include <vector>
 
 namespace star::physics3d {
 
@@ -44,9 +45,21 @@ struct CylinderCollider {
     float radius = 0.5F;
 };
 
+struct ConvexHullCollider {
+    std::vector<math::Vec3> points;
+};
+
+struct CompoundConvexCollider {
+    // Points in every part share the same body-local coordinate system.
+    std::vector<ConvexHullCollider> parts;
+};
+
+using ColliderShape = std::variant<BoxCollider, SphereCollider, CapsuleCollider, CylinderCollider, ConvexHullCollider,
+                                   CompoundConvexCollider>;
+
 struct BodyDescriptor {
     MotionType motion = MotionType::Static;
-    std::variant<BoxCollider, SphereCollider, CapsuleCollider, CylinderCollider> collider;
+    ColliderShape collider;
     math::Vec3 position;
     math::Quat rotation;
     float mass = 1.0F;

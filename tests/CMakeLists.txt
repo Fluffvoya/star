@@ -127,6 +127,10 @@ set_tests_properties(jobs-tests jobs-worker-count platform-tests PROPERTIES TIME
 if(TARGET StarPhysics)
     set_tests_properties(physics-tests PROPERTIES TIMEOUT 30)
     target_compile_definitions(StarSceneTests PRIVATE STAR_TEST_PHYSICS_2D=1)
+    if(TARGET StarAssetPipelineTests AND STAR_BUILD_COACD)
+        target_compile_definitions(StarAssetPipelineTests PRIVATE STAR_TEST_COACD_PHYSICS=1)
+        target_link_libraries(StarAssetPipelineTests PRIVATE Star::Physics)
+    endif()
 endif()
 set_tests_properties(platform-tests PROPERTIES
     ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy;SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1"

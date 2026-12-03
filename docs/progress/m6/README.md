@@ -17,3 +17,4 @@ M6 的交付要求见[实现方案 §20](../../architecture/implementation-plan.
 | 11 输入动作资产与重绑配置 | [Windows x64 MinGW 验证记录](11-input-assets.md) |
 | 12 2D 物理与音频场景组件 | [Windows x64 MinGW 验证记录](12-scene-components.md) |
 | 13 CoACD 凸分解 | [Windows x64 MinGW 验证记录](13-coacd.md) |
+| 14 3D 凸包与复合碰撞体 | [Windows x64 MinGW 验证记录](14-convex-colliders.md) |

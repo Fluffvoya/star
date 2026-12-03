@@ -17,9 +17,11 @@
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/Constraints/DistanceConstraint.h>
 #include <Jolt/Physics/Constraints/FixedConstraint.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
@@ -29,6 +31,7 @@
 #include <algorithm>
 #include <cmath>
 #include <condition_variable>
+#include <map>
 #include <mutex>
 #include <new>
 #include <tuple>
@@ -155,6 +158,8 @@ struct RawContact {
     JPH::BodyID first;
     JPH::BodyID second;
     bool touching;
+
+    [[nodiscard]] auto pair() const { return std::pair{first, second}; }
 };
 
 class Listener final : public JPH::ContactListener {
@@ -173,6 +178,9 @@ class Listener final : public JPH::ContactListener {
 
   private:
     void record(RawContact contact) noexcept {
+        if (contact.second < contact.first) {
+            std::swap(contact.first, contact.second);
+        }
         const std::lock_guard lock(m_mutex);
         try {
             contacts.push_back(contact);
@@ -184,8 +192,39 @@ class Listener final : public JPH::ContactListener {
     std::mutex m_mutex;
 };
 
-JPH::RefConst<JPH::Shape>
-makeShape(const std::variant<BoxCollider, SphereCollider, CapsuleCollider, CylinderCollider> &shape) {
+JPH::RefConst<JPH::Shape> makeHull(const ConvexHullCollider &collider) {
+    if (collider.points.size() < 4 || collider.points.size() > 256 || !std::ranges::all_of(collider.points, isFinite)) {
+        return {};
+    }
+    JPH::ConvexHullShapeSettings settings;
+    settings.mPoints.reserve(collider.points.size());
+    for (const auto point : collider.points) {
+        settings.mPoints.push_back(toJolt(point));
+    }
+    const auto result = settings.Create();
+    return result.IsValid() ? JPH::RefConst<JPH::Shape>(result.Get().GetPtr()) : JPH::RefConst<JPH::Shape>{};
+}
+
+JPH::RefConst<JPH::Shape> makeCompound(const CompoundConvexCollider &collider) {
+    if (collider.parts.empty() || collider.parts.size() > 1024) {
+        return {};
+    }
+    if (collider.parts.size() == 1) {
+        return makeHull(collider.parts.front());
+    }
+    JPH::StaticCompoundShapeSettings settings;
+    for (const auto &part : collider.parts) {
+        const auto hull = makeHull(part);
+        if (hull == nullptr) {
+            return {};
+        }
+        settings.AddShape(JPH::Vec3::sZero(), JPH::Quat::sIdentity(), hull.GetPtr());
+    }
+    const auto result = settings.Create();
+    return result.IsValid() ? JPH::RefConst<JPH::Shape>(result.Get().GetPtr()) : JPH::RefConst<JPH::Shape>{};
+}
+
+JPH::RefConst<JPH::Shape> makeShape(const ColliderShape &shape) {
     return std::visit(
         []<typename Collider>(const Collider &collider) -> JPH::RefConst<JPH::Shape> {
             if constexpr (std::is_same_v<Collider, BoxCollider>) {
@@ -198,6 +237,10 @@ makeShape(const std::variant<BoxCollider, SphereCollider, CapsuleCollider, Cylin
                 if (isPositive(collider.radius)) {
                     return new JPH::SphereShape(collider.radius);
                 }
+            } else if constexpr (std::is_same_v<Collider, ConvexHullCollider>) {
+                return makeHull(collider);
+            } else if constexpr (std::is_same_v<Collider, CompoundConvexCollider>) {
+                return makeCompound(collider);
             } else if (isPositive(collider.half_height) && isPositive(collider.radius)) {
                 if constexpr (std::is_same_v<Collider, CapsuleCollider>) {
                     return new JPH::CapsuleShape(collider.half_height, collider.radius);
@@ -296,6 +339,7 @@ struct PhysicsScene::Impl {
     SlotMap<std::unique_ptr<detail::Character>> characters;
     SlotMap<std::unique_ptr<detail::Joint>> joints;
     std::vector<ContactEvent> events;
+    std::map<std::pair<JPH::BodyID, JPH::BodyID>, std::ptrdiff_t> contact_counts;
 
     ~Impl() {
         jobs.drain();
@@ -308,6 +352,47 @@ struct PhysicsScene::Impl {
     const detail::Body *getBody(JPH::BodyID id) const {
         const JPH::BodyLockRead lock(world.GetBodyLockInterface(), id);
         return lock.Succeeded() ? reinterpret_cast<const detail::Body *>(lock.GetBody().GetUserData()) : nullptr;
+    }
+
+    void collectContacts() {
+        auto &contacts = listener.contacts;
+        std::ranges::sort(contacts, {}, &RawContact::pair);
+        events.reserve(contacts.size());
+        for (auto contact = contacts.begin(); contact != contacts.end();) {
+            const auto pair = contact->pair();
+            std::ptrdiff_t change = 0;
+            do {
+                change += contact->touching ? 1 : -1;
+                ++contact;
+            } while (contact != contacts.end() && contact->pair() == pair);
+            auto count = contact_counts.find(pair);
+            const auto previous = count == contact_counts.end() ? 0 : count->second;
+            const auto current = std::max(std::ptrdiff_t{0}, previous + change);
+            if (current == previous) {
+                continue;
+            }
+            const auto *first = getBody(pair.first);
+            const auto *second = getBody(pair.second);
+            if (first == nullptr || second == nullptr) {
+                contact_counts.erase(pair);
+                continue;
+            }
+            if (current == 0) {
+                contact_counts.erase(pair);
+            } else {
+                contact_counts.insert_or_assign(pair, current);
+            }
+            if ((previous != 0) == (current != 0)) {
+                continue;
+            }
+            if (first->handle.getIndex() > second->handle.getIndex()) {
+                std::swap(first, second);
+            }
+            events.push_back({first->handle, second->handle, first->user_data, second->user_data, current != 0});
+        }
+        std::ranges::sort(events, {}, [](const ContactEvent &event) {
+            return std::tuple{event.first.getIndex(), event.second.getIndex()};
+        });
     }
 
     void moveCharacters() {
@@ -419,6 +504,9 @@ bool PhysicsScene::destroyBody(BodyHandle body) {
             m_impl->joints.erase(handle);
         }
     }
+    const auto id = (*m_impl->bodies.get(body))->id;
+    std::erase_if(m_impl->contact_counts,
+                  [id](const auto &entry) { return entry.first.first == id || entry.first.second == id; });
     return m_impl->bodies.erase(body);
 }
 
@@ -571,22 +659,7 @@ std::expected<std::span<const ContactEvent>, Error> PhysicsScene::step() {
         return std::unexpected(Error::AllocationFailed);
     }
     try {
-        impl.events.reserve(impl.listener.contacts.size());
-        for (const auto &contact : impl.listener.contacts) {
-            const auto *first = impl.getBody(contact.first);
-            const auto *second = impl.getBody(contact.second);
-            if (first == nullptr || second == nullptr) {
-                continue;
-            }
-            if (first->handle.getIndex() > second->handle.getIndex()) {
-                std::swap(first, second);
-            }
-            impl.events.push_back(
-                {first->handle, second->handle, first->user_data, second->user_data, contact.touching});
-        }
-        std::ranges::stable_sort(impl.events, {}, [](const ContactEvent &event) {
-            return std::tuple{event.first.getIndex(), event.second.getIndex()};
-        });
+        impl.collectContacts();
     } catch (const std::bad_alloc &) {
         return std::unexpected(Error::AllocationFailed);
     }

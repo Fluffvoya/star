@@ -289,4 +289,53 @@ STAR_TEST(physics3dJointsConstrainBodiesAndExpireWithTheirBodies) {
     STAR_CHECK(falling && falling->position.y < 2.5F);
 }
 
+STAR_TEST(physics3dCompoundConvexContactsAreReportedOncePerBodyPair) {
+    auto scene = p3::PhysicsScene::create();
+    STAR_CHECK(scene);
+    p3::BodyDescriptor floor;
+    floor.collider = p3::BoxCollider{{5.0F, 0.5F, 5.0F}};
+    floor.position = {0.0F, -0.5F, 0.0F};
+    const auto floor_handle = scene->createBody(floor);
+    STAR_CHECK(floor_handle);
+    p3::CompoundConvexCollider compound;
+    for (float center : {-0.6F, 0.6F}) {
+        auto &points = compound.parts.emplace_back().points;
+        for (const float x : {-0.4F, 0.4F}) {
+            for (const float y : {-0.4F, 0.4F}) {
+                for (const float z : {-0.4F, 0.4F}) {
+                    points.push_back({center + x, y, z});
+                }
+            }
+        }
+    }
+    p3::BodyDescriptor descriptor;
+    descriptor.motion = p3::MotionType::Dynamic;
+    descriptor.position = {0.0F, 2.0F, 0.0F};
+    descriptor.collider = compound;
+    descriptor.allow_sleep = false;
+    const auto body = scene->createBody(descriptor);
+    STAR_CHECK(body);
+    descriptor.position.x = 3.0F;
+    compound.parts.back().points.resize(3);
+    descriptor.collider = std::move(compound);
+    STAR_CHECK(!scene->createBody(descriptor));
+    int starts = 0;
+    for (int frame = 0; frame < 120; ++frame) {
+        const auto events = scene->step();
+        STAR_CHECK(events);
+        for (const auto &event : *events) {
+            STAR_CHECK(event.first == *floor_handle && event.second == *body);
+            if (event.touching) {
+                ++starts;
+            }
+        }
+    }
+    STAR_CHECK(starts == 1);
+    const auto state = scene->readBody(*body);
+    STAR_CHECK(state && std::abs(state->position.y - 0.4F) < 0.05F);
+    STAR_CHECK(scene->destroyBody(*body));
+    const auto events = scene->step();
+    STAR_CHECK(events && events->empty());
+}
+
 } // namespace
