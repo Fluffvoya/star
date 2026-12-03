@@ -1,0 +1,17 @@
+if(NOT TARGET StarPhysics OR NOT TARGET StarSpriteShaders)
+    return()
+endif()
+
+find_package(SDL3 3.2 REQUIRED CONFIG)
+get_target_property(sprite_shaders StarSpriteShaders STAR_SPRITE_SPIRV)
+set(assets ${sprite_shaders} "${CMAKE_CURRENT_SOURCE_DIR}/platformer.map")
+
+add_executable(StarPlatformer main.cpp level.cpp level.hpp)
+add_dependencies(StarPlatformer StarSpriteShaders)
+target_link_libraries(StarPlatformer PRIVATE Star::Physics Star::Input Star::Renderer Star::Platform SDL3::SDL3)
+set_target_properties(StarPlatformer PROPERTIES OUTPUT_NAME star-platformer LINK_DEPENDS "${assets}")
+foreach(asset IN LISTS assets)
+    add_custom_command(TARGET StarPlatformer POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${asset}" "$<TARGET_FILE_DIR:StarPlatformer>"
+        VERBATIM)
+endforeach()

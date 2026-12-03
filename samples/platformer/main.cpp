@@ -1,0 +1,348 @@
+#include "level.hpp"
+
+#include "../sample_render.hpp"
+#include "core/guid.hpp"
+#include "input/player_input.hpp"
+#include "platform/platform.hpp"
+#include "renderer/sprite_renderer.hpp"
+
+#include <SDL3/SDL.h>
+
+#include <algorithm>
+#include <charconv>
+#include <chrono>
+#include <cmath>
+#include <iostream>
+#include <optional>
+#include <string_view>
+#include <thread>
+
+namespace {
+
+using namespace star;
+using namespace star::sample;
+using namespace star::sample::platformer;
+using namespace star::renderer;
+
+struct Options {
+    std::filesystem::path level_path;
+    bool validate = false;
+    bool verify = false;
+    unsigned frames = 0;
+};
+
+Options parseOptions(int argc, char **argv, const std::filesystem::path &assets) {
+    Options options{assets / "platformer.map"};
+    for (int index = 1; index < argc; ++index) {
+        const std::string_view argument(argv[index]);
+        if (argument == "--validation") {
+            options.validate = true;
+        } else if (argument == "--verify") {
+            options.verify = true;
+        } else if (argument.starts_with("--level=") && argument.size() > 8) {
+            options.level_path = argument.substr(8);
+        } else if (argument.starts_with("--frames=")) {
+            const auto value = argument.substr(9);
+            const auto parsed = std::from_chars(value.data(), value.data() + value.size(), options.frames);
+            if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || options.frames == 0) {
+                throw std::runtime_error("Frame limit must be a positive integer");
+            }
+        } else {
+            throw std::runtime_error("Usage: star-platformer [--level=path] [--frames=N] [--validation] [--verify]");
+        }
+    }
+    return options;
+}
+
+input::PlayerInput makeInput() {
+    using namespace input;
+    return require(
+        PlayerInput::create(
+            {{"Gameplay",
+              true,
+              {{"Move",
+                ActionType::Axis1D,
+                {{{ControlType::Key, SDL_SCANCODE_A}, {-1, 0}},
+                 {{ControlType::Key, SDL_SCANCODE_LEFT}, {-1, 0}},
+                 {{ControlType::Key, SDL_SCANCODE_D}},
+                 {{ControlType::Key, SDL_SCANCODE_RIGHT}},
+                 {Control::gamepadAxis(GamepadAxis::LeftX), {1, 0}, 0.2F}}},
+               {"Jump",
+                ActionType::Button,
+                {{{ControlType::Key, SDL_SCANCODE_SPACE}}, {Control::gamepadButton(GamepadButton::South)}}}}}}),
+        "Cannot create platformer input actions");
+}
+
+std::array<std::uint8_t, 40 * 8 * 4> makeAtlasPixels() {
+    constexpr std::array<std::array<int, 3>, 5> palette{
+        {{37, 85, 100}, {70, 155, 146}, {183, 150, 90}, {245, 210, 106}, {238, 117, 98}}};
+    std::array<std::uint8_t, 40 * 8 * 4> pixels{};
+    for (std::size_t y = 0; y < 8; ++y) {
+        for (std::size_t x = 0; x < 40; ++x) {
+            const auto tile = x / 8;
+            const auto within_tile = x % 8;
+            const bool border = y == 0 || y == 7 || within_tile == 0 || within_tile == 7;
+            const auto index = (y * 40 + x) * 4;
+            for (std::size_t channel = 0; channel < 3; ++channel) {
+                pixels[index + channel] = static_cast<std::uint8_t>(palette[tile][channel] * (border ? 3 : 5) / 5);
+            }
+            pixels[index + 3] = static_cast<std::uint8_t>(tile == 2 && (y < 4 || within_tile < 3) ? 0 : 255);
+        }
+    }
+    return pixels;
+}
+
+struct Viewport {
+    float x;
+    float y;
+    float width;
+    float height;
+    float scale;
+};
+
+Viewport fitViewport(float width, float height, math::Vec2 view) {
+    const float scale = std::min(width / view.x, height / view.y);
+    const float rounded = scale >= 1.0F ? std::floor(scale) : scale;
+    const float content_width = view.x * rounded;
+    const float content_height = view.y * rounded;
+    return {(width - content_width) * 0.5F, (height - content_height) * 0.5F, content_width, content_height, rounded};
+}
+
+using ChunkGeometry = std::vector<std::optional<SpriteGeometry>>;
+
+void uploadTileChunk(SpriteRenderer &renderer, const TileMap &map, ChunkGeometry &chunks, std::uint32_t x,
+                     std::uint32_t y) {
+    const auto &mesh = *map.getChunkMesh(x, y);
+    auto &geometry = chunks[static_cast<std::size_t>(y) * map.chunkColumns() + x];
+    if (mesh.indices.empty()) {
+        geometry.reset();
+    } else {
+        geometry = require(renderer.upload(mesh), "Cannot upload a tile chunk");
+    }
+}
+
+void editMap(Level &level, TileMap &map, SpriteRenderer &renderer, ChunkGeometry &chunks, math::Vec2 pointer,
+             const Window &window, char code) {
+    const auto viewport =
+        fitViewport(static_cast<float>(window.getWidth()), static_cast<float>(window.getHeight()), level.size());
+    if (viewport.scale <= 0.0F || pointer.x < viewport.x || pointer.y < viewport.y ||
+        pointer.x >= viewport.x + viewport.width || pointer.y >= viewport.y + viewport.height) {
+        return;
+    }
+    const auto x = static_cast<std::uint32_t>((pointer.x - viewport.x) / viewport.scale);
+    const auto y = static_cast<std::uint32_t>((pointer.y - viewport.y) / viewport.scale);
+    if (y >= level.rows.size() || x >= level.rows[y].size()) {
+        return;
+    }
+    auto &cell = level.rows[y][x];
+    if (cell == 'P' || cell == 'G' || cell == code) {
+        return;
+    }
+    if (!map.setTile(x, y, tileId(code))) {
+        throw std::runtime_error("Cannot update the tile");
+    }
+    cell = code;
+    require(map.rebuildDirty(), "Cannot rebuild the edited tile chunk");
+    uploadTileChunk(renderer, map, chunks, x / TileMap::chunk_size, y / TileMap::chunk_size);
+}
+
+void verifyLevel(const Level &level) {
+    auto map = level.makeTileMap(0);
+    require(map.rebuildDirty(), "Cannot prepare the level for verification");
+    auto game = Game::create(level, map);
+    auto input = makeInput();
+    for (int step = 0; step < 35; ++step) {
+        game.tick(0.0F, false);
+    }
+    if (!game.grounded()) {
+        throw std::runtime_error("The scripted player did not land at the spawn");
+    }
+    input.update(std::array{WindowEvent{.type = WindowEventType::KeyDown, .code = SDL_SCANCODE_D}});
+    const float movement = input.read("Gameplay", "Move").value.x;
+    for (float edge : std::array{7.0F, 12.0F, 17.0F, 22.0F, 27.0F}) {
+        for (int step = 0; step < 60 && game.playerState().position.x < edge - 1.0F; ++step) {
+            game.tick(movement, false);
+        }
+        const auto before = game.playerState().position;
+        input.update(std::array{WindowEvent{.type = WindowEventType::KeyDown, .code = SDL_SCANCODE_SPACE}});
+        game.tick(movement, input.read("Gameplay", "Jump").pressed);
+        input.update(std::array{WindowEvent{.type = WindowEventType::KeyUp, .code = SDL_SCANCODE_SPACE}});
+        for (int step = 0; step < 46; ++step) {
+            game.tick(movement, false);
+        }
+        const auto after = game.playerState().position;
+        if (after.x <= before.x + 1.0F || after.y <= before.y + 0.7F || !game.grounded()) {
+            throw std::runtime_error("The scripted player did not land on the next platform");
+        }
+    }
+    if (!game.reachedGoal()) {
+        throw std::runtime_error("The scripted player did not reach the goal");
+    }
+
+    struct TemporaryLevel {
+        std::filesystem::path path = std::filesystem::temp_directory_path() / (Guid::generate().toString() + ".map");
+        ~TemporaryLevel() {
+            std::error_code error;
+            std::filesystem::remove(path, error);
+        }
+    } file;
+    level.save(file.path);
+    auto changed = level;
+    changed.rows.front().front() = 'o';
+    changed.save(file.path);
+    if (Level::load(file.path).rows != changed.rows) {
+        throw std::runtime_error("Edited level did not survive a save and reload");
+    }
+    std::cout << "Scripted player reached the goal and the edited level round-tripped\n";
+}
+
+void run(Level level, const Options &options, const std::filesystem::path &assets) {
+    auto platform = require(PlatformContext::initialize(), "Platform initialization failed");
+    SampleSurface surface({.title = "Star Platformer | A/D Move, Space Jump, Tab Edit",
+                           .width = 1280,
+                           .height = 720,
+                           .vulkan = true,
+                           .gamepads = true},
+                          options.validate);
+    auto sprite_renderer = require(SpriteRenderer::create(surface.device(), surface.colorFormat(),
+                                                          loadShader(assets / "sprite-vertex.spv"),
+                                                          loadShader(assets / "sprite-fragment.spv")),
+                                   "Cannot initialize the sprite renderer");
+    const auto pixels = makeAtlasPixels();
+    const auto atlas =
+        require(sprite_renderer.addAtlas(40, 8, std::as_bytes(std::span(pixels))), "Cannot upload atlas");
+    auto map = level.makeTileMap(atlas);
+    require(map.rebuildDirty(), "Cannot build the tile map");
+    ChunkGeometry chunks(static_cast<std::size_t>(map.chunkColumns()) * map.chunkRows());
+    for (std::uint32_t y = 0; y < map.chunkRows(); ++y) {
+        for (std::uint32_t x = 0; x < map.chunkColumns(); ++x) {
+            uploadTileChunk(sprite_renderer, map, chunks, x, y);
+        }
+    }
+    const auto player_uv = require(atlasRegion(40, 8, {32, 0, 8, 8}), "Invalid player atlas region");
+    const Sprite player{{-0.30F, -0.36F}, {0.60F, 0.72F}, {player_uv, {1, 1, 1, 1}, atlas, 0}};
+    const auto player_mesh = require(buildSpriteMesh(std::span(&player, 1)), "Cannot build the player sprite");
+    const auto player_geometry = require(sprite_renderer.upload(player_mesh), "Cannot upload the player sprite");
+
+    auto game = Game::create(level, map);
+    auto player_input = makeInput();
+    auto *native = static_cast<SDL_Window *>(surface.window().getNativeHandle());
+    std::optional<std::uint32_t> gamepad;
+    bool editing = false;
+    bool won = false;
+    bool jump_queued = false;
+    char brush = '#';
+    double elapsed = 0.0;
+    FrameClock clock;
+    unsigned presented = 0;
+    while (options.frames == 0 || presented < options.frames) {
+        const auto events = surface.window().pollEvents();
+        if (surface.window().shouldClose()) {
+            break;
+        }
+        for (const auto &event : events) {
+            if (event.type == WindowEventType::GamepadAdded && !gamepad &&
+                player_input.assignGamepad(event.device_id)) {
+                gamepad = event.device_id;
+            } else if (event.type == WindowEventType::GamepadRemoved && gamepad == event.device_id) {
+                gamepad.reset();
+            }
+            if (event.type == WindowEventType::KeyDown && !event.repeat) {
+                if (event.code == SDL_SCANCODE_ESCAPE) {
+                    return;
+                }
+                if (event.code == SDL_SCANCODE_TAB) {
+                    editing = !editing;
+                    static_cast<void>(player_input.setEnabled("Gameplay", !editing));
+                    elapsed = 0.0;
+                    jump_queued = false;
+                    won = false;
+                    if (!editing) {
+                        game = Game::create(level, map);
+                    }
+                    SDL_SetWindowTitle(
+                        native, editing ? "Edit Tiles | 1-3 Brush, Click Paint, Right Click Erase, F5 Save, Tab Play"
+                                        : "Star Platformer | A/D Move, Space Jump, Tab Edit");
+                } else if (editing && event.code >= SDL_SCANCODE_1 && event.code <= SDL_SCANCODE_3) {
+                    brush = std::array{'#', '=', 'o'}[event.code - SDL_SCANCODE_1];
+                } else if (editing && event.code == SDL_SCANCODE_F5) {
+                    try {
+                        level.save("platformer-edited.map");
+                        std::cout << "Saved platformer-edited.map\n";
+                    } catch (const std::exception &error) {
+                        std::cerr << error.what() << '\n';
+                    }
+                } else if (!editing && event.code == SDL_SCANCODE_R) {
+                    game.resetPlayer();
+                    won = false;
+                    SDL_SetWindowTitle(native, "Star Platformer | A/D Move, Space Jump, Tab Edit");
+                }
+            }
+            if (editing && event.type == WindowEventType::MouseButtonDown &&
+                (event.code == SDL_BUTTON_LEFT || event.code == SDL_BUTTON_RIGHT)) {
+                editMap(level, map, sprite_renderer, chunks, {event.x, event.y}, surface.window(),
+                        event.code == SDL_BUTTON_LEFT ? brush : '.');
+            }
+        }
+        player_input.update(events);
+        const double delta = std::min(0.25, clock.tick());
+        if (!editing) {
+            elapsed += delta;
+            jump_queued |= player_input.read("Gameplay", "Jump").pressed;
+            while (elapsed >= physics2d::PhysicsScene::fixed_step) {
+                game.tick(player_input.read("Gameplay", "Move").value.x, std::exchange(jump_queued, false));
+                elapsed -= physics2d::PhysicsScene::fixed_step;
+            }
+            if (!won && game.reachedGoal()) {
+                won = true;
+                SDL_SetWindowTitle(native, "Goal Reached | R Restart, Tab Edit");
+            }
+        }
+
+        const auto position = game.playerState().position;
+        const bool rendered = surface.render(
+            [&](rhi::CommandList &commands, rhi::TextureHandle target, std::uint32_t width, std::uint32_t height) {
+                commands.beginRenderPass({.color_target = target,
+                                          .present_after = true,
+                                          .clear_color = {0.027F, 0.047F, 0.085F, 1.0F},
+                                          .debugName = "Platformer"});
+                const auto area = fitViewport(static_cast<float>(width), static_cast<float>(height), level.size());
+                commands.setViewport(area.x, area.y, area.width, area.height);
+                const SpriteView view{{}, level.size()};
+                for (const auto &chunk : chunks) {
+                    if (chunk) {
+                        require(sprite_renderer.draw(commands, *chunk, view), "Cannot draw tile chunk");
+                    }
+                }
+                require(sprite_renderer.draw(commands, player_geometry, view, {position.x, -position.y}),
+                        "Cannot draw player");
+                commands.endRenderPass();
+            });
+        if (rendered) {
+            ++presented;
+        } else {
+            std::this_thread::sleep_for(std::chrono::milliseconds(16));
+        }
+    }
+    require(surface.device().waitIdle(), "Cannot finish platformer graphics work");
+    std::cout << "Presented " << presented << " platformer frames on " << surface.device().getDeviceName() << '\n';
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+    try {
+        const auto assets = std::filesystem::canonical(argv[0]).parent_path();
+        const auto options = parseOptions(argc, argv, assets);
+        auto level = Level::load(options.level_path);
+        if (options.verify) {
+            verifyLevel(level);
+        } else {
+            run(std::move(level), options, assets);
+        }
+        return 0;
+    } catch (const std::exception &error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

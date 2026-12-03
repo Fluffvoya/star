@@ -12,3 +12,4 @@ M6 的交付要求见[实现方案 §20](../../architecture/implementation-plan.
 | 06 3D 角色与关节 | [Windows x64 MinGW 验证记录](06-character-joints.md) |
 | 07 精灵图集与瓦片网格 | [Windows x64 MinGW 验证记录](07-sprite-tilemap.md) |
 | 08 RHI 精灵渲染 | [Windows x64 Vulkan 实机记录](08-sprite-renderer.md) |
+| 09 瓦片平台跳跃示例 | [Windows x64 Vulkan 实机记录](09-platformer.md) |
