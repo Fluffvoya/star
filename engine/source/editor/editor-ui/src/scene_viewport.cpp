@@ -180,6 +180,13 @@ void SceneViewport::refreshAssets() { m_models->refresh(); }
 
 std::span<const SceneModelAsset> SceneViewport::getModelAssets() { return m_models->getModelAssets(); }
 
+#if defined(STAR_EDITOR_MODEL_IMPORT)
+std::future<std::string> SceneViewport::bakeCollider(Guid guid,
+                                                     const asset_pipeline::ConvexDecompositionSettings &settings) {
+    return m_models->bakeCollider(guid, settings);
+}
+#endif
+
 math::Vec3 SceneViewport::forward() const {
     return {-std::sin(m_yaw) * std::cos(m_pitch), std::sin(m_pitch), -std::cos(m_yaw) * std::cos(m_pitch)};
 }

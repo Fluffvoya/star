@@ -1,6 +1,7 @@
 #pragma once
 
 #include "asset-pipeline/derived_data_cache.hpp"
+#include "asset/model_asset.hpp"
 #include "core/math.hpp"
 
 #include <cstdint>
@@ -67,5 +68,14 @@ decomposeConvex(ConvexMeshView mesh, const ConvexDecompositionSettings &settings
 [[nodiscard]] STAR_ASSETPIPELINE_API std::expected<ConvexDecompositionResult, ConvexDecompositionError>
 decomposeConvex(ConvexMeshView mesh, const ConvexDecompositionSettings &settings,
                 const ConvexDecompositionBackend &backend, const DerivedDataCache *cache = nullptr);
+
+// Welds coincident positions at render seams before validating the closed mesh.
+[[nodiscard]] STAR_ASSETPIPELINE_API std::expected<ConvexDecompositionResult, ConvexDecompositionError>
+decomposeModelConvex(const StaticModelAsset &model, const ConvexDecompositionSettings &settings,
+                     const DerivedDataCache *cache = nullptr);
+
+// Uses the SMDL container with one model part per convex hull.
+[[nodiscard]] STAR_ASSETPIPELINE_API std::expected<std::vector<std::byte>, ModelAssetError>
+writeConvexModel(std::span<const ConvexHullMesh> hulls);
 
 } // namespace star::asset_pipeline

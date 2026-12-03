@@ -5,12 +5,15 @@
 
 #if defined(STAR_EDITOR_MODEL_IMPORT)
 #include "asset-pipeline/cached_model_import.hpp"
+#include "asset-pipeline/convex_decomposition.hpp"
+#include "editor/file_io.hpp"
 #endif
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstring>
+#include <format>
 #include <limits>
 #include <map>
 #include <vector>
@@ -119,7 +122,7 @@ struct SceneModels::Impl {
     }
 
     [[nodiscard]] std::expected<asset_pipeline::ImportedStaticModel, asset_pipeline::ModelImportError>
-    import(Guid guid) {
+    import(Guid guid, bool geometry_only = false) {
         scanAssets();
         if (!scan_error.empty()) {
             return std::unexpected(asset_pipeline::ModelImportError{scan_error});
@@ -135,13 +138,20 @@ struct SceneModels::Impl {
             return std::unexpected(asset_pipeline::ModelImportError{"Cannot read model " + source.string()});
         }
         using namespace asset_pipeline;
-        auto imported =
-            meta->importer == "star::GltfImporter" && source.extension() == ".gltf"
-                ? importGltfTexturedModel(bytes->getBytes(),
-                                          [&](std::string_view uri) { return readGltfDependency(source, uri); })
-                : importCachedModel(bytes->getBytes(), *meta, k_asset_platform,
-                                    DerivedDataCache(root / "Intermediate" / "DDC" / k_asset_platform))
-                      .transform([](CachedModel cached) { return std::move(cached.model); });
+        const auto resolve = [&](std::string_view uri) { return readGltfDependency(source, uri); };
+        auto imported = [&] {
+            if (meta->importer == "star::GltfImporter") {
+                if (geometry_only) {
+                    return importGltfStaticModel(bytes->getBytes(), resolve);
+                }
+                if (source.extension() == ".gltf") {
+                    return importGltfTexturedModel(bytes->getBytes(), resolve);
+                }
+            }
+            return importCachedModel(bytes->getBytes(), *meta, k_asset_platform,
+                                     DerivedDataCache(root / "Intermediate" / "DDC" / k_asset_platform))
+                .transform([](CachedModel cached) { return std::move(cached.model); });
+        }();
         if (imported && location->sub_asset_index) {
             const auto &part_name = meta->sub_assets[*location->sub_asset_index].name;
             auto &parts = imported->parts;
@@ -289,6 +299,36 @@ std::span<const SceneModelAsset> SceneModels::getModelAssets() {
 #endif
     return {};
 }
+
+#if defined(STAR_EDITOR_MODEL_IMPORT)
+std::future<std::string> SceneModels::bakeCollider(Guid guid,
+                                                   const asset_pipeline::ConvexDecompositionSettings &settings) {
+    auto model = m_impl->import(guid, true);
+    auto root = m_impl->root;
+    return std::async(std::launch::async, [model = std::move(model), root = std::move(root), guid, settings] {
+        using namespace asset_pipeline;
+        if (!model) {
+            return model.error().message;
+        }
+        const DerivedDataCache cache(root / "Intermediate" / "DDC" / k_asset_platform / "convex");
+        const auto result = decomposeModelConvex(*model, settings, &cache);
+        if (!result) {
+            return result.error().message;
+        }
+        const auto payload = writeConvexModel(result->hulls);
+        if (!payload) {
+            return std::string("Cannot serialize the convex hulls");
+        }
+        const auto relative = std::filesystem::path("Colliders") / (guid.toString() + ".smdl");
+        const auto *bytes = reinterpret_cast<const char *>(payload->data());
+        if (const auto written = writeEditorFile(root / "Content" / relative, {bytes, payload->size()}); !written) {
+            return written.error().message;
+        }
+        return std::format("{} hulls {}. Saved Content/{}", result->hulls.size(),
+                           result->cache_hit ? "loaded from cache" : "baked", relative.generic_string());
+    });
+}
+#endif
 
 void SceneModels::draw(rhi::CommandList &commands, std::span<const SceneModelInstance> instances) {
 #if defined(STAR_EDITOR_MODEL_IMPORT)

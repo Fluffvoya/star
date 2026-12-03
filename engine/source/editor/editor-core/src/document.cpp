@@ -2,7 +2,7 @@
 
 #include "core/log.hpp"
 #include "editor/command.hpp"
-#include "file_io.hpp"
+#include "editor/file_io.hpp"
 #include "scene/scene_archive.hpp"
 #include "scene/world.hpp"
 

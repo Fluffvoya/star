@@ -5,8 +5,14 @@
 #include "editor-ui/imgui_layer.hpp"
 
 #include <filesystem>
+#include <future>
 #include <memory>
 #include <span>
+#include <string>
+
+namespace star::asset_pipeline {
+struct ConvexDecompositionSettings;
+}
 
 namespace star::editor {
 
@@ -33,6 +39,10 @@ class SceneModels final {
     void setProjectRoot(const std::filesystem::path &root);
     void refresh();
     [[nodiscard]] std::span<const SceneModelAsset> getModelAssets();
+#if defined(STAR_EDITOR_MODEL_IMPORT)
+    [[nodiscard]] std::future<std::string> bakeCollider(Guid guid,
+                                                       const asset_pipeline::ConvexDecompositionSettings &settings);
+#endif
     void draw(rhi::CommandList &commands, std::span<const SceneModelInstance> instances);
 
   private:
