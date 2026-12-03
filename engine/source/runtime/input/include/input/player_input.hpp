@@ -56,10 +56,18 @@ struct Binding {
     std::string id{};
 };
 
+struct ActionModifiers {
+    float smoothing_seconds = 0.0F;
+    float hold_seconds = 0.0F;
+    std::uint32_t tap_count = 1;
+    float tap_window_seconds = 0.3F;
+};
+
 struct Action {
     std::string name;
     ActionType type = ActionType::Button;
     std::vector<Binding> bindings;
+    ActionModifiers modifiers{};
 };
 
 struct ActionMap {
@@ -82,6 +90,8 @@ class STAR_INPUT_API PlayerInput {
 
     // Call once per frame with the events for this player. A tap can set both edge flags in one frame.
     void update(std::span<const WindowEvent> events);
+    // Elapsed time since the preceding update, before applying this frame's events.
+    void update(std::span<const WindowEvent> events, float elapsed_seconds);
     // Configuration changes take effect at the next update.
     [[nodiscard]] bool setEnabled(std::string_view map, bool enabled);
     [[nodiscard]] bool rebind(std::string_view map, std::string_view action, std::size_t index, Control control);
@@ -93,9 +103,22 @@ class STAR_INPUT_API PlayerInput {
     [[nodiscard]] ActionState read(std::string_view map, std::string_view action) const;
 
   private:
+    struct ActionRuntime {
+        ActionState state;
+        math::Vec2 raw_value;
+        float hold_elapsed = 0.0F;
+        float tap_elapsed = 0.0F;
+        std::uint32_t taps = 0;
+        bool raw_held = false;
+
+        void applyButton(const ActionModifiers &modifiers, bool down);
+        void advance(const ActionModifiers &modifiers, float elapsed_seconds);
+        void setHeld(bool held);
+    };
+
     struct MapState {
         ActionMap definition;
-        std::vector<ActionState> actions;
+        std::vector<ActionRuntime> actions;
     };
 
     PlayerInput() = default;

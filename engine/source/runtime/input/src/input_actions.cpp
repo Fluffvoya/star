@@ -149,6 +149,27 @@ std::expected<Action, ArchiveError> parseAction(const ArchiveValue &value, const
         return invalid(path + "/Bindings");
     }
     Action action{std::string(text(*fields, "Name")), *type, {}};
+    if (fields->contains("Modifiers")) {
+        const auto *modifiers = field<Mapping>(*fields, "Modifiers");
+        if (modifiers == nullptr) {
+            return invalid(path + "/Modifiers");
+        }
+        const auto read = [&]<class T>(std::string_view key, T &target) {
+            if (modifiers->contains(key)) {
+                const auto parsed = number<T>(text(*modifiers, key));
+                if (!parsed) {
+                    return false;
+                }
+                target = *parsed;
+            }
+            return true;
+        };
+        if (!read("SmoothingSeconds", action.modifiers.smoothing_seconds) ||
+            !read("HoldSeconds", action.modifiers.hold_seconds) || !read("TapCount", action.modifiers.tap_count) ||
+            !read("TapWindowSeconds", action.modifiers.tap_window_seconds)) {
+            return invalid(path + "/Modifiers");
+        }
+    }
     for (std::size_t index = 0; index < list->size(); ++index) {
         auto binding = parseBinding((*list)[index], path + "/Bindings/" + std::to_string(index));
         if (!binding) {

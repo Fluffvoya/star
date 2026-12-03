@@ -13,6 +13,19 @@ bool isValidBinding(const Binding &binding) {
            std::abs(binding.contribution.y) <= 1.0F && binding.dead_zone >= 0.0F && binding.dead_zone < 1.0F;
 }
 
+bool isValidModifiers(const Action &action) {
+    const auto &modifiers = action.modifiers;
+    if (!std::isfinite(modifiers.smoothing_seconds) || modifiers.smoothing_seconds < 0.0F ||
+        !std::isfinite(modifiers.hold_seconds) || modifiers.hold_seconds < 0.0F || modifiers.tap_count == 0 ||
+        !std::isfinite(modifiers.tap_window_seconds) || modifiers.tap_window_seconds <= 0.0F) {
+        return false;
+    }
+    if (action.type == ActionType::Button) {
+        return modifiers.smoothing_seconds == 0.0F && (modifiers.hold_seconds == 0.0F || modifiers.tap_count == 1);
+    }
+    return modifiers.hold_seconds == 0.0F && modifiers.tap_count == 1;
+}
+
 float applyDeadZone(float value, float dead_zone) {
     const float magnitude = std::max(0.0F, std::abs(value) - dead_zone) / (1.0F - dead_zone);
     return std::copysign(magnitude, value);
@@ -32,6 +45,9 @@ std::expected<PlayerInput, std::string> PlayerInput::create(std::vector<ActionMa
             if (action.name.empty() || !action_names.insert(action.name).second) {
                 return std::unexpected("Empty or duplicate action name in " + map.name + ": " + action.name);
             }
+            if (!isValidModifiers(action)) {
+                return std::unexpected("Invalid modifiers for " + map.name + "/" + action.name);
+            }
             std::set<std::string_view> binding_ids;
             if (action.type > ActionType::Axis2D || !std::ranges::all_of(action.bindings, [&](const Binding &binding) {
                     return isValidBinding(binding) && (binding.id.empty() || binding_ids.insert(binding.id).second);
@@ -42,20 +58,31 @@ std::expected<PlayerInput, std::string> PlayerInput::create(std::vector<ActionMa
     }
     input.m_maps.reserve(maps.size());
     for (auto &map : maps) {
-        std::vector<ActionState> states(map.actions.size());
+        std::vector<ActionRuntime> states(map.actions.size());
         input.m_maps.push_back({std::move(map), std::move(states)});
     }
     return input;
 }
 
 void PlayerInput::update(std::span<const WindowEvent> events) {
+    update(events, 0.0F);
+}
+
+void PlayerInput::update(std::span<const WindowEvent> events, float elapsed_seconds) {
+    const float elapsed = std::isfinite(elapsed_seconds) ? std::max(0.0F, elapsed_seconds) : 0.0F;
     for (auto &map : m_maps) {
-        for (auto &state : map.actions) {
-            state.pressed = false;
-            state.released = false;
+        for (auto &action : map.actions) {
+            action.state.pressed = false;
+            action.state.released = false;
         }
     }
+    // Evaluate configuration and device changes before counting time on the previous input state.
     evaluate();
+    for (auto &map : m_maps) {
+        for (std::size_t index = 0; index < map.actions.size(); ++index) {
+            map.actions[index].advance(map.definition.actions[index].modifiers, elapsed);
+        }
+    }
     for (const auto &event : events) {
         bool changed = false;
         switch (event.type) {
@@ -75,6 +102,16 @@ void PlayerInput::update(std::span<const WindowEvent> events) {
             if (auto desktop = m_devices.find(0); desktop != m_devices.end()) {
                 changed = !desktop->second.empty();
                 desktop->second.clear();
+                for (auto &map : m_maps) {
+                    for (std::size_t index = 0; index < map.actions.size(); ++index) {
+                        if (std::ranges::any_of(map.definition.actions[index].bindings, [](const Binding &binding) {
+                                return binding.control.type == ControlType::Key ||
+                                       binding.control.type == ControlType::MouseButton;
+                            })) {
+                            map.actions[index].taps = 0;
+                        }
+                    }
+                }
             }
             break;
         case WindowEventType::GamepadButtonDown:
@@ -96,6 +133,53 @@ void PlayerInput::update(std::span<const WindowEvent> events) {
         }
         if (changed) {
             evaluate();
+        }
+    }
+    for (auto &map : m_maps) {
+        for (std::size_t index = 0; index < map.actions.size(); ++index) {
+            auto &action = map.actions[index];
+            const float smoothing = map.definition.actions[index].modifiers.smoothing_seconds;
+            if (map.definition.enabled && smoothing > 0.0F) {
+                const float blend = -std::expm1(-elapsed / smoothing);
+                action.state.value = action.state.value + (action.raw_value - action.state.value) * blend;
+            }
+        }
+    }
+}
+
+void PlayerInput::ActionRuntime::setHeld(bool held) {
+    state.pressed |= held && !state.held;
+    state.released |= !held && state.held;
+    state.held = held;
+}
+
+void PlayerInput::ActionRuntime::applyButton(const ActionModifiers &modifiers, bool down) {
+    if (!down) {
+        hold_elapsed = 0.0F;
+        setHeld(false);
+    } else if (!raw_held && modifiers.hold_seconds == 0.0F) {
+        tap_elapsed = 0.0F;
+        if (++taps == modifiers.tap_count) {
+            taps = 0;
+            setHeld(true);
+        }
+    }
+    raw_held = down;
+    state.value = {state.held ? 1.0F : 0.0F, 0.0F};
+}
+
+void PlayerInput::ActionRuntime::advance(const ActionModifiers &modifiers, float elapsed_seconds) {
+    if (taps != 0) {
+        tap_elapsed += elapsed_seconds;
+        if (tap_elapsed > modifiers.tap_window_seconds) {
+            taps = 0;
+        }
+    }
+    if (modifiers.hold_seconds > 0.0F && raw_held && !state.held) {
+        hold_elapsed += elapsed_seconds;
+        if (hold_elapsed >= modifiers.hold_seconds) {
+            setHeld(true);
+            state.value = {1.0F, 0.0F};
         }
     }
 }
@@ -195,7 +279,7 @@ ActionState PlayerInput::read(std::string_view map, std::string_view action) con
     if (definition == actions.end()) {
         return {};
     }
-    return it->actions[static_cast<std::size_t>(definition - actions.begin())];
+    return it->actions[static_cast<std::size_t>(definition - actions.begin())].state;
 }
 
 void PlayerInput::evaluate() {
@@ -225,11 +309,18 @@ void PlayerInput::evaluate() {
                 value.y = 0.0F;
             }
             const float magnitude = math::length(value);
-            state.value = value / std::max(1.0F, magnitude);
-            const bool held = magnitude > 0.0F;
-            state.pressed |= held && !state.held;
-            state.released |= !held && state.held;
-            state.held = held;
+            if (!map.definition.enabled) {
+                state.taps = 0;
+            }
+            if (action.type == ActionType::Button) {
+                state.applyButton(action.modifiers, magnitude > 0.0F);
+            } else {
+                state.raw_value = value / std::max(1.0F, magnitude);
+                if (action.modifiers.smoothing_seconds == 0.0F || !map.definition.enabled) {
+                    state.state.value = state.raw_value;
+                }
+                state.setHeld(magnitude > 0.0F);
+            }
         }
         if (map.definition.enabled) {
             for (const auto &action : map.definition.actions) {

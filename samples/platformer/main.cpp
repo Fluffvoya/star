@@ -294,8 +294,9 @@ void run(Level level, const Options &options, const std::filesystem::path &asset
                         event.code == SDL_BUTTON_LEFT ? brush : '.');
             }
         }
-        player_input.update(events);
-        const double delta = std::min(0.25, clock.tick());
+        const double frame_seconds = clock.tick();
+        player_input.update(events, static_cast<float>(frame_seconds));
+        const double delta = std::min(0.25, frame_seconds);
         if (!editing) {
             elapsed += delta;
             jump_queued |= !captured_key && player_input.read("Gameplay", "Jump").pressed;
