@@ -2,14 +2,16 @@ star_add_module(Renderer renderer
     include/renderer/forward_renderer.hpp
     include/renderer/render_scene.hpp
     include/renderer/sprite_mesh.hpp
+    include/renderer/sprite_renderer.hpp
     include/renderer/tile_map.hpp
     src/forward_renderer.cpp
     src/sprite_mesh.cpp
     src/sprite_mesh_internal.hpp
+    src/sprite_renderer.cpp
     src/tile_map.cpp
 )
 
-target_link_libraries(StarRenderer PUBLIC Star::Asset PRIVATE Star::RHI)
+target_link_libraries(StarRenderer PUBLIC Star::Asset Star::RHI)
 
 if(TARGET StarVulkanRuntime)
     target_sources(StarRenderer PRIVATE src/environment.cpp src/environment.hpp)
@@ -34,5 +36,14 @@ if(TARGET StarVulkanRuntime)
         add_custom_target(StarForwardShaders DEPENDS "${vertex}" "${fragment}" "${unlit}" "${cluster}")
         add_dependencies(StarRenderer StarForwardShaders)
         set_property(TARGET StarForwardShaders PROPERTY STAR_FORWARD_SPIRV "${vertex};${fragment};${unlit};${cluster}")
+
+        set(sprite_shader "${CMAKE_CURRENT_SOURCE_DIR}/shaders/sprite.slang")
+        set(sprite_vertex "${CMAKE_CURRENT_BINARY_DIR}/sprite-vertex.spv")
+        set(sprite_fragment "${CMAKE_CURRENT_BINARY_DIR}/sprite-fragment.spv")
+        star_compile_slang_spirv("${sprite_vertex}" "${sprite_shader}" vertexMain vertex)
+        star_compile_slang_spirv("${sprite_fragment}" "${sprite_shader}" fragmentMain fragment)
+        add_custom_target(StarSpriteShaders DEPENDS "${sprite_vertex}" "${sprite_fragment}")
+        add_dependencies(StarRenderer StarSpriteShaders)
+        set_property(TARGET StarSpriteShaders PROPERTY STAR_SPRITE_SPIRV "${sprite_vertex};${sprite_fragment}")
     endif()
 endif()
