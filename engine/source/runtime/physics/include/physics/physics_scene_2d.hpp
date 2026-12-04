@@ -10,14 +10,19 @@
 #include <optional>
 #include <span>
 #include <variant>
+#include <vector>
 
 namespace star::physics2d {
 
 namespace detail {
 struct Body;
-}
+struct Joint;
+struct Character;
+} // namespace detail
 
 using BodyHandle = SlotMap<std::unique_ptr<detail::Body>>::Handle;
+using JointHandle = SlotMap<std::unique_ptr<detail::Joint>>::Handle;
+using CharacterHandle = SlotMap<std::unique_ptr<detail::Character>>::Handle;
 
 enum class Error : std::uint8_t { InvalidArgument, AllocationFailed, BackendFailure };
 enum class MotionType : std::uint8_t { Static, Kinematic, Dynamic };
@@ -33,9 +38,31 @@ struct CircleCollider {
     math::Vec2 offset;
 };
 
+struct CapsuleCollider {
+    // The capsule axis is vertical; half_height is the half distance between the cap centers.
+    float half_height = 0.5F;
+    float radius = 0.25F;
+    math::Vec2 offset;
+};
+
+struct PolygonCollider {
+    // Convex hull with three to eight counter-clockwise points. Concave input is rejected.
+    std::vector<math::Vec2> points;
+    math::Vec2 offset;
+    float angle = 0.0F;
+};
+
+struct ChainCollider {
+    // A one-sided chain of segments. Looped chains close the last point back to the first.
+    std::vector<math::Vec2> points;
+    bool loop = false;
+};
+
+using ColliderShape = std::variant<BoxCollider, CircleCollider, CapsuleCollider, PolygonCollider, ChainCollider>;
+
 struct BodyDescriptor {
     MotionType motion = MotionType::Static;
-    std::variant<BoxCollider, CircleCollider> collider;
+    ColliderShape collider;
     math::Vec2 position;
     float angle = 0.0F;
     float density = 1.0F;
@@ -73,6 +100,69 @@ struct RayHit {
     float fraction = 0.0F;
 };
 
+struct DistanceJoint {
+    // Anchors are world space points at creation time.
+    math::Vec2 first_anchor;
+    math::Vec2 second_anchor;
+    float min_length = 0.0F;
+    float max_length = 1.0F;
+    bool enable_spring = false;
+    float hertz = 2.0F;
+    float damping_ratio = 1.0F;
+};
+
+struct RevoluteJoint {
+    math::Vec2 anchor;
+    bool enable_limit = false;
+    float lower_angle = 0.0F;
+    float upper_angle = 0.0F;
+    bool enable_motor = false;
+    float motor_speed = 0.0F;
+    float max_motor_torque = 0.0F;
+};
+
+struct PrismaticJoint {
+    math::Vec2 anchor;
+    math::Vec2 axis{1.0F, 0.0F};
+    bool enable_limit = false;
+    float lower_translation = 0.0F;
+    float upper_translation = 0.0F;
+    bool enable_motor = false;
+    float motor_speed = 0.0F;
+    float max_motor_force = 0.0F;
+};
+
+struct WeldJoint {
+    math::Vec2 anchor;
+    float linear_hertz = 0.0F;
+    float angular_hertz = 0.0F;
+};
+
+using JointConstraint = std::variant<DistanceJoint, RevoluteJoint, PrismaticJoint, WeldJoint>;
+
+struct JointDescriptor {
+    BodyHandle first;
+    BodyHandle second;
+    JointConstraint constraint;
+};
+
+struct CharacterDescriptor {
+    // The character position is the bottom center of its capsule.
+    math::Vec2 position;
+    float radius = 0.35F;
+    float half_height = 0.55F;
+    float max_slope = 50.0F * math::pi / 180.0F;
+    float step_height = 0.2F;
+    float stick_distance = 0.2F;
+    float gravity_scale = 1.0F;
+};
+
+struct CharacterState {
+    math::Vec2 position;
+    math::Vec2 velocity;
+    bool grounded = false;
+};
+
 class STAR_PHYSICS_API PhysicsScene final {
   public:
     static constexpr float fixed_step = 1.0F / 60.0F;
@@ -89,6 +179,15 @@ class STAR_PHYSICS_API PhysicsScene final {
     [[nodiscard]] bool setVelocity(BodyHandle body, math::Vec2 velocity);
     [[nodiscard]] bool setTransform(BodyHandle body, math::Vec2 position, float angle);
     [[nodiscard]] bool applyImpulse(BodyHandle body, math::Vec2 impulse);
+
+    [[nodiscard]] std::expected<JointHandle, Error> createJoint(const JointDescriptor &descriptor);
+    [[nodiscard]] bool destroyJoint(JointHandle joint);
+
+    [[nodiscard]] std::expected<CharacterHandle, Error> createCharacter(const CharacterDescriptor &descriptor);
+    [[nodiscard]] bool destroyCharacter(CharacterHandle character);
+    [[nodiscard]] std::optional<CharacterState> readCharacter(CharacterHandle character) const;
+    // Horizontal velocity uses X and Y. A positive jump speed is consumed on the next step while grounded.
+    [[nodiscard]] bool moveCharacter(CharacterHandle character, math::Vec2 velocity, float jump_speed = 0.0F);
 
     // Events are borrowed until the next step or destruction of the scene.
     [[nodiscard]] std::span<const ContactEvent> step();
