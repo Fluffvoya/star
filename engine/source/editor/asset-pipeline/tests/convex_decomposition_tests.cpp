@@ -2,6 +2,10 @@
 
 #include "asset-pipeline/convex_decomposition.hpp"
 
+#ifdef STAR_TEST_COACD_PHYSICS
+#include "physics/physics_scene_3d.hpp"
+#endif
+
 #include <array>
 #include <filesystem>
 #include <stdexcept>
@@ -118,11 +122,31 @@ STAR_TEST(coacdSplitsAConcavePrismUsingTheDefaultBackend) {
         const auto next = (side + 1) % 6;
         indices.insert(indices.end(), {side, next, next + 6, side, next + 6, side + 6});
     }
-    const auto result = decomposeConvex({vertices, indices});
+    TestCache files;
+    const auto result = decomposeConvex({vertices, indices}, {}, &files.cache);
     if (!result) {
         throw std::runtime_error(result.error().message);
     }
     STAR_CHECK(result->hulls.size() >= 2 && result->hulls.size() <= 16);
+    const auto cached = decomposeConvex({vertices, indices}, {}, &files.cache);
+    STAR_CHECK(cached && cached->cache_hit && cached->hulls.size() == result->hulls.size());
+#ifdef STAR_TEST_COACD_PHYSICS
+    namespace p3 = star::physics3d;
+    auto world = p3::PhysicsScene::create({});
+    STAR_CHECK(world);
+    p3::CompoundConvexCollider collider;
+    for (const auto &hull : cached->hulls) {
+        collider.parts.push_back({hull.vertices});
+    }
+    p3::BodyDescriptor descriptor;
+    descriptor.collider = std::move(collider);
+    const auto body = world->createBody(descriptor);
+    STAR_CHECK(body);
+    const auto hit = world->raycast({1.6F, 0.4F, -1.0F}, {0.0F, 0.0F, 3.0F});
+    STAR_CHECK(hit && hit->body == *body);
+    STAR_CHECK(world->raycast({0.4F, 1.6F, -1.0F}, {0.0F, 0.0F, 3.0F}));
+    STAR_CHECK(!world->raycast({1.6F, 1.6F, -1.0F}, {0.0F, 0.0F, 3.0F}));
+#endif
 }
 
 } // namespace
