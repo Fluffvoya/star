@@ -87,10 +87,12 @@ class STAR_PHYSICS_API PhysicsScene final {
     [[nodiscard]] bool destroyBody(BodyHandle body);
     [[nodiscard]] std::optional<BodyState> readBody(BodyHandle body) const;
     [[nodiscard]] bool setVelocity(BodyHandle body, math::Vec2 velocity);
+    [[nodiscard]] bool setTransform(BodyHandle body, math::Vec2 position, float angle);
     [[nodiscard]] bool applyImpulse(BodyHandle body, math::Vec2 impulse);
 
     // Events are borrowed until the next step or destruction of the scene.
     [[nodiscard]] std::span<const ContactEvent> step();
+    [[nodiscard]] std::span<const ContactEvent> step(float time_step);
     [[nodiscard]] std::optional<RayHit> raycast(math::Vec2 origin, math::Vec2 translation,
                                                 std::uint32_t layer_mask = UINT32_MAX, BodyHandle ignore = {}) const;
 

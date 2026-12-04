@@ -218,6 +218,15 @@ bool PhysicsScene::setVelocity(BodyHandle body, math::Vec2 velocity) {
     return true;
 }
 
+bool PhysicsScene::setTransform(BodyHandle body, math::Vec2 position, float angle) {
+    const auto *entry = m_impl ? m_impl->bodies.get(body) : nullptr;
+    if (entry == nullptr || !isFinite(position) || !std::isfinite(angle)) {
+        return false;
+    }
+    b2Body_SetTransform((*entry)->id, toBox2D(position), b2MakeRot(angle));
+    return true;
+}
+
 bool PhysicsScene::applyImpulse(BodyHandle body, math::Vec2 impulse) {
     const auto *entry = m_impl ? m_impl->bodies.get(body) : nullptr;
     if (entry == nullptr || !isFinite(impulse) || b2Body_GetType((*entry)->id) != b2_dynamicBody) {
@@ -227,11 +236,13 @@ bool PhysicsScene::applyImpulse(BodyHandle body, math::Vec2 impulse) {
     return true;
 }
 
-std::span<const ContactEvent> PhysicsScene::step() {
-    if (!m_impl) {
+std::span<const ContactEvent> PhysicsScene::step() { return step(fixed_step); }
+
+std::span<const ContactEvent> PhysicsScene::step(float time_step) {
+    if (!m_impl || !isPositive(time_step)) {
         return {};
     }
-    b2World_Step(m_impl->world, fixed_step, 4);
+    b2World_Step(m_impl->world, time_step, 4);
     const auto events = b2World_GetContactEvents(m_impl->world);
     m_impl->events.clear();
     for (int index = 0; index < events.beginCount; ++index) {

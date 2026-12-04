@@ -109,6 +109,9 @@ class STAR_SCENE_API Scene final {
     [[nodiscard]] std::expected<void, SceneError> registerComponent(const reflect::TypeInfo &type) noexcept;
     [[nodiscard]] std::vector<reflect::TypeId> getRegisteredComponentTypes() const;
     [[nodiscard]] const reflect::TypeInfo *findComponentType(reflect::TypeId type) const noexcept;
+    // Call on the scene owner thread after the first physics step creates the object's rigid body.
+    [[nodiscard]] bool setPhysicsVelocity2D(ObjectHandle handle, math::Vec2 velocity) noexcept;
+    [[nodiscard]] bool applyPhysicsImpulse2D(ObjectHandle handle, math::Vec2 impulse) noexcept;
     [[nodiscard]] std::expected<void, SceneError> unregisterComponents(reflect::ModuleId owner) noexcept;
 
     // Component pointers are borrowed until the next structural commit.
@@ -161,6 +164,7 @@ class STAR_SCENE_API Scene final {
     void releaseModuleObjects(reflect::ModuleId owner) noexcept;
     [[nodiscard]] bool hasComponentsOwnedBy(reflect::ModuleId owner) const noexcept;
     void endPlay(EndPlayReason reason) noexcept;
+    std::expected<void, SceneError> stepPhysics2D(float time_step) noexcept;
     std::expected<void, SceneError> tickObjects(TickGroup group, float dt, std::uint64_t frame) noexcept;
     using ComponentVisitor = void (*)(const void *, ObjectHandle, void *const *) noexcept;
     [[nodiscard]] std::expected<void, SceneError> visitComponents(std::span<const reflect::TypeId> types,

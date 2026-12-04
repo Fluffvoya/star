@@ -21,3 +21,9 @@ star_add_module(Scene scene
 )
 
 target_link_libraries(StarScene PUBLIC Star::Core Star::Reflection Star::Serialization Star::Asset Star::Renderer PRIVATE EnTT::EnTT Star::Jobs Star::Platform)
+
+if(TARGET StarPhysics)
+    target_sources(StarScene PRIVATE src/scene_physics_2d.cpp src/scene_physics_2d.hpp)
+    target_compile_definitions(StarScene PRIVATE STAR_WITH_PHYSICS_2D=1)
+    target_link_libraries(StarScene PRIVATE Star::Physics)
+endif()
