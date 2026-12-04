@@ -20,3 +20,4 @@ M6 的交付要求见[实现方案 §20](../../architecture/implementation-plan.
 | 14 3D 凸包与复合碰撞体 | [Windows x64 MinGW 验证记录](14-convex-colliders.md) |
 | 15 场景音频播放 | [Windows x64 MinGW 验证记录](15-scene-audio.md) |
 | 16 输入动作修饰器 | [Windows x64 MinGW 验证记录](16-input-modifiers.md) |
+| 17 编辑器凸包烘焙 | [Windows x64 Vulkan 实机记录](17-editor-convex-bake.md) |

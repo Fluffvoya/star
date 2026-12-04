@@ -1,10 +1,10 @@
-#include "file_io.hpp"
+#include "editor/file_io.hpp"
 
 #include <fstream>
 
 namespace star::editor {
 
-std::expected<void, EditorError> writeEditorFile(const std::filesystem::path &path, std::string_view text) {
+std::expected<void, EditorError> writeEditorFile(const std::filesystem::path &path, std::string_view bytes) {
     std::error_code error;
     if (const auto parent = path.parent_path(); !parent.empty()) {
         std::filesystem::create_directories(parent, error);
@@ -15,7 +15,7 @@ std::expected<void, EditorError> writeEditorFile(const std::filesystem::path &pa
     }
     const auto temporary = staging / "scene";
     std::ofstream file(temporary, std::ios::binary);
-    file.write(text.data(), static_cast<std::streamsize>(text.size()));
+    file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
     file.close();
     const bool written = file.good();
     if (written) {

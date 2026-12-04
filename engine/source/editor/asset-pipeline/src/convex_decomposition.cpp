@@ -10,6 +10,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <stdexcept>
 #include <utility>
 
 namespace star::asset_pipeline {
@@ -279,6 +280,56 @@ decomposeConvex(ConvexMeshView mesh, const ConvexDecompositionSettings &settings
     } catch (...) {
         return failure(Error::BackendFailure, "Convex decomposition failed");
     }
+}
+
+std::expected<ConvexDecompositionResult, ConvexDecompositionError>
+decomposeModelConvex(const StaticModelAsset &model, const ConvexDecompositionSettings &settings,
+                     const DerivedDataCache *cache) {
+    try {
+        constexpr auto limit = static_cast<std::size_t>(std::numeric_limits<int>::max());
+        std::map<std::array<float, 3>, std::uint32_t> welded;
+        std::vector<math::Vec3> vertices;
+        std::vector<std::uint32_t> indices;
+        for (const auto &part : model.parts) {
+            if (part.indices.size() % 3 != 0 || part.indices.size() > limit - indices.size()) {
+                return failure(Error::InvalidMesh, "Model has invalid triangle indices");
+            }
+            for (const auto index : part.indices) {
+                if (index >= part.vertices.size()) {
+                    return failure(Error::InvalidMesh, "Model has an out-of-range vertex index");
+                }
+                const auto position = part.vertices[index].position;
+                if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z)) {
+                    return failure(Error::InvalidMesh, "Model has a non-finite position");
+                }
+                const auto [entry, added] = welded.try_emplace(
+                    std::array{position.x, position.y, position.z}, static_cast<std::uint32_t>(vertices.size()));
+                if (added) {
+                    vertices.push_back(position);
+                }
+                indices.push_back(entry->second);
+            }
+        }
+        return decomposeConvex({vertices, indices}, settings, cache);
+    } catch (const std::exception &error) {
+        return failure(Error::BackendFailure, error.what());
+    }
+}
+
+std::expected<std::vector<std::byte>, ModelAssetError> writeConvexModel(std::span<const ConvexHullMesh> hulls) {
+    StaticModelAsset model;
+    model.parts.reserve(hulls.size());
+    for (const auto &hull : hulls) {
+        StaticMeshPart part;
+        part.name = "Hull " + std::to_string(model.parts.size() + 1);
+        part.vertices.reserve(hull.vertices.size());
+        for (const auto position : hull.vertices) {
+            part.vertices.push_back({position, {}, {}});
+        }
+        part.indices = hull.indices;
+        model.parts.push_back(std::move(part));
+    }
+    return writeModelAsset(model);
 }
 
 } // namespace star::asset_pipeline

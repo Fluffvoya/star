@@ -6,6 +6,13 @@
 #include "scene/world.hpp"
 #include "scene_viewport.hpp"
 
+#if defined(STAR_EDITOR_MODEL_IMPORT)
+#include "asset-pipeline/convex_decomposition.hpp"
+
+#include <chrono>
+#include <exception>
+#endif
+
 #include <ImGuizmo.h>
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -110,6 +117,13 @@ struct EditorShell::Impl {
     double next_scan = 0.0;
     char rename_buffer[128] = {};
     Guid rename_target;
+#if defined(STAR_EDITOR_MODEL_IMPORT)
+    Guid convex_bake_asset;
+    std::string convex_bake_name;
+    std::string convex_bake_status;
+    asset_pipeline::ConvexDecompositionSettings convex_bake_settings;
+    std::future<std::string> convex_bake_task;
+#endif
 
     static void on_log(const log::LogRecord &record, void *user_data) {
         auto *self = static_cast<Impl *>(user_data);
@@ -794,6 +808,54 @@ struct EditorShell::Impl {
         }
     }
 
+#if defined(STAR_EDITOR_MODEL_IMPORT)
+    void drawConvexBake(bool open) {
+        if (open) {
+            ImGui::OpenPopup("Bake Convex Collider");
+        }
+        if (!ImGui::BeginPopupModal("Bake Convex Collider", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            return;
+        }
+        if (convex_bake_task.valid() &&
+            convex_bake_task.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            try {
+                convex_bake_status = convex_bake_task.get();
+            } catch (const std::exception &error) {
+                convex_bake_status = error.what();
+            }
+        }
+        ImGui::TextUnformatted(convex_bake_name.c_str());
+        ImGui::BeginDisabled(convex_bake_task.valid());
+        auto &settings = convex_bake_settings;
+        ImGui::InputFloat("Concavity", &settings.concavity, 0.01F, 0.05F, "%.3f");
+        constexpr std::uint32_t step = 1;
+        ImGui::InputScalar("Max Hulls", ImGuiDataType_U32, &settings.max_hulls, &step);
+        ImGui::InputScalar("Max Vertices per Hull", ImGuiDataType_U32, &settings.max_vertices_per_hull, &step);
+        ImGui::InputScalar("Samples", ImGuiDataType_U32, &settings.samples, &step);
+        ImGui::InputScalar("Search Nodes", ImGuiDataType_U32, &settings.search_nodes, &step);
+        ImGui::InputScalar("Search Iterations", ImGuiDataType_U32, &settings.search_iterations, &step);
+        ImGui::InputScalar("Search Depth", ImGuiDataType_U32, &settings.search_depth, &step);
+        ImGui::InputScalar("Seed", ImGuiDataType_U32, &settings.seed, &step);
+        if (ImGui::Button("Bake")) {
+            try {
+                convex_bake_task = scene_viewport->bakeCollider(convex_bake_asset, settings);
+                convex_bake_status = "Baking convex hulls...";
+            } catch (const std::exception &error) {
+                convex_bake_status = error.what();
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Close")) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndDisabled();
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 450.0F);
+        ImGui::TextUnformatted(convex_bake_status.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::EndPopup();
+    }
+#endif
+
     void draw_content(bool focus) {
         if (!show_content) {
             return;
@@ -843,6 +905,9 @@ struct EditorShell::Impl {
         if (pending) {
             requestTransition(std::move(pending));
         }
+#if defined(STAR_EDITOR_MODEL_IMPORT)
+        bool open_convex_bake = false;
+#endif
         if (!model_assets.empty()) {
             ImGui::SeparatorText("Models");
             const bool can_place = document && !document->isRecovering() && !play_document;
@@ -864,9 +929,23 @@ struct EditorShell::Impl {
                 if (ImGui::IsItemHovered()) {
                     ImGui::SetTooltip("%s", asset.source.string().c_str());
                 }
+#if defined(STAR_EDITOR_MODEL_IMPORT)
+                if (asset_pipeline::isCoacdAvailable() && ImGui::BeginPopupContextItem("Model Actions")) {
+                    if (ImGui::MenuItem("Bake Convex Collider")) {
+                        convex_bake_asset = asset.guid;
+                        convex_bake_name = asset.source.generic_string();
+                        convex_bake_status.clear();
+                        open_convex_bake = true;
+                    }
+                    ImGui::EndPopup();
+                }
+#endif
                 ImGui::PopID();
             }
         }
+#if defined(STAR_EDITOR_MODEL_IMPORT)
+        drawConvexBake(open_convex_bake);
+#endif
         ImGui::End();
     }
 

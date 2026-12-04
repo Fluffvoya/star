@@ -130,13 +130,38 @@ STAR_TEST(coacdSplitsAConcavePrismUsingTheDefaultBackend) {
     STAR_CHECK(result->hulls.size() >= 2 && result->hulls.size() <= 16);
     const auto cached = decomposeConvex({vertices, indices}, {}, &files.cache);
     STAR_CHECK(cached && cached->cache_hit && cached->hulls.size() == result->hulls.size());
+
+    // Imported render geometry can have duplicate positions across faces and material parts.
+    star::StaticModelAsset render_model;
+    for (std::size_t first = 0; first < indices.size(); first += 3) {
+        auto &part = render_model.parts.emplace_back();
+        for (std::size_t corner = 0; corner < 3; ++corner) {
+            part.vertices.push_back({vertices[indices[first + corner]], {}, {}});
+        }
+        part.indices = {0, 1, 2};
+    }
+    const auto baked = decomposeModelConvex(render_model, {}, &files.cache);
+    STAR_CHECK(baked && baked->hulls.size() > 1);
+    const auto repeated = decomposeModelConvex(render_model, {}, &files.cache);
+    STAR_CHECK(repeated && repeated->cache_hit);
+    render_model.parts.pop_back();
+    const auto open = decomposeModelConvex(render_model, {}, &files.cache);
+    STAR_CHECK(!open && open.error().code == ConvexDecompositionErrorCode::InvalidMesh);
+    const auto payload = writeConvexModel(repeated->hulls);
+    STAR_CHECK(payload);
+    const auto decoded = star::readModelAsset(*payload);
+    STAR_CHECK(decoded && decoded->parts.size() == repeated->hulls.size());
+
 #ifdef STAR_TEST_COACD_PHYSICS
     namespace p3 = star::physics3d;
     auto world = p3::PhysicsScene::create({});
     STAR_CHECK(world);
     p3::CompoundConvexCollider collider;
-    for (const auto &hull : cached->hulls) {
-        collider.parts.push_back({hull.vertices});
+    for (const auto &hull : decoded->parts) {
+        auto &part = collider.parts.emplace_back();
+        for (const auto &vertex : hull.vertices) {
+            part.points.push_back(vertex.position);
+        }
     }
     p3::BodyDescriptor descriptor;
     descriptor.collider = std::move(collider);

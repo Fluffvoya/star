@@ -1,6 +1,6 @@
 #include "editor/project.hpp"
 
-#include "file_io.hpp"
+#include "editor/file_io.hpp"
 
 #include <algorithm>
 #include <fstream>

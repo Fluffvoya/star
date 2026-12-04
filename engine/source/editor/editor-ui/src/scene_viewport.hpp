@@ -25,6 +25,10 @@ class SceneViewport final {
     void setProjectRoot(const std::filesystem::path &root);
     void refreshAssets();
     [[nodiscard]] std::span<const SceneModelAsset> getModelAssets();
+#if defined(STAR_EDITOR_MODEL_IMPORT)
+    [[nodiscard]] std::future<std::string> bakeCollider(Guid guid,
+                                                       const asset_pipeline::ConvexDecompositionSettings &settings);
+#endif
     void draw(EditorDocument &document, float delta_seconds, bool game_view);
     void render(rhi::CommandList &commands);
 
