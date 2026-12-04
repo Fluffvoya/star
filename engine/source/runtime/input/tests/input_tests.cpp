@@ -121,6 +121,60 @@ STAR_TEST(inputUsesAssignedGamepadsAndClearsDisconnectedControls) {
     STAR_CHECK(!second->read("Gameplay", "Jump").held);
 }
 
+STAR_TEST(inputAppliesHoldAndMultiTapWithFrameTime) {
+    auto input = PlayerInput::create({{"Gameplay",
+                                      true,
+                                      {{"Hold", ActionType::Button, {{jump_key}}, {.hold_seconds = 0.25F}},
+                                       {"Tap", ActionType::Button, {{jump_key}}, {.tap_count = 2}}}}});
+    STAR_CHECK(input);
+    constexpr WindowEvent down{.type = WindowEventType::KeyDown, .code = jump_key.code};
+    constexpr WindowEvent up{.type = WindowEventType::KeyUp, .code = jump_key.code};
+    constexpr std::array tap{down, up};
+    const auto hold = [&] { return input->read("Gameplay", "Hold"); };
+    const auto multi_tap = [&] { return input->read("Gameplay", "Tap"); };
+
+    input->update(tap, 1.0F);
+    STAR_CHECK(!hold().pressed && !multi_tap().pressed);
+    input->update(std::array{down}, 0.5F);
+    STAR_CHECK(!hold().held && !multi_tap().held);
+    input->update({}, 0.125F);
+    STAR_CHECK(!hold().held);
+    input->update({}, 0.125F);
+    STAR_CHECK(hold().pressed && hold().held && hold().value.x == 1.0F);
+    input->update(std::array{up}, 0.125F);
+    STAR_CHECK(hold().released && hold().value.x == 0.0F);
+
+    input->update(tap, 0.5F);
+    STAR_CHECK(!multi_tap().pressed);
+    input->update(tap, 0.25F);
+    STAR_CHECK(multi_tap().pressed && multi_tap().released && !multi_tap().held);
+    input->update(tap, 0.25F);
+    input->update(std::array{WindowEvent{.type = WindowEventType::FocusLost}}, 0.01F);
+    input->update(tap, 0.01F);
+    STAR_CHECK(!multi_tap().pressed);
+}
+
+STAR_TEST(inputSmoothsAxisValuesAndClearsThemWhenTheMapIsDisabled) {
+    Action move{"Move", ActionType::Axis1D, {{move_right_key}}, {.smoothing_seconds = 0.25F}};
+    auto input = PlayerInput::create({{"Gameplay", true, {move}}});
+    STAR_CHECK(input);
+    constexpr WindowEvent down{.type = WindowEventType::KeyDown, .code = move_right_key.code};
+    constexpr WindowEvent up{.type = WindowEventType::KeyUp, .code = move_right_key.code};
+    const auto read = [&] { return input->read("Gameplay", "Move"); };
+    input->update(std::array{down}, 0.125F);
+    STAR_CHECK(read().pressed && std::abs(read().value.x - 0.393469F) < 0.00001F);
+    input->update({}, 0.125F);
+    STAR_CHECK(!read().pressed && std::abs(read().value.x - 0.632121F) < 0.00001F);
+    input->update(std::array{up}, 0.125F);
+    STAR_CHECK(read().released && std::abs(read().value.x - 0.383400F) < 0.00001F);
+    STAR_CHECK(input->setEnabled("Gameplay", false));
+    input->update({}, 0.0F);
+    STAR_CHECK(read().value.x == 0.0F);
+
+    move.modifiers.hold_seconds = 0.2F;
+    STAR_CHECK(!PlayerInput::create({{"Gameplay", true, {move}}}));
+}
+
 constexpr std::string_view input_asset = R"yaml(
 Type: InputActions
 Version: 1
@@ -154,6 +208,26 @@ STAR_TEST(inputAssetsLoadNamedControlsAndValidateBindings) {
     std::string duplicates(input_asset);
     duplicates.replace(duplicates.find("Id: Primary"), 11, "Id: Gamepad");
     STAR_CHECK(!InputActions::readYaml(duplicates));
+}
+
+STAR_TEST(inputAssetsLoadOptionalActionModifiers) {
+    std::string source(input_asset);
+    const auto offset = source.find("          Bindings:");
+    source.insert(offset, "          Modifiers:\n            TapCount: 2\n            TapWindowSeconds: 0.2\n");
+    const auto actions = InputActions::readYaml(source);
+    STAR_CHECK(actions);
+    auto input = actions->createPlayer();
+    STAR_CHECK(input);
+    const std::array tap{WindowEvent{.type = WindowEventType::KeyDown, .code = jump_key.code},
+                         WindowEvent{.type = WindowEventType::KeyUp, .code = jump_key.code}};
+    input->update(tap, 0.0F);
+    STAR_CHECK(!input->read("Gameplay", "Jump").pressed);
+    input->update(tap, 0.25F);
+    STAR_CHECK(!input->read("Gameplay", "Jump").pressed);
+    input->update(tap, 0.125F);
+    STAR_CHECK(input->read("Gameplay", "Jump").pressed);
+    source.insert(offset + std::string_view("          Modifiers:\n").size(), "            HoldSeconds: 0.5\n");
+    STAR_CHECK(!InputActions::readYaml(source));
 }
 
 STAR_TEST(inputProfilesRoundTripAndTargetTheStableBindingId) {

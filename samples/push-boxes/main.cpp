@@ -246,8 +246,9 @@ void run(const Options &options, const std::filesystem::path &assets, const Impa
                 }
             }
         }
-        input.update(events);
-        const double delta = std::min(0.25, clock.tick());
+        const double frame_seconds = clock.tick();
+        input.update(events, static_cast<float>(frame_seconds));
+        const double delta = std::min(0.25, frame_seconds);
         elapsed += options.demo ? physics3d::PhysicsScene::fixed_step : delta;
         jump_queued |= input.read("Gameplay", "Jump").pressed;
         while (elapsed >= physics3d::PhysicsScene::fixed_step) {
