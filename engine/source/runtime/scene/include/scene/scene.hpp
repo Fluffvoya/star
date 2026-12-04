@@ -115,6 +115,11 @@ class STAR_SCENE_API Scene final {
     [[nodiscard]] bool applyPhysicsImpulse2D(ObjectHandle handle, math::Vec2 impulse) noexcept;
     [[nodiscard]] bool setPhysicsVelocity3D(ObjectHandle handle, math::Vec3 velocity) noexcept;
     [[nodiscard]] bool applyPhysicsImpulse3D(ObjectHandle handle, math::Vec3 impulse) noexcept;
+    // Character controllers read horizontal velocity and consume a positive jump speed on the next step.
+    [[nodiscard]] bool movePhysicsCharacter2D(ObjectHandle handle, math::Vec2 velocity,
+                                              float jump_speed = 0.0F) noexcept;
+    [[nodiscard]] bool movePhysicsCharacter3D(ObjectHandle handle, math::Vec2 velocity,
+                                              float jump_speed = 0.0F) noexcept;
     // Configure the location of GUID-named baked SMDL files before the first 3D physics step.
     [[nodiscard]] bool setConvexColliderDirectory(const std::filesystem::path &directory) noexcept;
     // Configure the location of `<guid>.tilemap` files used by TilemapCollider2D before the first 2D step.

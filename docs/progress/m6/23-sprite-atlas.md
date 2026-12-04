@@ -31,7 +31,7 @@
 
 ## 与任务描述的差异
 
-- 本仓库快照中不存在 `SpriteRenderer2D` 组件与 `buildSpriteScene`（此前只有 renderer 模块内的 `SpriteRenderer` 类与 `SpriteMesh`），因此不是“改为引用资产”，而是本轮新建这两者，并保留 `SpriteStyle::uv` 直填作为低层入口。
+- `SpriteRenderer2D` 与 `buildSpriteScene` 来自阶段 21 的分支 `feat/m6-gap-closure`（本 PR 一并合入）。合并时保留它的 UV 直填字段作为低层入口，新增 `region` 与 `pixels_per_unit`；区域精灵改由 `buildAtlasSpriteScene` 提取，两者按参数类型区分。
 - 仓库中没有 pak 打包器，也没有内容烘焙管线（资产按 DDC 键写入派生数据缓存）。因此“烘焙把图集纹理与精灵矩形表写入 pak”无法实现；当前形态是把二进制归档写入 DDC，图集页纹理仍由纹理导入器单独烘焙。
 - 纹理预览目前只呈现数据模型（`describeTexture`），面板里还没有把烘焙后的纹理上传成 GPU 贴图并绘制缩略图，因为编辑器没有加载 DDC 纹理的通道。
 
@@ -40,7 +40,7 @@
 - `asset-tests`：`.atlas` 的 YAML 往返、二进制往返、按名查找，以及 9 类不一致文档（重名、矩形越界、页越界、九宫格边距超界、轴心越界、Box 尺寸为零、空页表、无效纹理 Guid、零尺寸矩形）的拒绝。
 - `asset-pipeline-tests`：导入器拒绝越界区域、空输入、非法 YAML 与错误类型；缓存按平台与源内容分键，导入器版本或名称不匹配报 `InvalidMeta`。
 - `renderer-tests`：区域 UV 与 `atlasRegion` 一致、像素到世界单位换算、九宫格边距、轴心放置与尺寸覆盖，以及提取结果能被 `buildSpriteMesh` 合批。
-- `scene-tests`：`SpriteRenderer2D` 的 YAML 往返、`buildSpriteScene` 的放置/尺寸/层序/纹理绑定，以及缺少图集、缺少页纹理、缺少区域的错误码。
+- `scene-tests`：`SpriteRenderer2D` 的 YAML 往返、`buildAtlasSpriteScene` 的放置/尺寸/层序/纹理绑定，以及缺少图集、缺少页纹理、缺少区域的错误码。
 - `editor-tests`：切片增删改与校验失败时模型不变、YAML 导出后重新打开一致；纹理预览的 mip 数、格式标签、常驻字节数与通道。
 - 编辑器面板通过完整构建验证，尚未在 Vulkan 实机上交互验证。
 - 完整构建通过，`ctest` 23/23 全绿（7.37s）。

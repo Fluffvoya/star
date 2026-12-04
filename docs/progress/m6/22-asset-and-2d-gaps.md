@@ -35,8 +35,8 @@
 
 ## 与任务描述的差异
 
-- 本仓库快照中不存在 `SpriteRenderer2D`、`TilemapRenderer2D` 组件与 `buildSpriteScene`，只有 renderer 模块内的 `SpriteRenderer` 类、`SpriteMesh` 与 `SpriteStyle`。因此 `TilemapCollider2D` 的目录约定改为可配置目录（仿 `setConvexColliderDirectory` 的 `Scene::setTilemapDirectory`），而不是沿用不存在的场景构建函数。
-- `docs/progress/m6/21-component-gap-closure.md` 不存在（目录内只有 01–20），格式参照 18、19 号报告。
+- 开工时 `main` 上不存在 `SpriteRenderer2D`、`TilemapRenderer2D` 与 `buildSpriteScene`，它们在未合并的 `feat/m6-gap-closure`（阶段 21）上，本 PR 一并合入。因此 `TilemapCollider2D` 的目录约定采用可配置目录（仿 `setConvexColliderDirectory` 的 `Scene::setTilemapDirectory`）。
+- `docs/progress/m6/21-component-gap-closure.md` 同样来自阶段 21 分支，合并后随本 PR 进入 `main`。
 
 ## 验证
 

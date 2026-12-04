@@ -21,7 +21,7 @@ const SpriteAtlasBinding *findBinding(std::span<const SpriteAtlasBinding> atlase
 } // namespace
 
 std::expected<std::vector<renderer::Sprite>, SpriteSceneError>
-buildSpriteScene(Scene &scene, std::span<const SpriteAtlasBinding> atlases) {
+buildAtlasSpriteScene(Scene &scene, std::span<const SpriteAtlasBinding> atlases) {
     std::vector<renderer::Sprite> sprites;
     std::expected<void, SpriteSceneError> status;
     const auto visited =
@@ -51,9 +51,10 @@ buildSpriteScene(Scene &scene, std::span<const SpriteAtlasBinding> atlases) {
                 }
                 renderer::SpritePlacement placement;
                 placement.origin = {transform->matrix.columns[3].x, transform->matrix.columns[3].y};
-                placement.size = renderer.size;
+                // A region supplies its own rectangle, pivot and pixel size. The component fields stay
+                // the low level entry for sprites that have no region.
                 placement.pixels_per_unit = renderer.pixels_per_unit;
-                placement.tint = {renderer.tint.x, renderer.tint.y, renderer.tint.z, renderer.opacity};
+                placement.tint = renderer.tint;
                 placement.layer = renderer.layer;
                 placement.order = renderer.order;
                 auto sprite = renderer::spriteFromRegion(*binding->asset, *region, placement);
