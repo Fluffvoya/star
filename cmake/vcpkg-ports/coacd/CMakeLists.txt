@@ -1,0 +1,20 @@
+cmake_minimum_required(VERSION 3.24)
+project(CoACD LANGUAGES CXX)
+
+set(source "${CMAKE_CURRENT_SOURCE_DIR}/..")
+file(GLOB_RECURSE implementations "${source}/src/*.cpp" "${source}/src/*.cc")
+list(FILTER implementations EXCLUDE REGEX "/preprocess[^/]*$")
+
+add_library(coacd STATIC "${source}/public/coacd.cpp" ${implementations})
+target_compile_features(coacd PRIVATE cxx_std_20)
+target_compile_definitions(coacd PUBLIC COACD_STATIC PRIVATE WITH_3RD_PARTY_LIBS=0 DISABLE_SPDLOG)
+target_include_directories(coacd PRIVATE "${CDT_INCLUDE_DIR}" PUBLIC "$<INSTALL_INTERFACE:include>")
+set_target_properties(coacd PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden)
+if(MSVC)
+    target_compile_definitions(coacd PRIVATE _USE_MATH_DEFINES)
+    target_compile_options(coacd PRIVATE /bigobj)
+endif()
+
+install(TARGETS coacd EXPORT CoACDConfig ARCHIVE DESTINATION lib)
+install(FILES "${source}/public/coacd.h" DESTINATION include/CoACD)
+install(EXPORT CoACDConfig NAMESPACE CoACD:: DESTINATION lib/cmake/CoACD)

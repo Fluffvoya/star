@@ -20,6 +20,10 @@
     "physics": {
       "description": "Runtime physics backends",
       "dependencies": ["box2d", "joltphysics"]
+    },
+    "convex-decomposition": {
+      "description": "Editor-side CoACD convex decomposition",
+      "dependencies": ["coacd"]
     }
   },
   "overrides": [

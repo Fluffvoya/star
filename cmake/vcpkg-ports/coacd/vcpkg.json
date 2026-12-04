@@ -1,0 +1,11 @@
+{
+  "name": "coacd",
+  "version": "1.0.14",
+  "description": "Collision-aware approximate convex mesh decomposition",
+  "homepage": "https://github.com/SarahWeiii/CoACD",
+  "license": "MIT AND MPL-2.0",
+  "dependencies": [
+    { "name": "vcpkg-cmake", "host": true },
+    { "name": "vcpkg-cmake-config", "host": true }
+  ]
+}
