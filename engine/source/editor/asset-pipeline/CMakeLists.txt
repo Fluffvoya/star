@@ -1,5 +1,7 @@
 star_add_module(AssetPipeline asset-pipeline
     include/asset-pipeline/asset_database.hpp
+    include/asset-pipeline/audio_importer.hpp
+    include/asset-pipeline/cached_audio_import.hpp
     include/asset-pipeline/convex_decomposition.hpp
     include/asset-pipeline/derived_data_cache.hpp
     include/asset-pipeline/texture_importer.hpp
@@ -8,6 +10,8 @@ star_add_module(AssetPipeline asset-pipeline
     include/asset-pipeline/model_importer.hpp
     include/asset-pipeline/cached_model_import.hpp
     src/asset_database.cpp
+    src/audio_importer.cpp
+    src/cached_audio_import.cpp
     src/convex_decomposition.cpp
     src/derived_data_cache.cpp
     src/texture_importer.cpp

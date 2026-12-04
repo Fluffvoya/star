@@ -117,6 +117,8 @@ class STAR_SCENE_API Scene final {
     [[nodiscard]] bool applyPhysicsImpulse3D(ObjectHandle handle, math::Vec3 impulse) noexcept;
     // Configure the location of GUID-named baked SMDL files before the first 3D physics step.
     [[nodiscard]] bool setConvexColliderDirectory(const std::filesystem::path &directory) noexcept;
+    // Configure the location of `<guid>.tilemap` files used by TilemapCollider2D before the first 2D step.
+    [[nodiscard]] bool setTilemapDirectory(const std::filesystem::path &directory) noexcept;
     [[nodiscard]] std::expected<void, SceneError> unregisterComponents(reflect::ModuleId owner) noexcept;
 
     // Component pointers are borrowed until the next structural commit.

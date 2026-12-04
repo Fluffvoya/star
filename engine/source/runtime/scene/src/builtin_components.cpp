@@ -32,6 +32,17 @@ std::span<const reflect::TypeInfo> builtinComponents() noexcept {
         makeProperty<MeshRenderer, bool, &MeshRenderer::cast_shadows>("cast_shadows"),
         makeProperty<MeshRenderer, std::uint32_t, &MeshRenderer::layer_mask>("layer_mask"),
     };
+    static const std::array camera_2d{
+        makeProperty<Camera2D, float, &Camera2D::orthographic_height>("orthographic_height"),
+        makeProperty<Camera2D, float, &Camera2D::near_plane>("near_plane"),
+        makeProperty<Camera2D, float, &Camera2D::far_plane>("far_plane"),
+    };
+    static const std::array pixel_perfect_camera_2d{
+        makeProperty<PixelPerfectCamera2D, std::uint32_t, &PixelPerfectCamera2D::reference_width>("reference_width"),
+        makeProperty<PixelPerfectCamera2D, std::uint32_t, &PixelPerfectCamera2D::reference_height>("reference_height"),
+        makeProperty<PixelPerfectCamera2D, float, &PixelPerfectCamera2D::pixels_per_unit>("pixels_per_unit"),
+        makeProperty<PixelPerfectCamera2D, bool, &PixelPerfectCamera2D::integer_scaling>("integer_scaling"),
+    };
     static const std::array light{
         makeProperty<Light, bool, &Light::directional>("directional"),
         makeProperty<Light, math::Vec3, &Light::color>("color"),
@@ -57,7 +68,7 @@ std::span<const reflect::TypeInfo> builtinComponents() noexcept {
                                                .enum_ops = reflect::makeEnumOps<RigidBodyMotion>()};
     static const std::array rigid_body_3d{
         makeProperty<RigidBody3D, RigidBodyMotion, &RigidBody3D::motion>("motion", reflect::PropertyFlags::None,
-                                                                       &motion_type),
+                                                                         &motion_type),
         makeProperty<RigidBody3D, float, &RigidBody3D::mass>("mass"),
         makeProperty<RigidBody3D, float, &RigidBody3D::friction>("friction"),
         makeProperty<RigidBody3D, float, &RigidBody3D::restitution>("restitution"),
@@ -101,6 +112,11 @@ std::span<const reflect::TypeInfo> builtinComponents() noexcept {
         makeProperty<CircleCollider2D, float, &CircleCollider2D::radius>("radius"),
         makeProperty<CircleCollider2D, math::Vec2, &CircleCollider2D::offset>("offset"),
     };
+    static const std::array tilemap_collider{
+        makeProperty<TilemapCollider2D, Guid, &TilemapCollider2D::tilemap>("tilemap"),
+        makeProperty<TilemapCollider2D, float, &TilemapCollider2D::tile_size>("tile_size"),
+        makeProperty<TilemapCollider2D, bool, &TilemapCollider2D::one_way>("one_way"),
+    };
     static constexpr std::array audio_buses{
         reflect::EnumEntry{"Master", std::uint64_t(AudioOutputBus::Master)},
         reflect::EnumEntry{"Music", std::uint64_t(AudioOutputBus::Music)},
@@ -139,6 +155,8 @@ std::span<const reflect::TypeInfo> builtinComponents() noexcept {
     static const std::array types{
         describe<Transform>(transform),
         describe<Camera>(camera),
+        describe<Camera2D>(camera_2d),
+        describe<PixelPerfectCamera2D>(pixel_perfect_camera_2d),
         describe<MeshRenderer>(mesh),
         describe<Light>(light),
         describe<RigidBody3D>(rigid_body_3d),
@@ -150,6 +168,7 @@ std::span<const reflect::TypeInfo> builtinComponents() noexcept {
         describe<RigidBody2D>(rigid_body),
         describe<BoxCollider2D>(box_collider),
         describe<CircleCollider2D>(circle_collider),
+        describe<TilemapCollider2D>(tilemap_collider),
         describe<AudioSource>(audio_source),
         describe<AudioListener>(audio_listener),
     };

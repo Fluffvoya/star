@@ -788,6 +788,14 @@ bool Scene::setConvexColliderDirectory([[maybe_unused]] const std::filesystem::p
 #endif
 }
 
+bool Scene::setTilemapDirectory([[maybe_unused]] const std::filesystem::path &directory) noexcept {
+#ifdef STAR_WITH_SCENE_PHYSICS
+    return !isBusy() && !m_world.isBusy() && m_impl->physics2d.setTilemapDirectory(directory);
+#else
+    return false;
+#endif
+}
+
 bool Scene::hasComponentsOwnedBy(reflect::ModuleId owner) const noexcept {
     return std::ranges::any_of(m_impl->components,
                                [owner](const auto &pool) { return pool.second.type->owner == owner; });

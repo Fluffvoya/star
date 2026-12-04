@@ -33,6 +33,14 @@ bool isValid(const BodyDescriptor &descriptor) {
         return isPositive(box->half_extents.x) && isPositive(box->half_extents.y) && isFinite(box->offset) &&
                std::isfinite(box->angle);
     }
+    if (const auto *chain = std::get_if<ChainCollider>(&descriptor.collider)) {
+        if (chain->contours.empty() || descriptor.motion != MotionType::Static) {
+            return false;
+        }
+        return std::ranges::all_of(chain->contours, [](const std::vector<math::Vec2> &contour) {
+            return contour.size() >= 4 && std::ranges::all_of(contour, isFinite);
+        });
+    }
     const auto &circle = std::get<CircleCollider>(descriptor.collider);
     return isPositive(circle.radius) && isFinite(circle.offset);
 }
@@ -78,6 +86,7 @@ struct Body {
     b2BodyId id{};
     BodyHandle handle;
     std::uint64_t user_data = 0;
+    bool one_way = false;
 
     ~Body() {
         if (B2_IS_NON_NULL(id)) {
@@ -104,6 +113,19 @@ struct PhysicsScene::Impl {
     static const detail::Body *getBodyForShape(b2ShapeId shape) {
         return b2Shape_IsValid(shape) ? static_cast<const detail::Body *>(b2Body_GetUserData(b2Shape_GetBody(shape)))
                                       : nullptr;
+    }
+
+    // One-way colliders drop every contact whose normal does not point away from the platform top,
+    // which lets a body travel upward through the surface and land on it from above.
+    static bool filterOneWay(b2ShapeId shape_a, b2ShapeId shape_b, b2Manifold *manifold, void *) {
+        const auto *first = getBodyForShape(shape_a);
+        const auto *second = getBodyForShape(shape_b);
+        if (first == nullptr || second == nullptr || first->one_way == second->one_way) {
+            return true;
+        }
+        // The manifold normal points from shape A to shape B.
+        const float height = first->one_way ? manifold->normal.y : -manifold->normal.y;
+        return height > 0.0F;
     }
 
     void appendEvent(b2ShapeId first_shape, b2ShapeId second_shape, bool touching) {
@@ -142,6 +164,7 @@ std::expected<PhysicsScene, Error> PhysicsScene::create(math::Vec2 gravity) {
     if (B2_IS_NULL(impl->world)) {
         return std::unexpected(Error::BackendFailure);
     }
+    b2World_SetPreSolveCallback(impl->world, &Impl::filterOneWay, nullptr);
     return PhysicsScene(std::move(impl));
 }
 
@@ -154,6 +177,7 @@ std::expected<BodyHandle, Error> PhysicsScene::createBody(const BodyDescriptor &
         return std::unexpected(Error::AllocationFailed);
     }
     body->user_data = descriptor.user_data;
+    body->one_way = descriptor.one_way;
     auto body_definition = b2DefaultBodyDef();
     constexpr b2BodyType body_types[] = {b2_staticBody, b2_kinematicBody, b2_dynamicBody};
     body_definition.type = body_types[static_cast<std::size_t>(descriptor.motion)];
@@ -176,6 +200,42 @@ std::expected<BodyHandle, Error> PhysicsScene::createBody(const BodyDescriptor &
     shape_definition.filter.categoryBits = descriptor.category_bits;
     shape_definition.filter.maskBits = descriptor.collision_mask;
     shape_definition.enableContactEvents = descriptor.motion != MotionType::Static;
+    if (const auto *chain = std::get_if<ChainCollider>(&descriptor.collider)) {
+        // Each contour becomes one closed chain. Box2D clones the points, so the scratch buffer can be reused.
+        for (const auto &contour : chain->contours) {
+            std::vector<b2Vec2> points;
+            points.reserve(contour.size());
+            for (const auto point : contour) {
+                points.push_back(toBox2D(point));
+            }
+            auto chain_definition = b2DefaultChainDef();
+            chain_definition.points = points.data();
+            chain_definition.count = static_cast<int>(points.size());
+            chain_definition.materials = &shape_definition.material;
+            chain_definition.materialCount = 1;
+            chain_definition.filter = shape_definition.filter;
+            chain_definition.isLoop = true;
+            if (B2_IS_NULL(b2CreateChain(body->id, &chain_definition))) {
+                return std::unexpected(Error::BackendFailure);
+            }
+        }
+        if (descriptor.one_way) {
+            // Chains do not expose a pre-solve switch, so every generated segment shape opts in.
+            const int shape_count = b2Body_GetShapeCount(body->id);
+            std::vector<b2ShapeId> shapes(static_cast<std::size_t>(std::max(shape_count, 0)));
+            if (shape_count > 0 && b2Body_GetShapes(body->id, shapes.data(), shape_count) > 0) {
+                for (const auto segment : shapes) {
+                    b2Shape_EnablePreSolveEvents(segment, true);
+                }
+            }
+        }
+        auto handle = m_impl->bodies.emplace(std::move(body));
+        if (!handle) {
+            return std::unexpected(Error::AllocationFailed);
+        }
+        (*m_impl->bodies.get(*handle))->handle = *handle;
+        return *handle;
+    }
     b2ShapeId shape;
     if (const auto *box = std::get_if<BoxCollider>(&descriptor.collider)) {
         const auto polygon =

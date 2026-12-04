@@ -8,6 +8,8 @@
 
 namespace star {
 
+class AssetManager;
+
 // A World owns its scenes and keeps their addresses stable until unloaded.
 class STAR_SCENE_API World final {
   public:
@@ -33,7 +35,14 @@ class STAR_SCENE_API World final {
 
     // Call on the world owner thread. Clip registrations belong to the configured audio engine.
     [[nodiscard]] std::expected<void, audio::AudioError> enableAudio(audio::OutputMode mode) noexcept;
-    [[nodiscard]] bool registerAudioClip(Guid clip, const std::filesystem::path &path) noexcept;
+    // AudioSource clips resolve through this manager. The manager is not owned and must outlive the world.
+    void setAssetManager(AssetManager *manager) noexcept;
+    [[nodiscard]] AssetManager *getAssetManager() const noexcept;
+    [[deprecated(
+        "Register an AudioClip asset with AssetManager and assign its GUID to AudioSource::clip")]] [[nodiscard]] bool
+    registerAudioClip(Guid clip, const std::filesystem::path &path) noexcept;
+    // Resolves and retains every AudioSource clip. Call after loading scenes and before the first tick.
+    void preloadAudioClips() noexcept;
     [[nodiscard]] std::expected<std::size_t, audio::AudioError> mixAudio(std::span<float> samples) noexcept;
 
   private:
@@ -65,6 +74,7 @@ class STAR_SCENE_API World final {
     bool m_loading_module = false;
     std::vector<std::unique_ptr<Scene>> m_scenes;
     std::unique_ptr<AudioState> m_audio;
+    AssetManager *m_assets = nullptr;
     std::vector<RegisteredSystem> m_systems;
     float m_fixed_step = 1.0F / 60.0F;
     double m_physics_time = 0.0;

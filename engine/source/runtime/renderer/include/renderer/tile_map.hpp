@@ -25,9 +25,10 @@ class STAR_RENDERER_API TileMap final {
     static constexpr std::uint32_t chunk_size = 32;
 
     [[nodiscard]] static std::expected<TileMap, SpriteError> create(TileMapDescriptor descriptor);
-    [[nodiscard]] static std::expected<TileMap, SpriteError>
-    fromAsset(const TilemapAsset &map, const TilesetAsset &tileset, std::size_t layer, std::uint32_t texture,
-              math::Vec2 tile_size = {1.0F, 1.0F});
+    [[nodiscard]] static std::expected<TileMap, SpriteError> fromAsset(const TilemapAsset &map,
+                                                                       const TilesetAsset &tileset, std::size_t layer,
+                                                                       std::uint32_t texture,
+                                                                       math::Vec2 tile_size = {1.0F, 1.0F});
 
     // Tile ID zero is empty. Palette entries have IDs starting at one.
     [[nodiscard]] bool setTile(std::uint32_t x, std::uint32_t y, std::uint32_t tile);
@@ -52,5 +53,12 @@ class STAR_RENDERER_API TileMap final {
     TileMapDescriptor m_descriptor;
     std::vector<Chunk> m_chunks;
 };
+
+// Merged boundary of every solid tile across all layers, in tile units scaled by tile_size.
+// Y points up and row zero is the top of the map, so the map's bottom-left corner sits at the
+// origin. Contours are closed and counter-clockwise, which makes chain normals point away from the
+// solid area. Adjacent cells merge into single horizontal or vertical segments.
+[[nodiscard]] STAR_RENDERER_API std::expected<std::vector<std::vector<math::Vec2>>, SpriteError>
+solidTileContours(const TilemapAsset &map, const TilesetAsset &tileset, math::Vec2 tile_size = {1.0F, 1.0F});
 
 } // namespace star::renderer

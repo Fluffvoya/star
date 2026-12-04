@@ -1,11 +1,13 @@
 star_add_module(Asset asset
     include/asset/asset_manager.hpp
+    include/asset/audio_clip_asset.hpp
     include/asset/material.hpp
     include/asset/texture_asset.hpp
     include/asset/model_asset.hpp
     include/asset/tilemap_asset.hpp
     src/asset_binary.hpp
     src/asset_manager.cpp
+    src/audio_clip_asset.cpp
     src/material.cpp
     src/texture_asset.cpp
     src/model_asset.cpp

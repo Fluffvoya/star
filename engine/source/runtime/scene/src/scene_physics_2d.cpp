@@ -1,5 +1,9 @@
 #include "scene_physics_2d.hpp"
 
+#include "platform/mapped_file.hpp"
+#include "renderer/tile_map.hpp"
+#include "serialization/archive.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -17,24 +21,88 @@ SceneError sceneError(physics2d::Error error) {
 
 } // namespace
 
+bool ScenePhysics2D::setTilemapDirectory(const std::filesystem::path &directory) noexcept {
+    if (directory.empty()) {
+        return false;
+    }
+    m_tilemap_directory = directory;
+    return true;
+}
+
+std::expected<ScenePhysics2D::Contours, SceneError>
+ScenePhysics2D::readTilemapContours(const TilemapCollider2D &collider) {
+    if (!collider.tilemap.isValid() || m_tilemap_directory.empty()) {
+        return std::unexpected(SceneError::InvalidComponent);
+    }
+    if (const auto cached = m_contours.find(collider.tilemap); cached != m_contours.end()) {
+        return cached->second;
+    }
+    const auto map_file = MappedFile::open(m_tilemap_directory / (collider.tilemap.toString() + ".tilemap"));
+    if (!map_file) {
+        return std::unexpected(SceneError::InvalidComponent);
+    }
+    const auto map_bytes = map_file->getBytes();
+    const auto map_document =
+        serialization::readYaml({reinterpret_cast<const char *>(map_bytes.data()), map_bytes.size()});
+    if (!map_document) {
+        return std::unexpected(SceneError::InvalidComponent);
+    }
+    const auto map = readTilemap(*map_document);
+    if (!map) {
+        return std::unexpected(SceneError::InvalidComponent);
+    }
+    // The tile map references its tileset by file name in the same directory.
+    const auto tileset_file = MappedFile::open(m_tilemap_directory / map->tileset);
+    if (!tileset_file) {
+        return std::unexpected(SceneError::InvalidComponent);
+    }
+    const auto tileset_bytes = tileset_file->getBytes();
+    const auto tileset_document =
+        serialization::readYaml({reinterpret_cast<const char *>(tileset_bytes.data()), tileset_bytes.size()});
+    if (!tileset_document) {
+        return std::unexpected(SceneError::InvalidComponent);
+    }
+    const auto tileset = readTileset(*tileset_document);
+    if (!tileset) {
+        return std::unexpected(SceneError::InvalidComponent);
+    }
+    // Contours are cached in tile units so one map can serve components with different tile sizes.
+    auto contours = renderer::solidTileContours(*map, *tileset);
+    if (!contours || contours->empty()) {
+        return std::unexpected(SceneError::InvalidComponent);
+    }
+    return m_contours.try_emplace(collider.tilemap, std::move(*contours)).first->second;
+}
+
 std::expected<void, SceneError> ScenePhysics2D::synchronize(const Scene &scene, const GameObject &object,
                                                             const RigidBody2D &settings, const Transform &transform) {
     const auto handle = object.getHandle();
     const auto *box = scene.findComponent<BoxCollider2D>(handle);
     const auto *circle = scene.findComponent<CircleCollider2D>(handle);
-    if (box == nullptr && circle == nullptr) {
+    const auto *tilemap = scene.findComponent<TilemapCollider2D>(handle);
+    const int colliders = (box != nullptr ? 1 : 0) + (circle != nullptr ? 1 : 0) + (tilemap != nullptr ? 1 : 0);
+    if (colliders == 0) {
         return {};
     }
-    if ((box != nullptr && circle != nullptr) || settings.motion > RigidBodyMotion::Dynamic ||
-        object.getParent() != nullptr || std::abs(transform.rotation.x) > 0.00001F ||
-        std::abs(transform.rotation.y) > 0.00001F) {
+    if (colliders > 1 || settings.motion > RigidBodyMotion::Dynamic || object.getParent() != nullptr ||
+        std::abs(transform.rotation.x) > 0.00001F || std::abs(transform.rotation.y) > 0.00001F) {
+        return std::unexpected(SceneError::InvalidComponent);
+    }
+    if (tilemap != nullptr && settings.motion != RigidBodyMotion::Static) {
         return std::unexpected(SceneError::InvalidComponent);
     }
     const auto &guid = object.getGuid();
     const math::Vec2 scale{transform.scale.x, transform.scale.y};
     const math::Vec2 position{transform.position.x, transform.position.y};
     const float angle = angle2D(transform.rotation);
-    const Collider collider = box != nullptr ? Collider(*box) : Collider(*circle);
+    Collider collider{};
+    if (box != nullptr) {
+        collider = *box;
+    } else if (circle != nullptr) {
+        collider = *circle;
+    } else {
+        collider = *tilemap;
+    }
     auto entry = m_bodies.find(guid);
     if (entry != m_bodies.end()) {
         auto &body = entry->second;
@@ -72,9 +140,23 @@ std::expected<void, SceneError> ScenePhysics2D::synchronize(const Scene &scene, 
             physics2d::BoxCollider{{box->half_extents.x * std::abs(scale.x), box->half_extents.y * std::abs(scale.y)},
                                    {box->offset.x * scale.x, box->offset.y * scale.y},
                                    box->angle};
-    } else {
+    } else if (circle != nullptr) {
         descriptor.collider = physics2d::CircleCollider{circle->radius * std::max(std::abs(scale.x), std::abs(scale.y)),
                                                         {circle->offset.x * scale.x, circle->offset.y * scale.y}};
+    } else {
+        auto contours = readTilemapContours(*tilemap);
+        if (!contours) {
+            return std::unexpected(contours.error());
+        }
+        // Contours are cached in tile units; the component tile size and the transform scale apply here.
+        auto scaled_contours = std::move(*contours);
+        for (auto &contour : scaled_contours) {
+            for (auto &point : contour) {
+                point = {point.x * tilemap->tile_size * scale.x, point.y * tilemap->tile_size * scale.y};
+            }
+        }
+        descriptor.collider = physics2d::ChainCollider{std::move(scaled_contours)};
+        descriptor.one_way = tilemap->one_way;
     }
     const auto [slot, inserted] = m_bodies.try_emplace(guid);
     const auto created = m_world->createBody(descriptor);
@@ -167,6 +249,7 @@ bool ScenePhysics2D::applyImpulse(const GameObject &object, math::Vec2 value) no
 
 void ScenePhysics2D::clear() noexcept {
     m_bodies.clear();
+    m_contours.clear();
     m_world.reset();
 }
 

@@ -1,4 +1,5 @@
 star_add_module(Scene scene
+    include/scene/camera_2d.hpp
     include/scene/components.hpp
     include/scene/game_object.hpp
     include/scene/game_module.hpp
@@ -8,6 +9,7 @@ star_add_module(Scene scene
     include/scene/world.hpp
     include/scene/system.hpp
     src/builtin_components.cpp
+    src/camera_2d.cpp
     src/builtin_components.hpp
     src/game_module.cpp
     src/scene.cpp

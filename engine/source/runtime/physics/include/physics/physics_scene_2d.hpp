@@ -10,6 +10,7 @@
 #include <optional>
 #include <span>
 #include <variant>
+#include <vector>
 
 namespace star::physics2d {
 
@@ -33,9 +34,15 @@ struct CircleCollider {
     math::Vec2 offset;
 };
 
+// A closed boundary built from merged tile edges. Contours use body-local coordinates and must
+// hold at least four points; the engine closes them, so the first point is not repeated.
+struct ChainCollider {
+    std::vector<std::vector<math::Vec2>> contours;
+};
+
 struct BodyDescriptor {
     MotionType motion = MotionType::Static;
-    std::variant<BoxCollider, CircleCollider> collider;
+    std::variant<BoxCollider, CircleCollider, ChainCollider> collider;
     math::Vec2 position;
     float angle = 0.0F;
     float density = 1.0F;
@@ -45,6 +52,8 @@ struct BodyDescriptor {
     float gravity_scale = 1.0F;
     bool fixed_rotation = false;
     bool continuous = false;
+    // Contacts only resolve while the other body is above this one.
+    bool one_way = false;
     std::uint32_t category_bits = 1;
     std::uint32_t collision_mask = UINT32_MAX;
     std::uint64_t user_data = 0;

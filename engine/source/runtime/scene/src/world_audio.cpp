@@ -16,6 +16,39 @@ bool active(const GameObject *object) {
 
 World::AudioState::AudioState(audio::AudioEngine owned_engine) : engine(std::move(owned_engine)) {}
 
+const AssetHandle<AudioClipAsset> *World::AudioState::resolveClip(Guid guid) {
+    if (const auto found = clips.find(guid); found != clips.end()) {
+        return found->second.isReady() ? &found->second : nullptr;
+    }
+    if (assets == nullptr || !guid.isValid()) {
+        return nullptr;
+    }
+    const auto loaded = assets->load<AudioClipAsset>(guid);
+    if (!loaded) {
+        return nullptr;
+    }
+    return &clips.try_emplace(guid, std::move(*loaded)).first->second;
+}
+
+const std::filesystem::path *World::AudioState::resolvePath(Guid guid) const {
+    const auto found = paths.find(guid);
+    return found == paths.end() ? nullptr : &found->second;
+}
+
+std::expected<void, SceneError> World::AudioState::preload(std::span<const std::unique_ptr<Scene>> scenes) noexcept {
+    for (const auto &scene : scenes) {
+        const auto visited = scene->each<const AudioSource>([this](ObjectHandle, const AudioSource &source) noexcept {
+            if (source.clip.isValid()) {
+                static_cast<void>(resolveClip(source.clip));
+            }
+        });
+        if (!visited) {
+            return visited;
+        }
+    }
+    return {};
+}
+
 std::expected<void, SceneError> World::AudioState::synchronizeSource(const Scene &scene, const GameObject &object,
                                                                      const AudioSource &source, math::Vec3 position) {
     auto &voices = m_playback[&scene];
@@ -28,8 +61,9 @@ std::expected<void, SceneError> World::AudioState::synchronizeSource(const Scene
         }
         return {};
     }
-    const auto clip = clips.find(source.clip);
-    if (clip == clips.end() || source.bus > AudioOutputBus::UI) {
+    const auto *clip = resolveClip(source.clip);
+    const auto *path = clip == nullptr ? resolvePath(source.clip) : nullptr;
+    if (source.bus > AudioOutputBus::UI || (clip == nullptr && path == nullptr)) {
         if (inserted) {
             voices.erase(entry);
         }
@@ -47,7 +81,7 @@ std::expected<void, SceneError> World::AudioState::synchronizeSource(const Scene
     settings.position = position;
     settings.min_distance = source.min_distance;
     settings.max_distance = source.max_distance;
-    const auto voice = engine.play(clip->second, settings);
+    auto voice = clip != nullptr ? engine.playMemory(clip->get()->encoded, settings) : engine.play(*path, settings);
     if (!voice) {
         if (inserted) {
             voices.erase(entry);
@@ -149,21 +183,38 @@ std::expected<void, audio::AudioError> World::enableAudio(audio::OutputMode mode
         if (!engine) {
             return std::unexpected(engine.error());
         }
-        m_audio = std::make_unique<AudioState>(std::move(*engine));
+        auto state = std::make_unique<AudioState>(std::move(*engine));
+        state->assets = m_assets;
+        m_audio = std::move(state);
         return {};
     } catch (...) {
         return std::unexpected(audio::AudioError::AllocationFailed);
     }
 }
 
+void World::setAssetManager(AssetManager *manager) noexcept {
+    m_assets = manager;
+    if (m_audio) {
+        m_audio->assets = manager;
+    }
+}
+
+AssetManager *World::getAssetManager() const noexcept { return m_assets; }
+
 bool World::registerAudioClip(Guid clip, const std::filesystem::path &path) noexcept {
     if (!m_audio || isBusy() || !clip.isValid() || path.empty()) {
         return false;
     }
     try {
-        return m_audio->clips.try_emplace(clip, path).second;
+        return m_audio->paths.try_emplace(clip, path).second;
     } catch (...) {
         return false;
+    }
+}
+
+void World::preloadAudioClips() noexcept {
+    if (m_audio) {
+        static_cast<void>(m_audio->preload(m_scenes));
     }
 }
 

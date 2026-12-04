@@ -1,6 +1,9 @@
 #include "test_support.hpp"
 
 #include "asset/asset_manager.hpp"
+#include "asset/audio_clip_asset.hpp"
+#include "asset/tilemap_asset.hpp"
+#include "scene/camera_2d.hpp"
 #include "scene/scene_archive.hpp"
 #include "scene/static_render_snapshot.hpp"
 #include "scene/world.hpp"
@@ -57,37 +60,86 @@ STAR_TEST(scenePersistsPhysicalAndAudioComponents) {
     STAR_CHECK(read_rigid_body && *read_rigid_body == rigid_body && read_convex && *read_convex == convex);
 }
 
+STAR_TEST(sceneResolvesAndPersistsThePixelPerfectCamera2D) {
+    using namespace star;
+    World world;
+    auto scene = world.createScene();
+    STAR_CHECK(scene);
+    const auto object = (*scene)->createObject("Camera");
+    STAR_CHECK(object);
+    const Guid identity = (*scene)->findObject(*object)->getGuid();
+    const Camera2D camera{10.0F, -100.0F, 100.0F};
+    const PixelPerfectCamera2D pixel_perfect{320U, 180U, 16.0F, true};
+    STAR_CHECK((*scene)->queueAddComponent(*object, componentTypeId<Camera2D>(), &camera));
+    STAR_CHECK((*scene)->queueAddComponent(*object, componentTypeId<PixelPerfectCamera2D>(), &pixel_perfect));
+    STAR_CHECK((*scene)->commitCommands());
+
+    const auto *read_camera = (*scene)->findComponent<Camera2D>(*object);
+    const auto *read_pixel_perfect = (*scene)->findComponent<PixelPerfectCamera2D>(*object);
+    STAR_CHECK(read_camera && *read_camera == camera && read_pixel_perfect && *read_pixel_perfect == pixel_perfect);
+    const auto view = resolveCamera2DView(*read_camera, read_pixel_perfect, 1920U, 1080U);
+    STAR_CHECK(view && view->scale == 6.0F && view->target_width == 320U);
+    STAR_CHECK(std::abs(view->orthographic_height - 180.0F / 16.0F) < 1e-5F && view->letterbox == 0.0F);
+    // Without the companion component the camera falls back to its own vertical extent.
+    const auto plain = resolveCamera2DView(camera, nullptr, 1920U, 1080U);
+    STAR_CHECK(plain && plain->orthographic_height == 10.0F && plain->scale == 1.0F);
+    STAR_CHECK(plain->target_width == 1920U && plain->orthographic_width > 17.7F);
+
+    const auto saved = saveSceneYaml(**scene);
+    STAR_CHECK(saved);
+    const auto loaded = loadSceneYaml(world, *saved, serialization::LoadPolicy::Strict);
+    STAR_CHECK(loaded);
+    const auto *restored = loaded->scene->findObject(identity);
+    STAR_CHECK(restored);
+    const auto *stored_camera = restored->tryGetComponent<Camera2D>();
+    const auto *stored_pixel_perfect = restored->tryGetComponent<PixelPerfectCamera2D>();
+    STAR_CHECK(stored_camera && *stored_camera == camera);
+    STAR_CHECK(stored_pixel_perfect && *stored_pixel_perfect == pixel_perfect);
+}
+
 STAR_TEST(worldAudioPlaysComponentsAndStopsOnUnload) {
     using namespace star;
-    struct WaveFile {
-        std::filesystem::path path = std::filesystem::temp_directory_path() / (Guid::generate().toString() + ".wav");
-        ~WaveFile() {
+    constexpr std::array<std::uint8_t, 44> header{
+        'R', 'I', 'F',  'F',  36, 32, 0, 0,    'W', 'A', 'V', 'E', 'f', 'm', 't', ' ', 16,  0,   0, 0,  1, 0,
+        1,   0,   0x80, 0xbb, 0,  0,  0, 0x77, 1,   0,   2,   0,   16,  0,   'd', 'a', 't', 'a', 0, 32, 0, 0,
+    };
+    std::vector<std::byte> source_bytes(reinterpret_cast<const std::byte *>(header.data()),
+                                        reinterpret_cast<const std::byte *>(header.data()) + header.size());
+    for (int index = 0; index < 4096; ++index) {
+        source_bytes.push_back(std::byte{0});
+        source_bytes.push_back(std::byte{static_cast<unsigned char>(index % 48 < 24 ? 0x18 : 0xe8)});
+    }
+    const auto clip_asset = readAudioClipSource(source_bytes);
+    STAR_CHECK(clip_asset && clip_asset->format == AudioClipFormat::Wav && clip_asset->channels == 1 &&
+               clip_asset->sample_rate == audio::AudioEngine::sample_rate);
+    const auto clip_file = writeAudioClipAsset(*clip_asset);
+    STAR_CHECK(clip_file);
+    struct ClipFile {
+        std::filesystem::path path = std::filesystem::temp_directory_path() / (Guid::generate().toString() + ".stau");
+        ~ClipFile() {
             std::error_code error;
             std::filesystem::remove(path, error);
         }
-    } clip;
+    } baked;
     {
-        constexpr std::array<std::uint8_t, 44> header{
-            'R', 'I', 'F',  'F',  36, 32, 0, 0,    'W', 'A', 'V', 'E', 'f', 'm', 't', ' ', 16,  0,   0, 0,  1, 0,
-            1,   0,   0x80, 0xbb, 0,  0,  0, 0x77, 1,   0,   2,   0,   16,  0,   'd', 'a', 't', 'a', 0, 32, 0, 0,
-        };
-        std::ofstream file(clip.path, std::ios::binary);
-        file.write(reinterpret_cast<const char *>(header.data()), header.size());
-        for (int index = 0; index < 4096; ++index) {
-            file.put(0);
-            file.put(index % 48 < 24 ? 0x18 : static_cast<char>(0xe8));
-        }
-        file.close();
-        STAR_CHECK(file);
+        std::ofstream output(baked.path, std::ios::binary);
+        output.write(reinterpret_cast<const char *>(clip_file->data()),
+                     static_cast<std::streamsize>(clip_file->size()));
+        STAR_CHECK(output.good());
     }
+
+    const Guid clip_guid = Guid::generate();
+    AssetManager assets;
+    STAR_CHECK(assets.registerAsset<AudioClipAsset>(clip_guid, baked.path));
     World world;
+    world.setAssetManager(&assets);
     STAR_CHECK(world.enableAudio(audio::OutputMode::Offline));
     const auto scene = world.createScene();
     STAR_CHECK(scene);
     const auto source_handle = (*scene)->createObject("Emitter");
     const auto listener_handle = (*scene)->createObject("Listener");
     STAR_CHECK(source_handle && listener_handle);
-    const AudioSource source{.clip = Guid::generate(),
+    const AudioSource source{.clip = clip_guid,
                              .play_on_start = true,
                              .spatial = true,
                              .stream = true,
@@ -97,9 +149,6 @@ STAR_TEST(worldAudioPlaysComponentsAndStopsOnUnload) {
     STAR_CHECK((*scene)->queueAddComponent(*source_handle, componentTypeId<AudioSource>(), &source));
     STAR_CHECK((*scene)->queueAddComponent(*listener_handle, componentTypeId<AudioListener>()));
     STAR_CHECK(world.beginPlay());
-    const auto missing_clip = world.tick(0.0F);
-    STAR_CHECK(!missing_clip && missing_clip.error() == SceneError::InvalidComponent);
-    STAR_CHECK(world.registerAudioClip(source.clip, clip.path));
     STAR_CHECK(world.tick(0.0F));
 
     std::array<float, 4096> samples{};
@@ -153,6 +202,145 @@ STAR_TEST(sceneSteps2DBodiesAndReleasesPhysicsAtEndPlay) {
     STAR_CHECK(world.endPlay());
     STAR_CHECK(!(*scene)->applyPhysicsImpulse2D(*floor, {}));
     STAR_CHECK(world.unloadScene(**scene));
+}
+
+STAR_TEST(sceneBuildsTilemapChainCollidersFromSolidTiles) {
+    using namespace star;
+    struct LevelFiles {
+        Guid map = Guid::generate();
+        std::filesystem::path directory = std::filesystem::temp_directory_path() / Guid::generate().toString();
+        ~LevelFiles() {
+            std::error_code error;
+            std::filesystem::remove_all(directory, error);
+        }
+    } files;
+    STAR_CHECK(std::filesystem::create_directory(files.directory));
+    const TilesetAsset tileset{Guid::generate(), 16, 16, {{"Stone", {0, 0, 16, 16}, 0xffffffffU, true}}};
+    const auto tileset_document = writeTileset(tileset);
+    STAR_CHECK(tileset_document);
+    // Row zero is the top row: a two tile platform two rows above a full ground row.
+    const TilemapAsset map{"Terrain.tileset", 6, 4, {{"Terrain", {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0,
+                                                                  0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1}}}};
+    const auto map_document = writeTilemap(map);
+    STAR_CHECK(map_document);
+    const auto write_archive = [](const std::filesystem::path &path, const serialization::ArchiveDocument &document) {
+        const auto yaml = serialization::writeYaml(document);
+        if (!yaml) {
+            return false;
+        }
+        std::ofstream output(path, std::ios::binary);
+        output << *yaml;
+        return output.good();
+    };
+
+    World world;
+    const auto created = world.createScene();
+    STAR_CHECK(created);
+    auto &scene = **created;
+    STAR_CHECK(scene.setTilemapDirectory(files.directory));
+    const auto level = scene.createObject("Level");
+    const auto standing = scene.createObject("Standing");
+    const auto falling = scene.createObject("Falling");
+    STAR_CHECK(level && standing && falling);
+    const TilemapCollider2D collider{files.map};
+    STAR_CHECK(scene.queueAddComponent(*level, componentTypeId<RigidBody2D>()));
+    STAR_CHECK(scene.queueAddComponent(*level, componentTypeId<TilemapCollider2D>(), &collider));
+    const RigidBody2D dynamic{.motion = RigidBodyMotion::Dynamic, .fixed_rotation = true};
+    for (const auto object : {*standing, *falling}) {
+        STAR_CHECK(scene.queueAddComponent(object, componentTypeId<RigidBody2D>(), &dynamic));
+        STAR_CHECK(scene.queueAddComponent(object, componentTypeId<CircleCollider2D>()));
+    }
+    scene.findComponent<Transform>(*standing)->position = {3.0F, 6.0F, 0.0F};
+    scene.findComponent<Transform>(*falling)->position = {1.0F, 6.0F, 0.0F};
+    constexpr float step = 1.0F / 120.0F;
+    STAR_CHECK(world.configureFixedStep(step, 4));
+    STAR_CHECK(world.beginPlay());
+    // Without the map on disk the chain cannot be built, and the failure surfaces as a component error.
+    const auto missing = world.tick(step);
+    STAR_CHECK(!missing && missing.error() == SceneError::InvalidComponent);
+    STAR_CHECK(write_archive(files.directory / "Terrain.tileset", *tileset_document));
+    STAR_CHECK(write_archive(files.directory / (files.map.toString() + ".tilemap"), *map_document));
+    for (int frame = 0; frame < 180; ++frame) {
+        STAR_CHECK(world.tick(step));
+    }
+    const auto y = [&](ObjectHandle object) { return scene.findComponent<Transform>(object)->position.y; };
+    // The platform's merged top run holds one ball up while the other falls through the gap to the ground.
+    STAR_CHECK(std::abs(y(*standing) - 3.5F) < 0.05F);
+    STAR_CHECK(std::abs(y(*falling) - 1.5F) < 0.05F);
+    STAR_CHECK(scene.applyPhysicsImpulse2D(*standing, {0.0F, 4.0F}));
+    STAR_CHECK(world.tick(step) && y(*standing) > 3.5F);
+    for (int frame = 0; frame < 180; ++frame) {
+        STAR_CHECK(world.tick(step));
+    }
+    STAR_CHECK(std::abs(y(*standing) - 3.5F) < 0.05F);
+    STAR_CHECK(scene.queueRemoveComponent(*level, componentTypeId<TilemapCollider2D>()));
+    STAR_CHECK(world.tick(step));
+    STAR_CHECK(world.endPlay());
+}
+
+STAR_TEST(sceneOneWayTilemapCollidersOnlyBlockFromAbove) {
+    using namespace star;
+    struct LevelFiles {
+        Guid map = Guid::generate();
+        std::filesystem::path directory = std::filesystem::temp_directory_path() / Guid::generate().toString();
+        ~LevelFiles() {
+            std::error_code error;
+            std::filesystem::remove_all(directory, error);
+        }
+    } files;
+    STAR_CHECK(std::filesystem::create_directory(files.directory));
+    const TilesetAsset tileset{Guid::generate(), 16, 16, {{"Plank", {0, 0, 16, 16}, 0xffffffffU, true}}};
+    const auto tileset_document = writeTileset(tileset);
+    STAR_CHECK(tileset_document);
+    // A three tile plank with nothing around it, so both directions can be observed in open air.
+    const TilemapAsset map{"Terrain.tileset", 8, 4, {{"Terrain", {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0,
+                                                                  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}}}};
+    const auto map_document = writeTilemap(map);
+    STAR_CHECK(map_document);
+    const auto write_archive = [](const std::filesystem::path &path, const serialization::ArchiveDocument &document) {
+        const auto yaml = serialization::writeYaml(document);
+        if (!yaml) {
+            return false;
+        }
+        std::ofstream output(path, std::ios::binary);
+        output << *yaml;
+        return output.good();
+    };
+    STAR_CHECK(write_archive(files.directory / "Terrain.tileset", *tileset_document));
+    STAR_CHECK(write_archive(files.directory / (files.map.toString() + ".tilemap"), *map_document));
+
+    World world;
+    const auto created = world.createScene();
+    STAR_CHECK(created);
+    auto &scene = **created;
+    STAR_CHECK(scene.setTilemapDirectory(files.directory));
+    const auto level = scene.createObject("Plank");
+    const auto blocked = scene.createObject("Blocked");
+    const auto passing = scene.createObject("Passing");
+    STAR_CHECK(level && blocked && passing);
+    const TilemapCollider2D collider{files.map, 1.0F, true};
+    STAR_CHECK(scene.queueAddComponent(*level, componentTypeId<RigidBody2D>()));
+    STAR_CHECK(scene.queueAddComponent(*level, componentTypeId<TilemapCollider2D>(), &collider));
+    const RigidBody2D dynamic{.motion = RigidBodyMotion::Dynamic, .fixed_rotation = true};
+    for (const auto object : {*blocked, *passing}) {
+        STAR_CHECK(scene.queueAddComponent(object, componentTypeId<RigidBody2D>(), &dynamic));
+        STAR_CHECK(scene.queueAddComponent(object, componentTypeId<CircleCollider2D>()));
+    }
+    scene.findComponent<Transform>(*blocked)->position = {2.5F, 5.0F, 0.0F};
+    scene.findComponent<Transform>(*passing)->position = {4.5F, 1.0F, 0.0F};
+    constexpr float step = 1.0F / 120.0F;
+    STAR_CHECK(world.configureFixedStep(step, 4));
+    STAR_CHECK(world.beginPlay());
+    STAR_CHECK(world.tick(step));
+    STAR_CHECK(scene.setPhysicsVelocity2D(*passing, {0.0F, 12.0F}));
+    for (int frame = 0; frame < 600; ++frame) {
+        STAR_CHECK(world.tick(step));
+    }
+    const auto y = [&](ObjectHandle object) { return scene.findComponent<Transform>(object)->position.y; };
+    // The ball dropped from above rests on the plank, the one launched from below crosses it and lands on top.
+    STAR_CHECK(std::abs(y(*blocked) - 3.5F) < 0.05F);
+    STAR_CHECK(std::abs(y(*passing) - 3.5F) < 0.05F);
+    STAR_CHECK(world.endPlay());
 }
 
 STAR_TEST(sceneLoadsBakedConvexPartsAndSynchronizes3DBodies) {
