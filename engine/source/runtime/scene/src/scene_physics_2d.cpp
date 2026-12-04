@@ -15,30 +15,42 @@ SceneError sceneError(physics2d::Error error) {
     return error == physics2d::Error::InvalidArgument ? SceneError::InvalidComponent : SceneError::ResourceExhausted;
 }
 
+math::Vec2 scaled(math::Vec2 point, math::Vec2 scale) { return {point.x * scale.x, point.y * scale.y}; }
+
 } // namespace
 
 std::expected<void, SceneError> ScenePhysics2D::synchronize(const Scene &scene, const GameObject &object,
                                                             const RigidBody2D &settings, const Transform &transform) {
     const auto handle = object.getHandle();
-    const auto *box = scene.findComponent<BoxCollider2D>(handle);
-    const auto *circle = scene.findComponent<CircleCollider2D>(handle);
-    if (box == nullptr && circle == nullptr) {
+    std::optional<Collider> collider;
+    std::size_t shape_count = 0;
+    const auto find_shape = [&]<class Shape>() {
+        if (const auto *shape = scene.findComponent<Shape>(handle)) {
+            collider = *shape;
+            ++shape_count;
+        }
+    };
+    find_shape.operator()<BoxCollider2D>();
+    find_shape.operator()<CircleCollider2D>();
+    find_shape.operator()<CapsuleCollider2D>();
+    find_shape.operator()<PolygonCollider2D>();
+    find_shape.operator()<EdgeCollider2D>();
+    if (!collider) {
         return {};
     }
-    if ((box != nullptr && circle != nullptr) || settings.motion > RigidBodyMotion::Dynamic ||
-        object.getParent() != nullptr || std::abs(transform.rotation.x) > 0.00001F ||
-        std::abs(transform.rotation.y) > 0.00001F) {
+    if (shape_count != 1 || settings.motion > RigidBodyMotion::Dynamic || object.getParent() != nullptr ||
+        std::abs(transform.rotation.x) > 0.00001F || std::abs(transform.rotation.y) > 0.00001F ||
+        scene.findComponent<RigidBody3D>(handle) != nullptr) {
         return std::unexpected(SceneError::InvalidComponent);
     }
     const auto &guid = object.getGuid();
     const math::Vec2 scale{transform.scale.x, transform.scale.y};
     const math::Vec2 position{transform.position.x, transform.position.y};
     const float angle = angle2D(transform.rotation);
-    const Collider collider = box != nullptr ? Collider(*box) : Collider(*circle);
     auto entry = m_bodies.find(guid);
     if (entry != m_bodies.end()) {
         auto &body = entry->second;
-        if (body.object == handle && body.settings == settings && body.collider == collider && body.scale == scale) {
+        if (body.object == handle && body.settings == settings && body.collider == *collider && body.scale == scale) {
             if ((body.position != position || body.angle != angle) &&
                 !m_world->setTransform(body.handle, position, angle)) {
                 return std::unexpected(SceneError::InvalidComponent);
@@ -67,15 +79,41 @@ std::expected<void, SceneError> ScenePhysics2D::synchronize(const Scene &scene, 
     descriptor.gravity_scale = settings.gravity_scale;
     descriptor.fixed_rotation = settings.fixed_rotation;
     descriptor.continuous = settings.continuous;
-    if (box != nullptr) {
-        descriptor.collider =
-            physics2d::BoxCollider{{box->half_extents.x * std::abs(scale.x), box->half_extents.y * std::abs(scale.y)},
-                                   {box->offset.x * scale.x, box->offset.y * scale.y},
-                                   box->angle};
-    } else {
-        descriptor.collider = physics2d::CircleCollider{circle->radius * std::max(std::abs(scale.x), std::abs(scale.y)),
-                                                        {circle->offset.x * scale.x, circle->offset.y * scale.y}};
-    }
+    const math::Vec2 absolute{std::abs(scale.x), std::abs(scale.y)};
+    const float radial = std::max(absolute.x, absolute.y);
+    std::visit(
+        [&](const auto &shape) {
+            using Shape = std::remove_cvref_t<decltype(shape)>;
+            if constexpr (std::same_as<Shape, BoxCollider2D>) {
+                descriptor.collider =
+                    physics2d::BoxCollider{{shape.half_extents.x * absolute.x, shape.half_extents.y * absolute.y},
+                                           scaled(shape.offset, scale),
+                                           shape.angle};
+            } else if constexpr (std::same_as<Shape, CircleCollider2D>) {
+                descriptor.collider = physics2d::CircleCollider{shape.radius * radial, scaled(shape.offset, scale)};
+            } else if constexpr (std::same_as<Shape, CapsuleCollider2D>) {
+                descriptor.collider = physics2d::CapsuleCollider{shape.half_height * absolute.y, shape.radius * radial,
+                                                                 scaled(shape.offset, scale)};
+            } else if constexpr (std::same_as<Shape, PolygonCollider2D>) {
+                physics2d::PolygonCollider polygon;
+                polygon.points.reserve(shape.points.size());
+                for (const auto &point : shape.points) {
+                    polygon.points.push_back(scaled(point, absolute));
+                }
+                polygon.offset = scaled(shape.offset, scale);
+                polygon.angle = shape.angle;
+                descriptor.collider = std::move(polygon);
+            } else {
+                physics2d::ChainCollider chain;
+                chain.points.reserve(shape.points.size());
+                for (const auto &point : shape.points) {
+                    chain.points.push_back(scaled(point, scale));
+                }
+                chain.loop = shape.loop;
+                descriptor.collider = std::move(chain);
+            }
+        },
+        *collider);
     const auto [slot, inserted] = m_bodies.try_emplace(guid);
     const auto created = m_world->createBody(descriptor);
     if (!created) {
@@ -90,14 +128,167 @@ std::expected<void, SceneError> ScenePhysics2D::synchronize(const Scene &scene, 
                 static_cast<void>(m_world->setVelocity(*created, previous->velocity));
             }
         }
+        releaseJointsFor(guid);
         static_cast<void>(m_world->destroyBody(slot->second.handle));
     }
-    slot->second = {handle, *created, settings, collider, scale, position, angle, true};
+    slot->second = {handle, *created, settings, *collider, scale, position, angle, true};
     return {};
+}
+
+void ScenePhysics2D::synchronizeCharacters(Scene &scene) {
+    for (auto &[guid, character] : m_characters) {
+        static_cast<void>(guid);
+        character.seen = false;
+    }
+    std::expected<void, SceneError> status;
+    for (const auto handle : scene.getObjects()) {
+        if (!status) {
+            return;
+        }
+        const auto *object = std::as_const(scene).findObject(handle);
+        const auto *settings = scene.findComponent<CharacterController2D>(handle);
+        const auto *transform = scene.findComponent<Transform>(handle);
+        if (object == nullptr || settings == nullptr || transform == nullptr || !object->isActiveInHierarchy() ||
+            object->isPendingDestroy()) {
+            continue;
+        }
+        const auto &guid = object->getGuid();
+        auto entry = m_characters.find(guid);
+        if (entry != m_characters.end() && entry->second.object == handle && entry->second.settings == *settings) {
+            entry->second.seen = true;
+            continue;
+        }
+        if (!m_world) {
+            auto world = physics2d::PhysicsScene::create();
+            if (!world) {
+                status = std::unexpected(sceneError(world.error()));
+                return;
+            }
+            m_world.emplace(std::move(*world));
+        }
+        physics2d::CharacterDescriptor descriptor;
+        descriptor.position = {transform->position.x, transform->position.y};
+        descriptor.radius = settings->radius;
+        descriptor.half_height = settings->half_height;
+        descriptor.max_slope = settings->max_slope_degrees * math::pi / 180.0F;
+        descriptor.step_height = settings->step_height;
+        descriptor.stick_distance = settings->stick_distance;
+        auto created = m_world->createCharacter(descriptor);
+        if (!created) {
+            status = std::unexpected(sceneError(created.error()));
+            return;
+        }
+        if (entry != m_characters.end()) {
+            static_cast<void>(m_world->destroyCharacter(entry->second.handle));
+            entry->second = {handle, *created, *settings, true};
+        } else {
+            m_characters.emplace(guid, Character{handle, *created, *settings, true});
+        }
+    }
+    for (auto entry = m_characters.begin(); entry != m_characters.end();) {
+        if (entry->second.seen) {
+            ++entry;
+            continue;
+        }
+        static_cast<void>(m_world->destroyCharacter(entry->second.handle));
+        entry = m_characters.erase(entry);
+    }
+}
+
+void ScenePhysics2D::synchronizeJoints(Scene &scene) {
+    for (auto &[guid, joint] : m_joints) {
+        static_cast<void>(guid);
+        joint.seen = false;
+    }
+    if (!m_world) {
+        return;
+    }
+    const auto ensure = [&](const GameObject &object, Guid other_guid, const auto &constraint) {
+        const auto &guid = object.getGuid();
+        auto other = m_bodies.find(other_guid);
+        auto self = m_bodies.find(guid);
+        if (other == m_bodies.end() || self == m_bodies.end() || other_guid == guid) {
+            return;
+        }
+        auto entry = m_joints.find(guid);
+        if (entry != m_joints.end() && entry->second.object == object.getHandle() && entry->second.first == guid &&
+            entry->second.second == other_guid) {
+            entry->second.seen = true;
+            return;
+        }
+        const physics2d::JointDescriptor descriptor{self->second.handle, other->second.handle, constraint};
+        auto created = m_world->createJoint(descriptor);
+        if (!created) {
+            return;
+        }
+        if (entry != m_joints.end()) {
+            static_cast<void>(m_world->destroyJoint(entry->second.handle));
+            entry->second = {object.getHandle(), *created, guid, other_guid, true};
+        } else {
+            m_joints.emplace(guid, Joint{object.getHandle(), *created, guid, other_guid, true});
+        }
+    };
+    for (const auto handle : scene.getObjects()) {
+        const auto *object = std::as_const(scene).findObject(handle);
+        if (object == nullptr || !object->isActiveInHierarchy() || object->isPendingDestroy()) {
+            continue;
+        }
+        if (const auto *joint = scene.findComponent<DistanceJoint2D>(handle)) {
+            ensure(*object, joint->connected_body,
+                   physics2d::DistanceJoint{joint->first_anchor, joint->second_anchor, joint->min_length,
+                                            joint->max_length});
+        }
+        if (const auto *joint = scene.findComponent<RevoluteJoint2D>(handle)) {
+            physics2d::RevoluteJoint constraint;
+            constraint.anchor = joint->anchor;
+            constraint.enable_limit = joint->enable_limit;
+            constraint.lower_angle = joint->lower_angle;
+            constraint.upper_angle = joint->upper_angle;
+            constraint.enable_motor = joint->enable_motor;
+            constraint.motor_speed = joint->motor_speed;
+            constraint.max_motor_torque = joint->max_motor_torque;
+            ensure(*object, joint->connected_body, constraint);
+        }
+        if (const auto *joint = scene.findComponent<PrismaticJoint2D>(handle)) {
+            physics2d::PrismaticJoint constraint;
+            constraint.anchor = joint->anchor;
+            constraint.axis = joint->axis;
+            constraint.enable_limit = joint->enable_limit;
+            constraint.lower_translation = joint->lower_translation;
+            constraint.upper_translation = joint->upper_translation;
+            constraint.enable_motor = joint->enable_motor;
+            constraint.motor_speed = joint->motor_speed;
+            constraint.max_motor_force = joint->max_motor_force;
+            ensure(*object, joint->connected_body, constraint);
+        }
+        if (const auto *joint = scene.findComponent<WeldJoint2D>(handle)) {
+            ensure(*object, joint->connected_body, physics2d::WeldJoint{joint->anchor});
+        }
+    }
+    for (auto entry = m_joints.begin(); entry != m_joints.end();) {
+        if (entry->second.seen) {
+            ++entry;
+            continue;
+        }
+        static_cast<void>(m_world->destroyJoint(entry->second.handle));
+        entry = m_joints.erase(entry);
+    }
+}
+
+void ScenePhysics2D::releaseJointsFor(Guid body) {
+    for (auto entry = m_joints.begin(); entry != m_joints.end();) {
+        if (entry->second.first == body || entry->second.second == body) {
+            static_cast<void>(m_world->destroyJoint(entry->second.handle));
+            entry = m_joints.erase(entry);
+        } else {
+            ++entry;
+        }
+    }
 }
 
 std::expected<void, SceneError> ScenePhysics2D::step(Scene &scene, float time_step) noexcept {
     for (auto &[guid, body] : m_bodies) {
+        static_cast<void>(guid);
         body.seen = false;
     }
     std::expected<void, SceneError> status;
@@ -116,22 +307,31 @@ std::expected<void, SceneError> ScenePhysics2D::step(Scene &scene, float time_st
     if (!visited || !status) {
         return !visited ? visited : status;
     }
+    try {
+        synchronizeCharacters(scene);
+        synchronizeJoints(scene);
+    } catch (...) {
+        return std::unexpected(SceneError::ResourceExhausted);
+    }
     if (!m_world) {
         return {};
     }
-    std::erase_if(m_bodies, [this](const auto &entry) {
-        if (entry.second.seen) {
-            return false;
+    for (auto entry = m_bodies.begin(); entry != m_bodies.end();) {
+        if (entry->second.seen) {
+            ++entry;
+            continue;
         }
-        static_cast<void>(m_world->destroyBody(entry.second.handle));
-        return true;
-    });
+        releaseJointsFor(entry->first);
+        static_cast<void>(m_world->destroyBody(entry->second.handle));
+        entry = m_bodies.erase(entry);
+    }
     try {
         static_cast<void>(m_world->step(time_step));
     } catch (...) {
         return std::unexpected(SceneError::ResourceExhausted);
     }
     for (auto &[guid, body] : m_bodies) {
+        static_cast<void>(guid);
         if (body.settings.motion == RigidBodyMotion::Static) {
             continue;
         }
@@ -145,6 +345,15 @@ std::expected<void, SceneError> ScenePhysics2D::step(Scene &scene, float time_st
         transform->rotation = math::Quat::fromAxisAngle({0.0F, 0.0F, 1.0F}, state->angle);
         body.position = state->position;
         body.angle = angle2D(transform->rotation);
+    }
+    for (auto &[guid, character] : m_characters) {
+        static_cast<void>(guid);
+        const auto state = m_world->readCharacter(character.handle);
+        auto *transform = scene.findComponent<Transform>(character.object);
+        if (state && transform != nullptr) {
+            transform->position.x = state->position.x;
+            transform->position.y = state->position.y;
+        }
     }
     return {};
 }
@@ -165,7 +374,18 @@ bool ScenePhysics2D::applyImpulse(const GameObject &object, math::Vec2 value) no
            m_world->applyImpulse(find(object), value);
 }
 
+bool ScenePhysics2D::moveCharacter(const GameObject &object, math::Vec2 velocity, float jump_speed) noexcept {
+    if (!m_world || object.isPendingDestroy() || !object.isActiveInHierarchy()) {
+        return false;
+    }
+    const auto entry = m_characters.find(object.getGuid());
+    return entry != m_characters.end() && entry->second.object == object.getHandle() &&
+           m_world->moveCharacter(entry->second.handle, velocity, jump_speed);
+}
+
 void ScenePhysics2D::clear() noexcept {
+    m_joints.clear();
+    m_characters.clear();
     m_bodies.clear();
     m_world.reset();
 }

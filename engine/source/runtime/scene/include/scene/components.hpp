@@ -4,6 +4,7 @@
 #include "core/math.hpp"
 #include "scene/game_object.hpp"
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -37,6 +38,34 @@ struct Camera {
     float vertical_fov = math::pi / 3.0F;
     float near_plane = 0.1F;
     float far_plane = 1000.0F;
+};
+
+struct SpriteRenderer2D {
+    // Atlas texture asset. UV bounds select the sprite inside it.
+    Guid atlas;
+    math::Vec2 uv_min{0.0F, 0.0F};
+    math::Vec2 uv_max{1.0F, 1.0F};
+    math::Vec2 size{1.0F, 1.0F};
+    // Normalized pivot inside the quad. The object origin sits at the pivot.
+    math::Vec2 pivot{0.5F, 0.5F};
+    std::array<float, 4> tint{1.0F, 1.0F, 1.0F, 1.0F};
+    std::int32_t layer = 0;
+    std::int32_t order = 0;
+    bool flip_x = false;
+    bool flip_y = false;
+    // Sorts sprites in the same layer and order by their bottom edge.
+    bool sort_by_y = false;
+    friend bool operator==(const SpriteRenderer2D &, const SpriteRenderer2D &) = default;
+};
+
+struct TilemapRenderer2D {
+    // Tilemap asset resolved from the content directory as <guid>.tilemap.
+    Guid tilemap;
+    // World units per tile.
+    float tile_size = 1.0F;
+    std::int32_t layer = 0;
+    bool sort_by_y = false;
+    friend bool operator==(const TilemapRenderer2D &, const TilemapRenderer2D &) = default;
 };
 
 struct MeshRenderer {
@@ -96,6 +125,54 @@ struct ConvexCollider3D {
     friend bool operator==(const ConvexCollider3D &, const ConvexCollider3D &) = default;
 };
 
+struct MeshCollider3D {
+    // An empty GUID uses the model assigned to MeshRenderer. Triangle meshes are static-only.
+    Guid model;
+    friend bool operator==(const MeshCollider3D &, const MeshCollider3D &) = default;
+};
+
+struct HeightFieldCollider3D {
+    // Square grid of heights sampled on the local XZ plane, row-major, centered on the object origin.
+    std::uint32_t sample_count = 0;
+    math::Vec2 spacing{1.0F, 1.0F};
+    std::vector<float> heights;
+    friend bool operator==(const HeightFieldCollider3D &, const HeightFieldCollider3D &) = default;
+};
+
+struct CharacterController3D {
+    // The object origin is the bottom of the capsule.
+    float radius = 0.35F;
+    float half_height = 0.55F;
+    float mass = 70.0F;
+    float push_strength = 100.0F;
+    float max_slope_degrees = 50.0F;
+    float step_height = 0.4F;
+    float stick_distance = 0.5F;
+    friend bool operator==(const CharacterController3D &, const CharacterController3D &) = default;
+};
+
+// Joint components connect the owning object to connected_body. Anchors use world space at creation.
+struct FixedJoint3D {
+    Guid connected_body;
+    friend bool operator==(const FixedJoint3D &, const FixedJoint3D &) = default;
+};
+
+struct HingeJoint3D {
+    Guid connected_body;
+    math::Vec3 anchor;
+    math::Vec3 axis{0.0F, 1.0F, 0.0F};
+    friend bool operator==(const HingeJoint3D &, const HingeJoint3D &) = default;
+};
+
+struct DistanceJoint3D {
+    Guid connected_body;
+    math::Vec3 first_anchor;
+    math::Vec3 second_anchor;
+    float min_distance = 0.0F;
+    float max_distance = 1.0F;
+    friend bool operator==(const DistanceJoint3D &, const DistanceJoint3D &) = default;
+};
+
 struct RigidBody2D {
     RigidBodyMotion motion = RigidBodyMotion::Static;
     float density = 1.0F;
@@ -117,6 +194,79 @@ struct CircleCollider2D {
     float radius = 0.5F;
     math::Vec2 offset;
     friend bool operator==(const CircleCollider2D &, const CircleCollider2D &) = default;
+};
+
+struct CapsuleCollider2D {
+    float half_height = 0.5F;
+    float radius = 0.25F;
+    math::Vec2 offset;
+    friend bool operator==(const CapsuleCollider2D &, const CapsuleCollider2D &) = default;
+};
+
+struct PolygonCollider2D {
+    // Convex outline with three to eight counter-clockwise points.
+    std::vector<math::Vec2> points;
+    math::Vec2 offset;
+    float angle = 0.0F;
+    friend bool operator==(const PolygonCollider2D &, const PolygonCollider2D &) = default;
+};
+
+struct EdgeCollider2D {
+    // Two points make a single edge; four or more make a one-sided chain.
+    std::vector<math::Vec2> points;
+    bool loop = false;
+    friend bool operator==(const EdgeCollider2D &, const EdgeCollider2D &) = default;
+};
+
+struct CharacterController2D {
+    // The object origin is the bottom center of the capsule.
+    float radius = 0.35F;
+    float half_height = 0.55F;
+    float max_slope_degrees = 50.0F;
+    float step_height = 0.2F;
+    float stick_distance = 0.2F;
+    friend bool operator==(const CharacterController2D &, const CharacterController2D &) = default;
+};
+
+// Joint components connect the owning object to connected_body. Anchors use world space at creation.
+struct DistanceJoint2D {
+    Guid connected_body;
+    math::Vec2 first_anchor;
+    math::Vec2 second_anchor;
+    float min_length = 0.0F;
+    float max_length = 1.0F;
+    friend bool operator==(const DistanceJoint2D &, const DistanceJoint2D &) = default;
+};
+
+struct RevoluteJoint2D {
+    Guid connected_body;
+    math::Vec2 anchor;
+    bool enable_limit = false;
+    float lower_angle = 0.0F;
+    float upper_angle = 0.0F;
+    bool enable_motor = false;
+    float motor_speed = 0.0F;
+    float max_motor_torque = 0.0F;
+    friend bool operator==(const RevoluteJoint2D &, const RevoluteJoint2D &) = default;
+};
+
+struct PrismaticJoint2D {
+    Guid connected_body;
+    math::Vec2 anchor;
+    math::Vec2 axis{1.0F, 0.0F};
+    bool enable_limit = false;
+    float lower_translation = 0.0F;
+    float upper_translation = 0.0F;
+    bool enable_motor = false;
+    float motor_speed = 0.0F;
+    float max_motor_force = 0.0F;
+    friend bool operator==(const PrismaticJoint2D &, const PrismaticJoint2D &) = default;
+};
+
+struct WeldJoint2D {
+    Guid connected_body;
+    math::Vec2 anchor;
+    friend bool operator==(const WeldJoint2D &, const WeldJoint2D &) = default;
 };
 
 enum class AudioOutputBus : std::uint8_t { Master, Music, Sfx, Voice, UI };
@@ -145,6 +295,12 @@ template <> struct ComponentTraits<Transform> {
 template <> struct ComponentTraits<Camera> {
     static constexpr auto name = "star::Camera";
 };
+template <> struct ComponentTraits<SpriteRenderer2D> {
+    static constexpr auto name = "star::SpriteRenderer2D";
+};
+template <> struct ComponentTraits<TilemapRenderer2D> {
+    static constexpr auto name = "star::TilemapRenderer2D";
+};
 template <> struct ComponentTraits<MeshRenderer> {
     static constexpr auto name = "star::MeshRenderer";
 };
@@ -169,6 +325,24 @@ template <> struct ComponentTraits<CylinderCollider3D> {
 template <> struct ComponentTraits<ConvexCollider3D> {
     static constexpr auto name = "star::ConvexCollider3D";
 };
+template <> struct ComponentTraits<MeshCollider3D> {
+    static constexpr auto name = "star::MeshCollider3D";
+};
+template <> struct ComponentTraits<HeightFieldCollider3D> {
+    static constexpr auto name = "star::HeightFieldCollider3D";
+};
+template <> struct ComponentTraits<CharacterController3D> {
+    static constexpr auto name = "star::CharacterController3D";
+};
+template <> struct ComponentTraits<FixedJoint3D> {
+    static constexpr auto name = "star::FixedJoint3D";
+};
+template <> struct ComponentTraits<HingeJoint3D> {
+    static constexpr auto name = "star::HingeJoint3D";
+};
+template <> struct ComponentTraits<DistanceJoint3D> {
+    static constexpr auto name = "star::DistanceJoint3D";
+};
 template <> struct ComponentTraits<RigidBody2D> {
     static constexpr auto name = "star::RigidBody2D";
 };
@@ -177,6 +351,30 @@ template <> struct ComponentTraits<BoxCollider2D> {
 };
 template <> struct ComponentTraits<CircleCollider2D> {
     static constexpr auto name = "star::CircleCollider2D";
+};
+template <> struct ComponentTraits<CapsuleCollider2D> {
+    static constexpr auto name = "star::CapsuleCollider2D";
+};
+template <> struct ComponentTraits<PolygonCollider2D> {
+    static constexpr auto name = "star::PolygonCollider2D";
+};
+template <> struct ComponentTraits<EdgeCollider2D> {
+    static constexpr auto name = "star::EdgeCollider2D";
+};
+template <> struct ComponentTraits<CharacterController2D> {
+    static constexpr auto name = "star::CharacterController2D";
+};
+template <> struct ComponentTraits<DistanceJoint2D> {
+    static constexpr auto name = "star::DistanceJoint2D";
+};
+template <> struct ComponentTraits<RevoluteJoint2D> {
+    static constexpr auto name = "star::RevoluteJoint2D";
+};
+template <> struct ComponentTraits<PrismaticJoint2D> {
+    static constexpr auto name = "star::PrismaticJoint2D";
+};
+template <> struct ComponentTraits<WeldJoint2D> {
+    static constexpr auto name = "star::WeldJoint2D";
 };
 template <> struct ComponentTraits<AudioSource> {
     static constexpr auto name = "star::AudioSource";
