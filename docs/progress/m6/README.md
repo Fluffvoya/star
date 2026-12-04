@@ -23,3 +23,4 @@ M6 的交付要求见[实现方案 §20](../../architecture/implementation-plan.
 | 17 编辑器凸包烘焙 | [Windows x64 Vulkan 实机记录](17-editor-convex-bake.md) |
 | 18 3D 物理场景组件 | [Windows x64 MinGW 验证记录](18-scene-physics-3d.md) |
 | 19 瓦片地图编辑器 | [Windows x64 Vulkan 实机记录](19-editor-tilemaps.md) |
+| 20 M6 总体验收 | [Windows x64 Vulkan 与音频实机验收](20-windows-acceptance.md) |
