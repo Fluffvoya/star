@@ -1,5 +1,6 @@
 #pragma once
 
+#include "asset/tilemap_asset.hpp"
 #include "renderer/sprite_mesh.hpp"
 
 #include <cstddef>
@@ -24,6 +25,9 @@ class STAR_RENDERER_API TileMap final {
     static constexpr std::uint32_t chunk_size = 32;
 
     [[nodiscard]] static std::expected<TileMap, SpriteError> create(TileMapDescriptor descriptor);
+    [[nodiscard]] static std::expected<TileMap, SpriteError>
+    fromAsset(const TilemapAsset &map, const TilesetAsset &tileset, std::size_t layer, std::uint32_t texture,
+              math::Vec2 tile_size = {1.0F, 1.0F});
 
     // Tile ID zero is empty. Palette entries have IDs starting at one.
     [[nodiscard]] bool setTile(std::uint32_t x, std::uint32_t y, std::uint32_t tile);

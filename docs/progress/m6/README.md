@@ -22,3 +22,4 @@ M6 的交付要求见[实现方案 §20](../../architecture/implementation-plan.
 | 16 输入动作修饰器 | [Windows x64 MinGW 验证记录](16-input-modifiers.md) |
 | 17 编辑器凸包烘焙 | [Windows x64 Vulkan 实机记录](17-editor-convex-bake.md) |
 | 18 3D 物理场景组件 | [Windows x64 MinGW 验证记录](18-scene-physics-3d.md) |
+| 19 瓦片地图编辑器 | [Windows x64 Vulkan 实机记录](19-editor-tilemaps.md) |

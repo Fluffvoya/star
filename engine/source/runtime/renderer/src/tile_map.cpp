@@ -45,6 +45,45 @@ std::expected<TileMap, SpriteError> TileMap::create(TileMapDescriptor descriptor
     }
 }
 
+std::expected<TileMap, SpriteError> TileMap::fromAsset(const TilemapAsset &map, const TilesetAsset &tileset,
+                                                       std::size_t layer, std::uint32_t texture, math::Vec2 tile_size) {
+    if (layer >= map.layers.size() || map.width == 0 || map.height == 0 || map.width > TilemapAsset::max_extent ||
+        map.height > TilemapAsset::max_extent ||
+        map.layers[layer].cells.size() != static_cast<std::size_t>(map.width) * map.height) {
+        return std::unexpected(SpriteError::InvalidInput);
+    }
+    try {
+        TileMapDescriptor descriptor{map.width, map.height, tile_size, {}};
+        descriptor.palette.reserve(tileset.tiles.size());
+        for (const auto &tile : tileset.tiles) {
+            const auto [x, y, width, height] = tile.rect;
+            const auto uv = atlasRegion(tileset.width, tileset.height, {x, y, width, height});
+            if (!uv) {
+                return std::unexpected(uv.error());
+            }
+            auto &entry = descriptor.palette.emplace_back(TileDefinition{{*uv, {}, texture, 0}, tile.solid});
+            for (std::size_t channel = 0; channel < entry.style.tint.size(); ++channel) {
+                entry.style.tint[channel] = static_cast<float>((tile.tint >> (24U - 8U * channel)) & 0xffU) / 255.0F;
+            }
+        }
+        auto result = create(std::move(descriptor));
+        if (!result) {
+            return result;
+        }
+        const auto &cells = map.layers[layer].cells;
+        for (std::uint32_t y = 0; y < map.height; ++y) {
+            for (std::uint32_t x = 0; x < map.width; ++x) {
+                if (!result->setTile(x, y, cells[static_cast<std::size_t>(y) * map.width + x])) {
+                    return std::unexpected(SpriteError::InvalidInput);
+                }
+            }
+        }
+        return result;
+    } catch (const std::bad_alloc &) {
+        return std::unexpected(SpriteError::AllocationFailed);
+    }
+}
+
 bool TileMap::setTile(std::uint32_t x, std::uint32_t y, std::uint32_t tile) {
     const auto index = chunkIndex(x / chunk_size, y / chunk_size);
     if (x >= m_descriptor.width || y >= m_descriptor.height || tile > m_descriptor.palette.size() ||

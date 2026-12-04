@@ -1,6 +1,7 @@
 #include "asset/asset_manager.hpp"
 #include "asset/model_asset.hpp"
 #include "asset/texture_asset.hpp"
+#include "asset/tilemap_asset.hpp"
 #include "test_support.hpp"
 
 #include <chrono>
@@ -12,6 +13,47 @@
 namespace {
 
 using namespace star;
+
+STAR_TEST(tilemapAndTilesetRoundTripThroughYamlAndCookedArchive) {
+    constexpr std::string_view tileset_yaml = R"yaml(
+Type: Tileset
+Version: 1
+Properties:
+  Atlas: 1234567890abcdef1234567890abcdef
+  Width: 32
+  Height: 16
+  Tiles:
+    - {Name: Stone, Rect: [0, 0, 16, 16], Solid: true, Tint: 3497753087}
+    - {Name: Grass, Rect: [16, 0, 16, 16]}
+)yaml";
+    const auto tile_document = serialization::readYaml(tileset_yaml);
+    STAR_CHECK(tile_document);
+    const auto tileset = readTileset(*tile_document);
+    STAR_CHECK(tileset && tileset->tiles.size() == 2 && tileset->tiles.front().solid);
+    const auto stored_set = writeTileset(*tileset);
+    STAR_CHECK(stored_set && readTileset(*stored_set) == *tileset);
+
+    TilemapAsset map{"Terrain.tileset", 3, 2, {{"Terrain", {0, 0, 1, 1, 1, 1}}, {"Decor", {0, 2, 0, 0, 0, 0}}}};
+    STAR_CHECK(tilesFitPalette(map, *tileset));
+    const auto doc = writeTilemap(map);
+    STAR_CHECK(doc);
+    const auto yaml = serialization::writeYaml(*doc);
+    STAR_CHECK(yaml);
+    const auto parsed = serialization::readYaml(*yaml);
+    STAR_CHECK(parsed && readTilemap(*parsed) == map);
+    const auto binary = serialization::writeBinary(*doc);
+    STAR_CHECK(binary);
+    const auto cooked = serialization::readBinary(*binary);
+    STAR_CHECK(cooked && readTilemap(*cooked) == map);
+
+    map.layers.back().cells.front() = 3;
+    STAR_CHECK(!tilesFitPalette(map, *tileset));
+    map.tileset = "../Terrain.tileset";
+    STAR_CHECK(!writeTilemap(map));
+    auto invalid = *tileset;
+    invalid.tiles.back().rect[2] = 17;
+    STAR_CHECK(!writeTileset(invalid));
+}
 
 struct AssetFile {
     std::filesystem::path path = std::filesystem::temp_directory_path() / ("star-blob-" + Guid::generate().toString());

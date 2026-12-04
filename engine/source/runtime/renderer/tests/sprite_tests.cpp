@@ -85,4 +85,26 @@ STAR_TEST(tileMapRebuildsOnlyChangedChunksAndPreservesPartialEdges) {
     STAR_CHECK(clean && *clean == 0);
 }
 
+STAR_TEST(tileMapCreatesChunkMeshesFromAnAuthoredLayer) {
+    star::TilesetAsset tileset{star::Guid::generate(),
+                               32,
+                               16,
+                               {{"Stone", {0, 0, 16, 16}, 0xff8000ffU, true},
+                                {"Grass", {16, 0, 16, 16}, 0xffffffffU, false}}};
+    star::TilemapAsset asset{"Terrain.tileset", 2, 2, {{"Ground", {0, 0, 1, 1}}, {"Grass", {0, 2, 0, 0}}}};
+    auto ground = TileMap::fromAsset(asset, tileset, 0, 7, {2.0F, 3.0F});
+    auto grass = TileMap::fromAsset(asset, tileset, 1, 7);
+    STAR_CHECK(ground && grass);
+    STAR_CHECK(ground->isSolid(0, 1) && !grass->isSolid(1, 0));
+    STAR_CHECK(ground->rebuildDirty() == 1 && grass->rebuildDirty() == 1);
+    const auto ground_mesh = ground->getChunkMesh(0, 0);
+    const auto grass_mesh = grass->getChunkMesh(0, 0);
+    STAR_CHECK(ground_mesh->draws.front().texture == 7 && ground_mesh->vertices.front().position.y == 3.0F);
+    STAR_CHECK(ground_mesh->vertices.front().tint[1] == 128.0F / 255.0F);
+    STAR_CHECK(grass_mesh->vertices.front().uv.x == 0.5F);
+    asset.layers.front().cells.front() = 3;
+    STAR_CHECK(!TileMap::fromAsset(asset, tileset, 0, 7));
+    STAR_CHECK(!TileMap::fromAsset(asset, tileset, 2, 7));
+}
+
 } // namespace

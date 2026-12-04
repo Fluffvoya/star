@@ -5,6 +5,7 @@
 #include "project_build.hpp"
 #include "scene/world.hpp"
 #include "scene_viewport.hpp"
+#include "tilemap_editor.hpp"
 
 #if defined(STAR_EDITOR_MODEL_IMPORT)
 #include "asset-pipeline/convex_decomposition.hpp"
@@ -114,6 +115,9 @@ struct EditorShell::Impl {
     bool show_project_settings = false;
     std::string project_save_error;
     std::vector<std::filesystem::path> scenes;
+    std::vector<std::filesystem::path> tilemaps;
+    std::vector<std::filesystem::path> tilesets;
+    TilemapEditor tilemap_editor;
     double next_scan = 0.0;
     char rename_buffer[128] = {};
     Guid rename_target;
@@ -302,7 +306,7 @@ struct EditorShell::Impl {
         quit_requested = close;
         next_document = std::move(replacement);
         save_error.clear();
-        if (document && document->isDirty()) {
+        if ((document && document->isDirty()) || (close && tilemap_editor.isDirty())) {
             confirm_transition = true;
         } else {
             finishTransition();
@@ -310,20 +314,30 @@ struct EditorShell::Impl {
     }
 
     void drawUnsavedChanges() {
-        constexpr const char *title = "Unsaved Scene";
+        constexpr const char *title = "Unsaved Changes";
         if (confirm_transition && !ImGui::IsPopupOpen(title)) {
             ImGui::OpenPopup(title);
         }
         if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
             return;
         }
-        ImGui::Text("Save changes to %s?", document->getName().c_str());
+        if (document && document->isDirty()) {
+            ImGui::Text("Save changes to %s?", document->getName().c_str());
+        }
+        if (quit_requested && tilemap_editor.isDirty()) {
+            ImGui::TextUnformatted("Save changes to the tile map?");
+        }
         if (!save_error.empty()) {
             ImGui::TextUnformatted(save_error.c_str());
         }
-        if (ImGui::Button("Save") && saveDocument()) {
-            finishTransition();
-            ImGui::CloseCurrentPopup();
+        if (ImGui::Button("Save")) {
+            if ((!document || !document->isDirty() || saveDocument()) &&
+                (!quit_requested || !tilemap_editor.isDirty() || tilemap_editor.save())) {
+                finishTransition();
+                ImGui::CloseCurrentPopup();
+            } else if (save_error.empty() && quit_requested && tilemap_editor.isDirty()) {
+                save_error = tilemap_editor.getStatus();
+            }
         }
         ImGui::SameLine();
         if (ImGui::Button("Discard")) {
@@ -341,6 +355,8 @@ struct EditorShell::Impl {
 
     void rescan_content() {
         scenes.clear();
+        tilemaps.clear();
+        tilesets.clear();
         const std::filesystem::path root =
             (project_root.empty() ? std::filesystem::path(".") : project_root) / "Content";
         std::error_code error;
@@ -354,20 +370,24 @@ struct EditorShell::Impl {
         }
         try {
             for (const auto &entry : iterator) {
-                if (scenes.size() >= 512) {
-                    break;
-                }
                 if (!entry.is_regular_file(error)) {
                     continue;
                 }
-                if (entry.path().extension() == ".scene") {
+                const auto extension = entry.path().extension();
+                if (extension == ".scene" && scenes.size() < 512) {
                     scenes.push_back(entry.path());
+                } else if (extension == ".tilemap" && tilemaps.size() < 512) {
+                    tilemaps.push_back(entry.path());
+                } else if (extension == ".tileset" && tilesets.size() < 512) {
+                    tilesets.push_back(entry.path());
                 }
             }
         } catch (...) {
             // A partially listed project is still usable.
         }
         std::sort(scenes.begin(), scenes.end());
+        std::sort(tilemaps.begin(), tilemaps.end());
+        std::sort(tilesets.begin(), tilesets.end());
     }
 
     void sync_name_buffer(const GameObject *selected) {
@@ -897,8 +917,8 @@ struct EditorShell::Impl {
         ImGui::Separator();
         const auto model_assets =
             scene_viewport ? scene_viewport->getModelAssets() : std::span<const SceneModelAsset>{};
-        if (scenes.empty() && model_assets.empty()) {
-            ImGui::TextDisabled("No scene or model assets under Content/");
+        if (scenes.empty() && model_assets.empty() && tilemaps.empty() && tilesets.empty()) {
+            ImGui::TextDisabled("No supported assets under Content/");
         } else if (!scenes.empty()) {
             ImGui::SeparatorText("Scenes");
         }
@@ -922,6 +942,33 @@ struct EditorShell::Impl {
         }
         if (pending) {
             requestTransition(std::move(pending));
+        }
+        if (!tilemaps.empty()) {
+            ImGui::SeparatorText("Tile Maps");
+            for (const auto &path : tilemaps) {
+                ImGui::PushID(path.string().c_str());
+                if (ImGui::Selectable(path.filename().string().c_str(), false, ImGuiSelectableFlags_AllowDoubleClick) &&
+                    ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                    tilemap_editor.open(path);
+                }
+                ImGui::SetItemTooltip("%s", path.string().c_str());
+                ImGui::PopID();
+            }
+        }
+        if (!tilesets.empty()) {
+            ImGui::SeparatorText("Tilesets");
+            for (const auto &path : tilesets) {
+                ImGui::PushID(path.string().c_str());
+                ImGui::Selectable(path.filename().string().c_str());
+                ImGui::SetItemTooltip("%s", path.string().c_str());
+                if (ImGui::BeginPopupContextItem("Tileset Actions")) {
+                    if (ImGui::MenuItem("Create Tile Map")) {
+                        tilemap_editor.create(path);
+                    }
+                    ImGui::EndPopup();
+                }
+                ImGui::PopID();
+            }
         }
 #if defined(STAR_EDITOR_MODEL_IMPORT)
         bool open_convex_bake = false;
@@ -1167,6 +1214,7 @@ struct EditorShell::Impl {
             ImGui::End();
         }
         draw_content(focus_content);
+        tilemap_editor.draw();
         drawProjectSettings();
         draw_console();
         draw_statistics(status);
