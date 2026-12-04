@@ -5,8 +5,9 @@
 #include "scene_archive_access.hpp"
 #include "transform_math.hpp"
 
-#ifdef STAR_WITH_PHYSICS_2D
+#ifdef STAR_WITH_SCENE_PHYSICS
 #include "scene_physics_2d.hpp"
+#include "scene_physics_3d.hpp"
 #endif
 
 #include <entt/entity/registry.hpp>
@@ -135,8 +136,9 @@ class MutationScope {
 } // namespace
 
 struct Scene::Impl {
-#ifdef STAR_WITH_PHYSICS_2D
+#ifdef STAR_WITH_SCENE_PHYSICS
     scene_detail::ScenePhysics2D physics2d;
+    scene_detail::ScenePhysics3D physics3d;
 #endif
     const std::uint64_t id = allocateSceneId();
     entt::registry registry;
@@ -725,13 +727,17 @@ void Scene::endPlay(EndPlayReason reason) noexcept {
             impl.invoke(entry, [reason](GameObject &object) { object.onEndPlay(reason); });
         }
     }
-#ifdef STAR_WITH_PHYSICS_2D
+#ifdef STAR_WITH_SCENE_PHYSICS
     impl.physics2d.clear();
+    impl.physics3d.clear();
 #endif
 }
 
-std::expected<void, SceneError> Scene::stepPhysics2D([[maybe_unused]] float time_step) noexcept {
-#ifdef STAR_WITH_PHYSICS_2D
+std::expected<void, SceneError> Scene::stepPhysics([[maybe_unused]] float time_step) noexcept {
+#ifdef STAR_WITH_SCENE_PHYSICS
+    if (const auto result = m_impl->physics3d.step(*this, time_step); !result) {
+        return result;
+    }
     return m_impl->physics2d.step(*this, time_step);
 #else
     return {};
@@ -739,7 +745,7 @@ std::expected<void, SceneError> Scene::stepPhysics2D([[maybe_unused]] float time
 }
 
 bool Scene::setPhysicsVelocity2D([[maybe_unused]] ObjectHandle handle, [[maybe_unused]] math::Vec2 velocity) noexcept {
-#ifdef STAR_WITH_PHYSICS_2D
+#ifdef STAR_WITH_SCENE_PHYSICS
     const auto *object = std::as_const(*this).findObject(handle);
     return object != nullptr && m_impl->physics2d.setVelocity(*object, velocity);
 #else
@@ -748,9 +754,35 @@ bool Scene::setPhysicsVelocity2D([[maybe_unused]] ObjectHandle handle, [[maybe_u
 }
 
 bool Scene::applyPhysicsImpulse2D([[maybe_unused]] ObjectHandle handle, [[maybe_unused]] math::Vec2 impulse) noexcept {
-#ifdef STAR_WITH_PHYSICS_2D
+#ifdef STAR_WITH_SCENE_PHYSICS
     const auto *object = std::as_const(*this).findObject(handle);
     return object != nullptr && m_impl->physics2d.applyImpulse(*object, impulse);
+#else
+    return false;
+#endif
+}
+
+bool Scene::setPhysicsVelocity3D([[maybe_unused]] ObjectHandle handle, [[maybe_unused]] math::Vec3 velocity) noexcept {
+#ifdef STAR_WITH_SCENE_PHYSICS
+    const auto *object = std::as_const(*this).findObject(handle);
+    return object != nullptr && m_impl->physics3d.setVelocity(*object, velocity);
+#else
+    return false;
+#endif
+}
+
+bool Scene::applyPhysicsImpulse3D([[maybe_unused]] ObjectHandle handle, [[maybe_unused]] math::Vec3 impulse) noexcept {
+#ifdef STAR_WITH_SCENE_PHYSICS
+    const auto *object = std::as_const(*this).findObject(handle);
+    return object != nullptr && m_impl->physics3d.applyImpulse(*object, impulse);
+#else
+    return false;
+#endif
+}
+
+bool Scene::setConvexColliderDirectory([[maybe_unused]] const std::filesystem::path &directory) noexcept {
+#ifdef STAR_WITH_SCENE_PHYSICS
+    return !isBusy() && !m_world.isBusy() && m_impl->physics3d.setColliderDirectory(directory);
 #else
     return false;
 #endif

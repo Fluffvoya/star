@@ -244,6 +244,7 @@ struct EditorShell::Impl {
 
     void startPlay() {
         if (auto play = document->createPlayCopy(); play) {
+            static_cast<void>((*play)->getScene().setConvexColliderDirectory(project_root / "Content" / "Colliders"));
             play_document = std::move(*play);
             show_viewport = true;
             rename_target = {};
@@ -693,15 +694,32 @@ struct EditorShell::Impl {
                     if (nested->enum_ops.get != nullptr) {
                         enum_value = nested->enum_ops.get(member);
                     }
-                    std::string label = std::format("{}", enum_value);
-                    for (const reflect::EnumEntry &entry : nested->enum_entries) {
-                        if (entry.value == enum_value) {
-                            label = std::string(entry.name);
-                            break;
-                        }
-                    }
+                    const auto current = std::ranges::find(nested->enum_entries, enum_value, &reflect::EnumEntry::value);
                     drawPropertyLabel(name);
-                    ImGui::TextDisabled("%s", label.c_str());
+                    if (current == nested->enum_entries.end() || nested->enum_ops.get == nullptr ||
+                        nested->enum_ops.set == nullptr ||
+                        reflect::hasFlag(property.flags, reflect::PropertyFlags::ReadOnly)) {
+                        const std::string label =
+                            current == nested->enum_entries.end() ? std::format("{}", enum_value)
+                                                                  : std::string(current->name);
+                        ImGui::TextDisabled("%s", label.c_str());
+                    } else {
+                        ImGui::PushID(name.c_str());
+                        ImGui::SetNextItemWidth(-1.0F);
+                        if (ImGui::BeginCombo("##value", std::string(current->name).c_str())) {
+                            for (const auto &entry : nested->enum_entries) {
+                                if (ImGui::Selectable(std::string(entry.name).c_str(), &entry == &*current) &&
+                                    &entry != &*current) {
+                                    push_property_command(target, object, component, path, std::string(entry.name));
+                                }
+                                if (&entry == &*current) {
+                                    ImGui::SetItemDefaultFocus();
+                                }
+                            }
+                            ImGui::EndCombo();
+                        }
+                        ImGui::PopID();
+                    }
                 } else if (nested->kind == reflect::TypeKind::Struct) {
                     if (ImGui::TreeNodeEx(name.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
                         ImGui::BeginDisabled(reflect::hasFlag(property.flags, reflect::PropertyFlags::ReadOnly));

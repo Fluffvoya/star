@@ -395,7 +395,7 @@ struct PhysicsScene::Impl {
         });
     }
 
-    void moveCharacters() {
+    void moveCharacters(float time_step) {
         const auto gravity = world.GetGravity();
         for (std::size_t index = 0; index < characters.getSize(); ++index) {
             auto &character = **characters.get(characters.getHandleAt(index));
@@ -411,8 +411,8 @@ struct PhysicsScene::Impl {
             } else {
                 velocity.SetY(vertical_speed);
             }
-            controller.SetLinearVelocity(velocity + gravity * fixed_step);
-            controller.ExtendedUpdate(fixed_step, gravity, character.movement,
+            controller.SetLinearVelocity(velocity + gravity * time_step);
+            controller.ExtendedUpdate(time_step, gravity, character.movement,
                                       world.GetDefaultBroadPhaseLayerFilter(moving_layer),
                                       world.GetDefaultLayerFilter(moving_layer), {}, {}, temporary);
         }
@@ -523,6 +523,22 @@ std::optional<BodyState> PhysicsScene::readBody(BodyHandle body) const {
                      {orientation.GetX(), orientation.GetY(), orientation.GetZ(), orientation.GetW()},
                      fromJolt(record.interface->GetLinearVelocity(record.id)),
                      record.interface->IsActive(record.id)};
+}
+
+bool PhysicsScene::setTransform(BodyHandle body, math::Vec3 position, math::Quat rotation) {
+    const auto *entry = m_impl ? m_impl->bodies.get(body) : nullptr;
+    const float norm = std::hypot(std::hypot(rotation.x, rotation.y), std::hypot(rotation.z, rotation.w));
+    if (entry == nullptr || !isFinite(position) || !isPositive(norm)) {
+        return false;
+    }
+    auto &record = **entry;
+    const auto activate = record.interface->GetMotionType(record.id) == JPH::EMotionType::Static
+                              ? JPH::EActivation::DontActivate
+                              : JPH::EActivation::Activate;
+    record.interface->SetPositionAndRotation(
+        record.id, toJoltPosition(position), {rotation.x / norm, rotation.y / norm, rotation.z / norm, rotation.w / norm},
+        activate);
+    return true;
 }
 
 bool PhysicsScene::setVelocity(BodyHandle body, math::Vec3 velocity) {
@@ -642,15 +658,19 @@ std::expected<JointHandle, Error> PhysicsScene::createJoint(const JointDescripto
 bool PhysicsScene::destroyJoint(JointHandle joint) { return m_impl && m_impl->joints.erase(joint); }
 
 std::expected<std::span<const ContactEvent>, Error> PhysicsScene::step() {
-    if (!m_impl || Jobs::isWorkerThread()) {
+    return step(fixed_step);
+}
+
+std::expected<std::span<const ContactEvent>, Error> PhysicsScene::step(float time_step) {
+    if (!m_impl || !isPositive(time_step) || Jobs::isWorkerThread()) {
         return std::unexpected(Error::InvalidArgument);
     }
     auto &impl = *m_impl;
     impl.events.clear();
     impl.listener.contacts.clear();
     impl.listener.allocation_failed = false;
-    impl.moveCharacters();
-    const auto result = impl.world.Update(fixed_step, 1, &impl.temporary, &impl.jobs);
+    impl.moveCharacters(time_step);
+    const auto result = impl.world.Update(time_step, 1, &impl.temporary, &impl.jobs);
     impl.jobs.drain();
     if (result != JPH::EPhysicsUpdateError::None) {
         return std::unexpected(Error::BackendFailure);

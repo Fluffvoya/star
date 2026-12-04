@@ -59,17 +59,34 @@ std::optional<PropertySlot> resolveProperty(Scene &scene, const Guid &object, re
 }
 
 std::string formatPropertyText(const PropertySlot &slot) {
-    if (slot.info == nullptr || slot.info->format_scalar == nullptr || slot.value == nullptr) {
+    if (slot.info == nullptr || slot.value == nullptr) {
         return {};
     }
-    return slot.info->format_scalar(slot.value);
+    if (slot.type != nullptr && slot.type->kind == reflect::TypeKind::Enum && slot.type->enum_ops.get != nullptr) {
+        const auto value = slot.type->enum_ops.get(slot.value);
+        for (const auto &entry : slot.type->enum_entries) {
+            if (entry.value == value) {
+                return std::string(entry.name);
+            }
+        }
+    }
+    return slot.info->format_scalar != nullptr ? slot.info->format_scalar(slot.value) : std::string{};
 }
 
 bool writePropertyText(const PropertySlot &slot, std::string_view text) {
-    if (slot.info == nullptr || slot.info->parse_scalar == nullptr || slot.value == nullptr) {
+    if (slot.info == nullptr || slot.value == nullptr) {
         return false;
     }
-    return slot.info->parse_scalar(text, slot.value);
+    if (slot.type != nullptr && slot.type->kind == reflect::TypeKind::Enum && slot.type->enum_ops.set != nullptr) {
+        for (const auto &entry : slot.type->enum_entries) {
+            if (entry.name == text) {
+                slot.type->enum_ops.set(slot.value, entry.value);
+                return true;
+            }
+        }
+        return false;
+    }
+    return slot.info->parse_scalar != nullptr && slot.info->parse_scalar(text, slot.value);
 }
 
 CreateObjectCommand::CreateObjectCommand(std::string name, Guid parent)
@@ -257,6 +274,9 @@ bool SetPropertyCommand::execute(EditorDocument &document) {
             return false;
         }
         m_before = formatPropertyText(*slot);
+        if (slot->type != nullptr && slot->type->kind == reflect::TypeKind::Enum && m_before.empty()) {
+            return false;
+        }
         m_has_before = true;
     }
     if (!apply(document, m_text)) {

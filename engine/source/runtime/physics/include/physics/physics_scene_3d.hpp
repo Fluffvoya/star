@@ -147,6 +147,7 @@ class STAR_PHYSICS_API PhysicsScene final {
     [[nodiscard]] std::expected<BodyHandle, Error> createBody(const BodyDescriptor &descriptor);
     [[nodiscard]] bool destroyBody(BodyHandle body);
     [[nodiscard]] std::optional<BodyState> readBody(BodyHandle body) const;
+    [[nodiscard]] bool setTransform(BodyHandle body, math::Vec3 position, math::Quat rotation);
     [[nodiscard]] bool setVelocity(BodyHandle body, math::Vec3 velocity);
     [[nodiscard]] bool applyImpulse(BodyHandle body, math::Vec3 impulse);
 
@@ -161,6 +162,7 @@ class STAR_PHYSICS_API PhysicsScene final {
 
     // Events are borrowed until the next step or destruction of the scene.
     [[nodiscard]] std::expected<std::span<const ContactEvent>, Error> step();
+    [[nodiscard]] std::expected<std::span<const ContactEvent>, Error> step(float time_step);
     [[nodiscard]] std::optional<RayHit> raycast(math::Vec3 origin, math::Vec3 translation,
                                                 BodyHandle ignore = {}) const;
 

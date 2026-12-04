@@ -55,6 +55,34 @@ std::span<const reflect::TypeInfo> builtinComponents() noexcept {
                                                .base = nullptr,
                                                .enum_entries = motions,
                                                .enum_ops = reflect::makeEnumOps<RigidBodyMotion>()};
+    static const std::array rigid_body_3d{
+        makeProperty<RigidBody3D, RigidBodyMotion, &RigidBody3D::motion>("motion", reflect::PropertyFlags::None,
+                                                                       &motion_type),
+        makeProperty<RigidBody3D, float, &RigidBody3D::mass>("mass"),
+        makeProperty<RigidBody3D, float, &RigidBody3D::friction>("friction"),
+        makeProperty<RigidBody3D, float, &RigidBody3D::restitution>("restitution"),
+        makeProperty<RigidBody3D, float, &RigidBody3D::linear_damping>("linear_damping"),
+        makeProperty<RigidBody3D, float, &RigidBody3D::gravity_scale>("gravity_scale"),
+        makeProperty<RigidBody3D, bool, &RigidBody3D::continuous>("continuous"),
+        makeProperty<RigidBody3D, bool, &RigidBody3D::allow_sleep>("allow_sleep"),
+    };
+    static const std::array box_collider_3d{
+        makeProperty<BoxCollider3D, math::Vec3, &BoxCollider3D::half_extents>("half_extents"),
+    };
+    static const std::array sphere_collider_3d{
+        makeProperty<SphereCollider3D, float, &SphereCollider3D::radius>("radius"),
+    };
+    static const std::array capsule_collider_3d{
+        makeProperty<CapsuleCollider3D, float, &CapsuleCollider3D::half_height>("half_height"),
+        makeProperty<CapsuleCollider3D, float, &CapsuleCollider3D::radius>("radius"),
+    };
+    static const std::array cylinder_collider_3d{
+        makeProperty<CylinderCollider3D, float, &CylinderCollider3D::half_height>("half_height"),
+        makeProperty<CylinderCollider3D, float, &CylinderCollider3D::radius>("radius"),
+    };
+    static const std::array convex_collider_3d{
+        makeProperty<ConvexCollider3D, Guid, &ConvexCollider3D::model>("model"),
+    };
     static const std::array rigid_body{
         makeProperty<RigidBody2D, RigidBodyMotion, &RigidBody2D::motion>("motion", reflect::PropertyFlags::None,
                                                                          &motion_type),
@@ -113,6 +141,12 @@ std::span<const reflect::TypeInfo> builtinComponents() noexcept {
         describe<Camera>(camera),
         describe<MeshRenderer>(mesh),
         describe<Light>(light),
+        describe<RigidBody3D>(rigid_body_3d),
+        describe<BoxCollider3D>(box_collider_3d),
+        describe<SphereCollider3D>(sphere_collider_3d),
+        describe<CapsuleCollider3D>(capsule_collider_3d),
+        describe<CylinderCollider3D>(cylinder_collider_3d),
+        describe<ConvexCollider3D>(convex_collider_3d),
         describe<RigidBody2D>(rigid_body),
         describe<BoxCollider2D>(box_collider),
         describe<CircleCollider2D>(circle_collider),
