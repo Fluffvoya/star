@@ -1,9 +1,9 @@
 #include "box_painter.hpp"
 
+#include "../sample_input.hpp"
 #include "../sample_render.hpp"
 #include "audio/audio_engine.hpp"
 #include "core/guid.hpp"
-#include "input/player_input.hpp"
 #include "physics/physics_scene_3d.hpp"
 #include "platform/platform.hpp"
 
@@ -34,6 +34,7 @@ constexpr math::Vec3 crate_start{-1.0F, 0.55F, 0.0F};
 constexpr float goal_x = 4.0F;
 
 struct Options {
+    std::filesystem::path profile_path = "push-boxes-bindings.yaml";
     bool verify = false;
     bool demo = false;
     bool validation = false;
@@ -50,6 +51,8 @@ Options parseOptions(int argc, char **argv) {
             options.demo = true;
         } else if (argument == "--validation") {
             options.validation = true;
+        } else if (argument.starts_with("--bindings=") && argument.size() > 11) {
+            options.profile_path = argument.substr(11);
         } else if (argument.starts_with("--frames=")) {
             const auto value = argument.substr(9);
             const auto parsed = std::from_chars(value.data(), value.data() + value.size(), options.frames);
@@ -57,30 +60,11 @@ Options parseOptions(int argc, char **argv) {
                 throw std::runtime_error("Frame limit must be a positive integer");
             }
         } else {
-            throw std::runtime_error("Usage: star-push-boxes [--verify] [--demo] [--validation] [--frames=N]");
+            throw std::runtime_error(
+                "Usage: star-push-boxes [--bindings=path] [--verify] [--demo] [--validation] [--frames=N]");
         }
     }
     return options;
-}
-
-input::PlayerInput makeInput() {
-    using namespace input;
-    return require(
-        PlayerInput::create(
-            {{"Gameplay",
-              true,
-              {{"Move",
-                ActionType::Axis2D,
-                {{{ControlType::Key, SDL_SCANCODE_A}, {-1, 0}},
-                 {{ControlType::Key, SDL_SCANCODE_D}},
-                 {{ControlType::Key, SDL_SCANCODE_W}, {0, -1}},
-                 {{ControlType::Key, SDL_SCANCODE_S}, {0, 1}},
-                 {Control::gamepadAxis(GamepadAxis::LeftX), {1, 0}, 0.2F},
-                 {Control::gamepadAxis(GamepadAxis::LeftY), {0, 1}, 0.2F}}},
-               {"Jump",
-                ActionType::Button,
-                {{{ControlType::Key, SDL_SCANCODE_SPACE}}, {Control::gamepadButton(GamepadButton::South)}}}}}}),
-        "Cannot create level input actions");
 }
 
 class ImpactSound {
@@ -195,10 +179,11 @@ struct Game {
     }
 };
 
-void verify(const ImpactSound &sound) {
+void verify(const ImpactSound &sound, const std::filesystem::path &input_asset) {
     auto audio_engine = require(audio::AudioEngine::create(audio::OutputMode::Offline), "Cannot open offline mixer");
     auto game = Game::create();
-    auto input = makeInput();
+    auto bindings = SampleInput::load(input_asset);
+    auto &input = bindings.player;
     for (int step = 0; step < 25; ++step) {
         game.tick({}, false, audio_engine, sound, true);
     }
@@ -231,7 +216,8 @@ void run(const Options &options, const std::filesystem::path &assets, const Impa
     auto audio_engine = require(std::move(output), "Audio initialization failed");
     std::cout << (offline ? "No output device. Using offline mixing.\n" : "Default audio device started\n");
     auto game = Game::create();
-    auto input = makeInput();
+    auto bindings = SampleInput::load(assets / "push-boxes-input.yaml", options.profile_path);
+    auto &input = bindings.player;
     auto *native = static_cast<SDL_Window *>(surface.window().getNativeHandle());
     std::optional<std::uint32_t> gamepad;
     FrameClock clock;
@@ -305,11 +291,12 @@ void run(const Options &options, const std::filesystem::path &assets, const Impa
 int main(int argc, char **argv) {
     try {
         const auto options = parseOptions(argc, argv);
+        const auto assets = std::filesystem::canonical(argv[0]).parent_path();
         const ImpactSound sound;
         if (options.verify) {
-            verify(sound);
+            verify(sound, assets / "push-boxes-input.yaml");
         } else {
-            run(options, std::filesystem::canonical(argv[0]).parent_path(), sound);
+            run(options, assets, sound);
         }
         return 0;
     } catch (const std::exception &error) {

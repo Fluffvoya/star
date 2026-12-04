@@ -1,8 +1,8 @@
 #include "level.hpp"
 
+#include "../sample_input.hpp"
 #include "../sample_render.hpp"
 #include "core/guid.hpp"
-#include "input/player_input.hpp"
 #include "platform/platform.hpp"
 #include "renderer/sprite_renderer.hpp"
 
@@ -26,6 +26,7 @@ using namespace star::renderer;
 
 struct Options {
     std::filesystem::path level_path;
+    std::filesystem::path profile_path = "platformer-bindings.yaml";
     bool validate = false;
     bool verify = false;
     unsigned frames = 0;
@@ -41,6 +42,8 @@ Options parseOptions(int argc, char **argv, const std::filesystem::path &assets)
             options.verify = true;
         } else if (argument.starts_with("--level=") && argument.size() > 8) {
             options.level_path = argument.substr(8);
+        } else if (argument.starts_with("--bindings=") && argument.size() > 11) {
+            options.profile_path = argument.substr(11);
         } else if (argument.starts_with("--frames=")) {
             const auto value = argument.substr(9);
             const auto parsed = std::from_chars(value.data(), value.data() + value.size(), options.frames);
@@ -48,29 +51,11 @@ Options parseOptions(int argc, char **argv, const std::filesystem::path &assets)
                 throw std::runtime_error("Frame limit must be a positive integer");
             }
         } else {
-            throw std::runtime_error("Usage: star-platformer [--level=path] [--frames=N] [--validation] [--verify]");
+            throw std::runtime_error(
+                "Usage: star-platformer [--level=path] [--bindings=path] [--frames=N] [--validation] [--verify]");
         }
     }
     return options;
-}
-
-input::PlayerInput makeInput() {
-    using namespace input;
-    return require(
-        PlayerInput::create(
-            {{"Gameplay",
-              true,
-              {{"Move",
-                ActionType::Axis1D,
-                {{{ControlType::Key, SDL_SCANCODE_A}, {-1, 0}},
-                 {{ControlType::Key, SDL_SCANCODE_LEFT}, {-1, 0}},
-                 {{ControlType::Key, SDL_SCANCODE_D}},
-                 {{ControlType::Key, SDL_SCANCODE_RIGHT}},
-                 {Control::gamepadAxis(GamepadAxis::LeftX), {1, 0}, 0.2F}}},
-               {"Jump",
-                ActionType::Button,
-                {{{ControlType::Key, SDL_SCANCODE_SPACE}}, {Control::gamepadButton(GamepadButton::South)}}}}}}),
-        "Cannot create platformer input actions");
 }
 
 std::array<std::uint8_t, 40 * 8 * 4> makeAtlasPixels() {
@@ -146,11 +131,12 @@ void editMap(Level &level, TileMap &map, SpriteRenderer &renderer, ChunkGeometry
     uploadTileChunk(renderer, map, chunks, x / TileMap::chunk_size, y / TileMap::chunk_size);
 }
 
-void verifyLevel(const Level &level) {
+void verifyLevel(const Level &level, const std::filesystem::path &input_asset) {
     auto map = level.makeTileMap(0);
     require(map.rebuildDirty(), "Cannot prepare the level for verification");
     auto game = Game::create(level, map);
-    auto input = makeInput();
+    auto bindings = SampleInput::load(input_asset);
+    auto &input = bindings.player;
     for (int step = 0; step < 35; ++step) {
         game.tick(0.0F, false);
     }
@@ -158,7 +144,7 @@ void verifyLevel(const Level &level) {
         throw std::runtime_error("The scripted player did not land at the spawn");
     }
     input.update(std::array{WindowEvent{.type = WindowEventType::KeyDown, .code = SDL_SCANCODE_D}});
-    const float movement = input.read("Gameplay", "Move").value.x;
+    const float movement = input.read("Gameplay", "Horizontal").value.x;
     for (float edge : std::array{7.0F, 12.0F, 17.0F, 22.0F, 27.0F}) {
         for (int step = 0; step < 60 && game.playerState().position.x < edge - 1.0F; ++step) {
             game.tick(movement, false);
@@ -225,18 +211,21 @@ void run(Level level, const Options &options, const std::filesystem::path &asset
     const auto player_geometry = require(sprite_renderer.upload(player_mesh), "Cannot upload the player sprite");
 
     auto game = Game::create(level, map);
-    auto player_input = makeInput();
+    auto bindings = SampleInput::load(assets / "platformer-input.yaml", options.profile_path);
+    auto &player_input = bindings.player;
     auto *native = static_cast<SDL_Window *>(surface.window().getNativeHandle());
     std::optional<std::uint32_t> gamepad;
     bool editing = false;
     bool won = false;
     bool jump_queued = false;
+    bool capturing_key = false;
     char brush = '#';
     double elapsed = 0.0;
     FrameClock clock;
     unsigned presented = 0;
     while (options.frames == 0 || presented < options.frames) {
         const auto events = surface.window().pollEvents();
+        bool captured_key = false;
         if (surface.window().shouldClose()) {
             break;
         }
@@ -248,8 +237,29 @@ void run(Level level, const Options &options, const std::filesystem::path &asset
                 gamepad.reset();
             }
             if (event.type == WindowEventType::KeyDown && !event.repeat) {
+                if (capturing_key) {
+                    capturing_key = false;
+                    captured_key = true;
+                    if (event.code == SDL_SCANCODE_TAB || event.code == SDL_SCANCODE_F4 ||
+                        event.code == SDL_SCANCODE_R) {
+                        std::cerr << "That key is reserved by the sample\n";
+                    } else if (event.code != SDL_SCANCODE_ESCAPE) {
+                        try {
+                            bindings.rebindJump(event.code);
+                        } catch (const std::exception &error) {
+                            std::cerr << error.what() << '\n';
+                        }
+                    }
+                    SDL_SetWindowTitle(native, "Star Platformer | A/D Move, F4 Rebind Jump, Tab Edit");
+                    continue;
+                }
                 if (event.code == SDL_SCANCODE_ESCAPE) {
                     return;
+                }
+                if (!editing && event.code == SDL_SCANCODE_F4) {
+                    capturing_key = true;
+                    SDL_SetWindowTitle(native, "Press the new Jump key | Esc Cancel");
+                    continue;
                 }
                 if (event.code == SDL_SCANCODE_TAB) {
                     editing = !editing;
@@ -288,9 +298,9 @@ void run(Level level, const Options &options, const std::filesystem::path &asset
         const double delta = std::min(0.25, clock.tick());
         if (!editing) {
             elapsed += delta;
-            jump_queued |= player_input.read("Gameplay", "Jump").pressed;
+            jump_queued |= !captured_key && player_input.read("Gameplay", "Jump").pressed;
             while (elapsed >= physics2d::PhysicsScene::fixed_step) {
-                game.tick(player_input.read("Gameplay", "Move").value.x, std::exchange(jump_queued, false));
+                game.tick(player_input.read("Gameplay", "Horizontal").value.x, std::exchange(jump_queued, false));
                 elapsed -= physics2d::PhysicsScene::fixed_step;
             }
             if (!won && game.reachedGoal()) {
@@ -336,7 +346,7 @@ int main(int argc, char **argv) {
         const auto options = parseOptions(argc, argv, assets);
         auto level = Level::load(options.level_path);
         if (options.verify) {
-            verifyLevel(level);
+            verifyLevel(level, assets / "platformer-input.yaml");
         } else {
             run(std::move(level), options, assets);
         }

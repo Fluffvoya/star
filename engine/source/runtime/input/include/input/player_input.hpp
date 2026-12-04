@@ -31,6 +31,19 @@ struct Control {
         return {ControlType::GamepadAxis, static_cast<std::uint32_t>(axis)};
     }
 
+    [[nodiscard]] constexpr bool isValid() const {
+        switch (type) {
+        case ControlType::Key:
+        case ControlType::MouseButton:
+            return code != 0;
+        case ControlType::GamepadButton:
+            return code < static_cast<std::uint32_t>(GamepadButton::Count);
+        case ControlType::GamepadAxis:
+            return code < static_cast<std::uint32_t>(GamepadAxis::Count);
+        }
+        return false;
+    }
+
     friend auto operator<=>(const Control &, const Control &) = default;
 };
 
@@ -40,6 +53,7 @@ struct Binding {
     Control control;
     math::Vec2 contribution{1.0F, 0.0F};
     float dead_zone = 0.0F;
+    std::string id{};
 };
 
 struct Action {
@@ -71,6 +85,7 @@ class STAR_INPUT_API PlayerInput {
     // Configuration changes take effect at the next update.
     [[nodiscard]] bool setEnabled(std::string_view map, bool enabled);
     [[nodiscard]] bool rebind(std::string_view map, std::string_view action, std::size_t index, Control control);
+    [[nodiscard]] bool rebind(std::string_view map, std::string_view action, std::string_view binding, Control control);
     // Desktop input is enabled by default. Assign gamepads by their GamepadAdded event's instance ID.
     void setDesktopEnabled(bool enabled);
     [[nodiscard]] bool assignGamepad(std::uint32_t device_id);
