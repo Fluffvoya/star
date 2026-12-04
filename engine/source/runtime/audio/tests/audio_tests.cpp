@@ -6,7 +6,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <fstream>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -118,6 +120,54 @@ STAR_TEST(audioSpatializesRelativeToTheActiveListener) {
     STAR_CHECK(engine->setPosition(*voice, {-3.0F, 0.0F, -1.0F}));
     STAR_CHECK(engine->mix(samples));
     STAR_CHECK(difference() < -1.0F);
+}
+
+STAR_TEST(audioPlaysEncodedMemoryWithoutAFile) {
+    std::vector<std::byte> encoded;
+    const auto append = [&encoded](std::uint32_t value, int bytes) {
+        for (int byte = 0; byte < bytes; ++byte) {
+            encoded.push_back(std::byte((value >> (byte * 8)) & 0xffU));
+        }
+    };
+    const auto tag = [&encoded](std::string_view text) {
+        for (const char character : text) {
+            encoded.push_back(std::byte(character));
+        }
+    };
+    tag("RIFF");
+    append(36 + clip_frames * 2, 4);
+    tag("WAVEfmt ");
+    append(16, 4);
+    append(1, 2);
+    append(1, 2);
+    append(AudioEngine::sample_rate, 4);
+    append(AudioEngine::sample_rate * 2, 4);
+    append(2, 2);
+    append(16, 2);
+    tag("data");
+    append(clip_frames * 2, 4);
+    for (std::uint32_t frame = 0; frame < clip_frames; ++frame) {
+        append(frame % 96 < 48 ? 6144 : 65536 - 6144, 2);
+    }
+
+    auto engine = AudioEngine::create(OutputMode::Offline);
+    STAR_CHECK(engine);
+    STAR_CHECK(!engine->playMemory({}));
+    const auto voice = engine->playMemory(encoded);
+    STAR_CHECK(voice && engine->isPlaying(*voice));
+
+    std::vector<float> samples((clip_frames + 1024) * AudioEngine::channel_count);
+    const auto mixed = engine->mix(samples);
+    STAR_CHECK(mixed && *mixed == clip_frames + 1024);
+    STAR_CHECK(energy(samples) > 1.0F);
+
+    engine->collectFinished();
+    STAR_CHECK(!engine->isPlaying(*voice) && !engine->stop(*voice));
+
+    // The engine owns its copy, so releasing the caller buffer must not disturb a new voice.
+    encoded.clear();
+    const auto repeated = engine->playMemory(encoded);
+    STAR_CHECK(!repeated);
 }
 
 STAR_TEST(audioStartsDefaultPlaybackOrReportsMissingDevice) {

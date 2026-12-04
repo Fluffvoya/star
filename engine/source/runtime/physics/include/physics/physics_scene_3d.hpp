@@ -54,8 +54,21 @@ struct CompoundConvexCollider {
     std::vector<ConvexHullCollider> parts;
 };
 
+struct MeshCollider {
+    // Static triangle mesh. Indices reference vertices three at a time.
+    std::vector<math::Vec3> vertices;
+    std::vector<std::uint32_t> indices;
+};
+
+struct HeightFieldCollider {
+    // Square grid of heights on the local XZ plane, centered on the body origin.
+    std::uint32_t sample_count = 0;
+    math::Vec2 spacing{1.0F, 1.0F};
+    std::vector<float> heights;
+};
+
 using ColliderShape = std::variant<BoxCollider, SphereCollider, CapsuleCollider, CylinderCollider, ConvexHullCollider,
-                                   CompoundConvexCollider>;
+                                   CompoundConvexCollider, MeshCollider, HeightFieldCollider>;
 
 struct BodyDescriptor {
     MotionType motion = MotionType::Static;

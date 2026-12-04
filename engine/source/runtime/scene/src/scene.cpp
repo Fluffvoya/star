@@ -788,6 +788,34 @@ bool Scene::setConvexColliderDirectory([[maybe_unused]] const std::filesystem::p
 #endif
 }
 
+bool Scene::setTilemapDirectory([[maybe_unused]] const std::filesystem::path &directory) noexcept {
+#ifdef STAR_WITH_SCENE_PHYSICS
+    return !isBusy() && !m_world.isBusy() && m_impl->physics2d.setTilemapDirectory(directory);
+#else
+    return false;
+#endif
+}
+
+bool Scene::movePhysicsCharacter2D([[maybe_unused]] ObjectHandle handle, [[maybe_unused]] math::Vec2 velocity,
+                                   [[maybe_unused]] float jump_speed) noexcept {
+#ifdef STAR_WITH_SCENE_PHYSICS
+    const auto *object = std::as_const(*this).findObject(handle);
+    return object != nullptr && m_impl->physics2d.moveCharacter(*object, velocity, jump_speed);
+#else
+    return false;
+#endif
+}
+
+bool Scene::movePhysicsCharacter3D([[maybe_unused]] ObjectHandle handle, [[maybe_unused]] math::Vec2 velocity,
+                                   [[maybe_unused]] float jump_speed) noexcept {
+#ifdef STAR_WITH_SCENE_PHYSICS
+    const auto *object = std::as_const(*this).findObject(handle);
+    return object != nullptr && m_impl->physics3d.moveCharacter(*object, velocity, jump_speed);
+#else
+    return false;
+#endif
+}
+
 bool Scene::hasComponentsOwnedBy(reflect::ModuleId owner) const noexcept {
     return std::ranges::any_of(m_impl->components,
                                [owner](const auto &pool) { return pool.second.type->owner == owner; });

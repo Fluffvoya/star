@@ -312,6 +312,8 @@ std::expected<LoadedScene, ArchiveError> restoreScene(World &world, SceneDocumen
         return std::unexpected(std::move(restored.error()));
     }
     rollback.completed = true;
+    // Audio clips referenced by the restored scene are resolved before the first tick.
+    world.preloadAudioClips();
     return result;
 }
 

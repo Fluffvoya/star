@@ -50,6 +50,10 @@ class STAR_AUDIO_API AudioEngine final {
     // Paths are native filesystem paths. The handle belongs to this engine and expires on stop or collection.
     [[nodiscard]] std::expected<VoiceHandle, AudioError> play(const std::filesystem::path &path,
                                                               const VoiceSettings &settings = {});
+    // Decodes an encoded container held in memory. The engine copies the bytes, so the caller may
+    // release them once the call returns. Used for AudioClip assets that keep their encoded payload.
+    [[nodiscard]] std::expected<VoiceHandle, AudioError> playMemory(std::span<const std::byte> encoded,
+                                                                    const VoiceSettings &settings = {});
     [[nodiscard]] bool stop(VoiceHandle handle);
     [[nodiscard]] bool isPlaying(VoiceHandle handle) const;
     [[nodiscard]] bool setPosition(VoiceHandle handle, math::Vec3 position);

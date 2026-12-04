@@ -5,8 +5,10 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <new>
 #include <utility>
+#include <vector>
 
 namespace star::renderer {
 namespace {
@@ -17,6 +19,108 @@ std::uint32_t chunkCount(std::uint32_t tiles) {
 
 std::size_t tileIndex(std::uint32_t x, std::uint32_t y) {
     return (y % TileMap::chunk_size) * TileMap::chunk_size + x % TileMap::chunk_size;
+}
+
+// Directed boundary edge on the tile corner lattice. Corners use integer tile coordinates with the
+// origin at the bottom-left of the map, so an edge direction also identifies the outward side.
+struct Corner {
+    int x = 0;
+    int y = 0;
+
+    friend bool operator==(const Corner &, const Corner &) = default;
+    friend auto operator<=>(const Corner &, const Corner &) = default;
+};
+
+struct BoundaryEdge {
+    Corner from;
+    Corner to;
+};
+
+int direction(const BoundaryEdge &edge) {
+    if (edge.to.x > edge.from.x) {
+        return 0;
+    }
+    if (edge.to.y > edge.from.y) {
+        return 1;
+    }
+    if (edge.to.x < edge.from.x) {
+        return 2;
+    }
+    return 3;
+}
+
+// Traces closed contours and drops collinear corners so neighbouring tiles share one segment.
+std::expected<std::vector<std::vector<math::Vec2>>, SpriteError> linkContours(std::vector<BoundaryEdge> edges,
+                                                                              math::Vec2 tile_size) {
+    std::map<Corner, std::vector<std::size_t>> outgoing;
+    for (std::size_t index = 0; index < edges.size(); ++index) {
+        outgoing[edges[index].from].push_back(index);
+    }
+    std::vector<bool> used(edges.size(), false);
+    std::vector<std::vector<math::Vec2>> contours;
+    for (std::size_t start = 0; start < edges.size(); ++start) {
+        if (used[start]) {
+            continue;
+        }
+        std::vector<Corner> loop;
+        const auto origin = edges[start].from;
+        std::size_t current = start;
+        while (true) {
+            used[current] = true;
+            loop.push_back(edges[current].from);
+            const auto next = edges[current].to;
+            if (next == origin) {
+                break;
+            }
+            const auto candidates = outgoing.find(next);
+            if (candidates == outgoing.end()) {
+                return std::unexpected(SpriteError::InvalidInput);
+            }
+            // Prefer the left turn so diagonally touching cells stay in separate contours.
+            const int incoming = direction(edges[current]);
+            std::size_t chosen = edges.size();
+            int best = 4;
+            for (const auto candidate : candidates->second) {
+                if (used[candidate]) {
+                    continue;
+                }
+                const int turn = (direction(edges[candidate]) - incoming + 4) % 4;
+                const int cost = turn == 1 ? 0 : (turn == 0 ? 1 : 2);
+                if (cost < best) {
+                    best = cost;
+                    chosen = candidate;
+                }
+            }
+            if (chosen == edges.size()) {
+                return std::unexpected(SpriteError::InvalidInput);
+            }
+            current = chosen;
+        }
+        if (loop.size() < 4) {
+            return std::unexpected(SpriteError::InvalidInput);
+        }
+        std::vector<Corner> collapsed;
+        collapsed.reserve(loop.size());
+        for (std::size_t index = 0; index < loop.size(); ++index) {
+            const auto &previous = loop[(index + loop.size() - 1) % loop.size()];
+            const auto &point = loop[index];
+            const auto &following = loop[(index + 1) % loop.size()];
+            const bool vertical = previous.x == point.x && point.x == following.x;
+            const bool horizontal = previous.y == point.y && point.y == following.y;
+            if (!vertical && !horizontal) {
+                collapsed.push_back(point);
+            }
+        }
+        if (collapsed.size() < 4) {
+            return std::unexpected(SpriteError::InvalidInput);
+        }
+        auto &contour = contours.emplace_back();
+        contour.reserve(collapsed.size());
+        for (const auto &corner : collapsed) {
+            contour.push_back({static_cast<float>(corner.x) * tile_size.x, static_cast<float>(corner.y) * tile_size.y});
+        }
+    }
+    return contours;
 }
 
 } // namespace
@@ -159,6 +263,67 @@ std::expected<std::size_t, SpriteError> TileMap::rebuildDirty() {
 const SpriteMesh *TileMap::getChunkMesh(std::uint32_t column, std::uint32_t row) const noexcept {
     const auto index = chunkIndex(column, row);
     return column < chunkColumns() && row < chunkRows() && index < m_chunks.size() ? &m_chunks[index].mesh : nullptr;
+}
+
+std::expected<std::vector<std::vector<math::Vec2>>, SpriteError>
+solidTileContours(const TilemapAsset &map, const TilesetAsset &tileset, math::Vec2 tile_size) {
+    if (map.width == 0 || map.height == 0 || map.width > TilemapAsset::max_extent ||
+        map.height > TilemapAsset::max_extent || map.layers.empty() || tile_size.x <= 0.0F || tile_size.y <= 0.0F ||
+        !std::isfinite(tile_size.x) || !std::isfinite(tile_size.y)) {
+        return std::unexpected(SpriteError::InvalidInput);
+    }
+    const auto cells = static_cast<std::size_t>(map.width) * map.height;
+    if (std::ranges::any_of(map.layers,
+                            [cells](const TilemapLayerAsset &layer) { return layer.cells.size() != cells; })) {
+        return std::unexpected(SpriteError::InvalidInput);
+    }
+    try {
+        // A cell is solid when any layer paints a solid tile there, matching the tile map editor.
+        std::vector<bool> solid(cells, false);
+        for (const auto &layer : map.layers) {
+            for (std::size_t index = 0; index < cells; ++index) {
+                const auto tile = layer.cells[index];
+                if (tile != 0 && tile <= tileset.tiles.size()) {
+                    solid[index] = solid[index] || tileset.tiles[tile - 1].solid;
+                }
+            }
+        }
+        const auto isSolid = [&](int x, int y) {
+            return x >= 0 && y >= 0 && x < static_cast<int>(map.width) && y < static_cast<int>(map.height) &&
+                   solid[static_cast<std::size_t>(y) * map.width + static_cast<std::size_t>(x)];
+        };
+        std::vector<BoundaryEdge> edges;
+        for (int row = 0; row < static_cast<int>(map.height); ++row) {
+            for (int column = 0; column < static_cast<int>(map.width); ++column) {
+                if (!isSolid(column, row)) {
+                    continue;
+                }
+                // Row zero is the top of the map, so the cell's world Y grows towards the map bottom.
+                const int bottom = static_cast<int>(map.height) - row - 1;
+                const int top = bottom + 1;
+                const int left = column;
+                const int right = column + 1;
+                if (!isSolid(column, row - 1)) {
+                    edges.push_back({{right, top}, {left, top}});
+                }
+                if (!isSolid(column, row + 1)) {
+                    edges.push_back({{left, bottom}, {right, bottom}});
+                }
+                if (!isSolid(column - 1, row)) {
+                    edges.push_back({{left, top}, {left, bottom}});
+                }
+                if (!isSolid(column + 1, row)) {
+                    edges.push_back({{right, bottom}, {right, top}});
+                }
+            }
+        }
+        if (edges.empty()) {
+            return std::vector<std::vector<math::Vec2>>{};
+        }
+        return linkContours(std::move(edges), tile_size);
+    } catch (const std::bad_alloc &) {
+        return std::unexpected(SpriteError::AllocationFailed);
+    }
 }
 
 } // namespace star::renderer

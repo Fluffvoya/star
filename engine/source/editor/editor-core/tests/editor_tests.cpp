@@ -3,6 +3,8 @@
 #include "editor/command.hpp"
 #include "editor/document.hpp"
 #include "editor/project.hpp"
+#include "editor/sprite_atlas_editor.hpp"
+#include "editor/texture_preview.hpp"
 #include "scene/components.hpp"
 #include "scene/scene_archive.hpp"
 #include "scene/world.hpp"
@@ -509,3 +511,86 @@ STAR_TEST(reloadRetainsSnapshotWhenBothModuleVersionsFail) {
 }
 #endif
 #endif
+
+namespace {
+
+constexpr std::string_view atlas_source = R"yaml(
+Type: SpriteAtlas
+Version: 1
+Properties:
+  Pages:
+    - {Name: main, Texture: 1234567890abcdef1234567890abcdef, Width: 256, Height: 128}
+  Regions:
+    - {Name: hero, Page: 0, Rect: [0, 0, 32, 48], Pivot: [0.5, 0], Shape: Box, ShapeSize: [16, 24]}
+    - {Name: panel, Page: 0, Rect: [32, 0, 64, 32], Border: [8, 4, 8, 4]}
+)yaml";
+
+} // namespace
+
+STAR_TEST(editorEditsSpriteAtlasSlicesAndRejectsInconsistentEdits) {
+    star::editor::SpriteAtlasEditorModel model;
+    STAR_CHECK(!model.isDirty());
+    STAR_CHECK(model.open(atlas_source));
+    STAR_CHECK(model.regionCount() == 2 && !model.isDirty());
+
+    STAR_CHECK(model.addRegion("coin", {32, 64, 16, 16}));
+    STAR_CHECK(model.isDirty() && model.regionCount() == 3);
+    STAR_CHECK(!model.addRegion("coin", {0, 0, 8, 8}));
+    STAR_CHECK(!model.addRegion("wide", {0, 0, 512, 8}));
+    STAR_CHECK(model.regionCount() == 3);
+
+    STAR_CHECK(model.setPivot("coin", {0.0F, 0.5F}));
+    STAR_CHECK(!model.setPivot("coin", {2.0F, 0.5F}));
+    STAR_CHECK(model.getAtlas().regions[2].pivot[0] == 0.0F);
+    STAR_CHECK(model.setBorder("coin", {2, 2, 2, 2}));
+    STAR_CHECK(!model.setBorder("coin", {9, 0, 9, 0}));
+    STAR_CHECK(model.setPhysics("coin", star::SpritePhysicsShape::Circle, {8.0F, 0.0F}));
+    STAR_CHECK(!model.setPhysics("coin", star::SpritePhysicsShape::Box, {0.0F, 0.0F}));
+    STAR_CHECK(model.getAtlas().regions[2].physics_shape == star::SpritePhysicsShape::Circle);
+    STAR_CHECK(model.setRect("coin", {48, 64, 16, 16}));
+    STAR_CHECK(!model.setRect("coin", {250, 64, 16, 16}));
+    STAR_CHECK(model.getAtlas().regions[2].rect[0] == 48);
+
+    STAR_CHECK(model.renameRegion("coin", "gem"));
+    STAR_CHECK(star::findSpriteRegion(model.getAtlas(), "gem") != nullptr);
+    STAR_CHECK(!model.renameRegion("gem", "hero"));
+    STAR_CHECK(model.removeRegion("gem"));
+    STAR_CHECK(model.regionCount() == 2);
+    STAR_CHECK(!model.removeRegion("gem"));
+    STAR_CHECK(!model.setPivot("gem", {0.5F, 0.5F}));
+    STAR_CHECK(model.getAtlas() == model.getAtlas());
+
+    const auto yaml = model.toYaml();
+    STAR_CHECK(yaml);
+    star::editor::SpriteAtlasEditorModel reloaded;
+    STAR_CHECK(reloaded.open(*yaml));
+    STAR_CHECK(reloaded.getAtlas() == model.getAtlas());
+    STAR_CHECK(!reloaded.isDirty());
+    STAR_CHECK(!model.open("Type: SpriteAtlas\nVersion: 1\nProperties:/n  Pages: []\n"));
+}
+
+STAR_TEST(editorDescribesTexturePreviewsWithMipsFormatAndMemory) {
+    star::TextureAsset texture;
+    texture.format = star::TextureFormat::Bc1;
+    texture.usage = star::TextureColorSpace::Color;
+    texture.mips.push_back(
+        {64, 32, std::vector<std::uint8_t>(star::texturePayloadSize(star::TextureFormat::Bc1, 64, 32))});
+    texture.mips.push_back(
+        {32, 16, std::vector<std::uint8_t>(star::texturePayloadSize(star::TextureFormat::Bc1, 32, 16))});
+    const auto info = star::editor::describeTexture(texture, star::editor::TextureChannel::Alpha);
+    STAR_CHECK(info.width == 64 && info.height == 32 && info.mip_count == 2);
+    STAR_CHECK(info.format == "BC1" && info.colour_space == "Color");
+    STAR_CHECK(info.channel == star::editor::TextureChannel::Alpha && info.channel_name == "A");
+    STAR_CHECK(info.resident_bytes == 1024 + 256);
+    STAR_CHECK(info.rows.size() == 6 && info.rows.front() == "Size: 64x32");
+    STAR_CHECK(info.rows[1] == "Mips: 2" && info.rows[2] == "Format: BC1");
+
+    star::TextureAsset rgba;
+    rgba.format = star::TextureFormat::Rgba8;
+    rgba.usage = star::TextureColorSpace::Normal;
+    rgba.mips.push_back({8, 8, std::vector<std::uint8_t>(8 * 8 * 4)});
+    const auto plain = star::editor::describeTexture(rgba);
+    STAR_CHECK(plain.format == "RGBA8" && plain.colour_space == "Normal");
+    STAR_CHECK(plain.resident_bytes == 256 && plain.mip_count == 1);
+    STAR_CHECK(plain.channel_name == "RGBA" && plain.rows[3] == "Colour space: Normal");
+}

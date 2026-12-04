@@ -338,4 +338,138 @@ STAR_TEST(physics3dCompoundConvexContactsAreReportedOncePerBodyPair) {
     STAR_CHECK(events && events->empty());
 }
 
+STAR_TEST(physics2dAcceptsCapsulePolygonAndChainShapes) {
+    auto scene = PhysicsScene::create({});
+    STAR_CHECK(scene);
+    BodyDescriptor descriptor;
+    descriptor.collider = CapsuleCollider{0.5F, 0.25F, {}};
+    descriptor.position = {-4.0F, 0.0F};
+    const auto capsule = scene->createBody(descriptor);
+    STAR_CHECK(capsule);
+
+    descriptor.position = {-1.0F, 0.0F};
+    descriptor.collider = PolygonCollider{{{0.0F, 0.0F}, {1.0F, 0.0F}, {1.0F, 1.0F}, {0.0F, 1.0F}}, {}, 0.0F};
+    const auto polygon = scene->createBody(descriptor);
+    STAR_CHECK(polygon);
+
+    descriptor.position = {2.0F, 0.0F};
+    descriptor.collider = ChainCollider{{{0.0F, 0.0F}, {2.0F, 0.0F}, {2.0F, 2.0F}, {0.0F, 2.0F}}, false};
+    const auto chain = scene->createBody(descriptor);
+    STAR_CHECK(chain);
+
+    descriptor.position = {6.0F, 0.0F};
+    descriptor.collider = ChainCollider{{{0.0F, 0.0F}, {2.0F, 0.0F}}, false};
+    const auto segment = scene->createBody(descriptor);
+    STAR_CHECK(segment);
+
+    descriptor.collider = PolygonCollider{{{0.0F, 0.0F}, {1.0F, 0.0F}}, {}, 0.0F};
+    STAR_CHECK(!scene->createBody(descriptor));
+    descriptor.collider = PolygonCollider{{{0.0F, 0.0F}, {1.0F, 0.0F}, {0.0F, 1.0F}, {1.0F, 1.0F}}, {}, 0.0F};
+    STAR_CHECK(!scene->createBody(descriptor));
+    descriptor.collider = ChainCollider{{{0.0F, 0.0F}}, false};
+    STAR_CHECK(!scene->createBody(descriptor));
+
+    const auto hit = scene->raycast({-6.0F, 0.0F}, {10.0F, 0.0F});
+    STAR_CHECK(hit && hit->body == *capsule);
+    const auto polygon_hit = scene->raycast({-3.0F, 0.5F}, {10.0F, 0.0F});
+    STAR_CHECK(polygon_hit && polygon_hit->body == *polygon);
+}
+
+STAR_TEST(physics2dJointsConstrainBodiesAndExpireWithTheirBodies) {
+    auto scene = PhysicsScene::create();
+    STAR_CHECK(scene);
+    BodyDescriptor descriptor;
+    descriptor.position = {0.0F, 5.0F};
+    const auto anchor = scene->createBody(descriptor);
+    descriptor.motion = MotionType::Dynamic;
+    descriptor.position = {0.0F, 3.0F};
+    const auto weight = scene->createBody(descriptor);
+    STAR_CHECK(anchor && weight);
+    const auto distance = scene->createJoint({*anchor, *weight, DistanceJoint{{0.0F, 5.0F}, {0.0F, 3.0F}, 1.0F, 2.0F}});
+    STAR_CHECK(distance);
+
+    descriptor.motion = MotionType::Static;
+    descriptor.position = {6.0F, 5.0F};
+    const auto pin = scene->createBody(descriptor);
+    descriptor.motion = MotionType::Dynamic;
+    descriptor.position = {6.0F, 3.0F};
+    const auto pendulum = scene->createBody(descriptor);
+    STAR_CHECK(pin && pendulum);
+    const auto revolute = scene->createJoint({*pin, *pendulum, RevoluteJoint{{6.0F, 4.0F}}});
+    STAR_CHECK(revolute);
+
+    descriptor.motion = MotionType::Static;
+    descriptor.position = {12.0F, 5.0F};
+    const auto rail = scene->createBody(descriptor);
+    descriptor.motion = MotionType::Dynamic;
+    descriptor.position = {12.0F, 3.0F};
+    const auto slider = scene->createBody(descriptor);
+    STAR_CHECK(rail && slider);
+    PrismaticJoint prismatic_constraint;
+    prismatic_constraint.anchor = {12.0F, 3.0F};
+    prismatic_constraint.axis = {0.0F, 1.0F};
+    prismatic_constraint.enable_limit = true;
+    prismatic_constraint.lower_translation = -1.0F;
+    prismatic_constraint.upper_translation = 1.0F;
+    const auto prismatic = scene->createJoint({*rail, *slider, prismatic_constraint});
+    STAR_CHECK(prismatic);
+
+    descriptor.motion = MotionType::Static;
+    descriptor.position = {18.0F, 5.0F};
+    const auto welded_base = scene->createBody(descriptor);
+    descriptor.motion = MotionType::Dynamic;
+    descriptor.position = {18.0F, 3.0F};
+    const auto welded = scene->createBody(descriptor);
+    STAR_CHECK(welded_base && welded);
+    const auto weld = scene->createJoint({*welded_base, *welded, WeldJoint{{18.0F, 4.0F}}});
+    STAR_CHECK(weld);
+    STAR_CHECK(!scene->createJoint({*pin, *pin, WeldJoint{}}));
+
+    for (int step = 0; step < 60; ++step) {
+        static_cast<void>(scene->step());
+    }
+    for (const auto body : {*weight, *pendulum, *slider, *welded}) {
+        const auto state = scene->readBody(body);
+        STAR_CHECK(state && state->position.y > 1.5F);
+    }
+    STAR_CHECK(scene->destroyBody(*anchor) && !scene->destroyJoint(*distance));
+    STAR_CHECK(scene->destroyJoint(*revolute) && scene->destroyJoint(*prismatic) && scene->destroyJoint(*weld));
+}
+
+STAR_TEST(physics2dCharacterWalksOnGroundAndJumps) {
+    auto scene = PhysicsScene::create();
+    STAR_CHECK(scene);
+    BodyDescriptor floor;
+    floor.collider = BoxCollider{{20.0F, 0.5F}, {}};
+    floor.position = {0.0F, -0.5F};
+    STAR_CHECK(scene->createBody(floor));
+
+    CharacterDescriptor descriptor;
+    descriptor.position = {0.0F, 0.1F};
+    const auto player = scene->createCharacter(descriptor);
+    STAR_CHECK(player);
+    for (int step = 0; step < 30; ++step) {
+        static_cast<void>(scene->step());
+    }
+    const auto grounded = scene->readCharacter(*player);
+    STAR_CHECK(grounded && grounded->grounded);
+    STAR_CHECK(std::abs(grounded->position.y) < 0.05F);
+
+    STAR_CHECK(scene->moveCharacter(*player, {3.0F, 0.0F}));
+    for (int step = 0; step < 60; ++step) {
+        static_cast<void>(scene->step());
+    }
+    const auto walked = scene->readCharacter(*player);
+    STAR_CHECK(walked && walked->grounded && walked->position.x > 1.5F);
+
+    STAR_CHECK(scene->moveCharacter(*player, {}, 5.0F));
+    for (int step = 0; step < 8; ++step) {
+        static_cast<void>(scene->step());
+    }
+    const auto jumped = scene->readCharacter(*player);
+    STAR_CHECK(jumped && !jumped->grounded && jumped->position.y > walked->position.y + 0.3F);
+    STAR_CHECK(scene->destroyCharacter(*player) && !scene->readCharacter(*player));
+    STAR_CHECK(!scene->moveCharacter(*player, {}));
+}
+
 } // namespace
