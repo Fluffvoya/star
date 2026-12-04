@@ -5,6 +5,7 @@
 #include "asset/tilemap_asset.hpp"
 #include "scene/camera_2d.hpp"
 #include "scene/scene_archive.hpp"
+#include "scene/sprite_scene.hpp"
 #include "scene/static_render_snapshot.hpp"
 #include "scene/world.hpp"
 
@@ -95,6 +96,81 @@ STAR_TEST(sceneResolvesAndPersistsThePixelPerfectCamera2D) {
     const auto *stored_pixel_perfect = restored->tryGetComponent<PixelPerfectCamera2D>();
     STAR_CHECK(stored_camera && *stored_camera == camera);
     STAR_CHECK(stored_pixel_perfect && *stored_pixel_perfect == pixel_perfect);
+}
+
+STAR_TEST(sceneBuildsSpritesFromAtlasRegionsAndPersistsTheRenderer) {
+    using namespace star;
+    const Guid atlas_guid = Guid::generate();
+    SpriteAtlasAsset atlas;
+    atlas.pages.push_back({"main", Guid::generate(), 256, 128});
+    atlas.regions.push_back({"hero", {0, 0, 32, 48}, {0.5F, 0.0F}});
+    atlas.regions.push_back({"coin", {32, 0, 16, 16}});
+
+    World world;
+    auto created = world.createScene();
+    STAR_CHECK(created);
+    auto &scene = **created;
+    const auto hero = scene.createObject("Hero");
+    const auto coin = scene.createObject("Coin");
+    STAR_CHECK(hero && coin);
+    scene.findComponent<Transform>(*hero)->position = {2.0F, 1.0F, 0.0F};
+    scene.findComponent<Transform>(*coin)->position = {-1.0F, 4.0F, 0.0F};
+    const SpriteRenderer2D hero_renderer{.atlas = atlas_guid,
+                                         .region = "hero",
+                                         .size = {},
+                                         .tint = {1.0F, 1.0F, 1.0F},
+                                         .opacity = 0.5F,
+                                         .pixels_per_unit = 16.0F,
+                                         .layer = 2,
+                                         .order = 1};
+    const SpriteRenderer2D coin_renderer{
+        .atlas = atlas_guid, .region = "coin", .size = {2.0F, 2.0F}, .pixels_per_unit = 16.0F, .layer = 1};
+    STAR_CHECK(scene.queueAddComponent(*hero, componentTypeId<SpriteRenderer2D>(), &hero_renderer));
+    STAR_CHECK(scene.queueAddComponent(*coin, componentTypeId<SpriteRenderer2D>(), &coin_renderer));
+    STAR_CHECK(scene.commitCommands());
+
+    const auto saved = saveSceneYaml(scene);
+    STAR_CHECK(saved);
+    const auto loaded = loadSceneYaml(world, *saved, serialization::LoadPolicy::Strict);
+    STAR_CHECK(loaded);
+    const auto *restored_hero = loaded->scene->findObject(scene.findObject(*hero)->getGuid());
+    STAR_CHECK(restored_hero);
+    const auto *stored_renderer = restored_hero->tryGetComponent<SpriteRenderer2D>();
+    STAR_CHECK(stored_renderer && *stored_renderer == hero_renderer);
+
+    STAR_CHECK(world.beginPlay());
+    STAR_CHECK(world.tick(0.0F));
+    const std::array<std::uint32_t, 1> page_textures{7U};
+    const std::array bindings{SpriteAtlasBinding{atlas_guid, &atlas, page_textures}};
+    const auto sprites = buildSpriteScene(scene, bindings);
+    STAR_CHECK(sprites);
+    STAR_CHECK(sprites->size() == 2);
+    // The hero keeps its bottom centre pivot, so the origin sits on the bottom edge of a 2x3 sprite.
+    const auto &first = (*sprites)[0];
+    STAR_CHECK(first.position.x == 1.0F && first.position.y == 1.0F);
+    STAR_CHECK(first.size.x == 2.0F && first.size.y == 3.0F);
+    STAR_CHECK(first.layer == 2 && first.order == 1 && first.style.texture == 7U);
+    STAR_CHECK(first.style.tint[3] == 0.5F && first.style.uv.maximum.x == 32.0F / 256.0F);
+    // The coin overrides the authored pixel size and keeps its centred pivot.
+    const auto &second = (*sprites)[1];
+    STAR_CHECK(second.position.x == -2.0F && second.position.y == 3.0F);
+    STAR_CHECK(second.size.x == 2.0F && second.size.y == 2.0F && second.layer == 1);
+    STAR_CHECK(second.style.uv.minimum.x == 32.0F / 256.0F);
+
+    const std::array empty_bindings{SpriteAtlasBinding{Guid::generate(), &atlas, page_textures}};
+    const auto missing_atlas = buildSpriteScene(scene, empty_bindings);
+    STAR_CHECK(!missing_atlas && missing_atlas.error().code == SpriteSceneErrorCode::MissingAtlas);
+    const std::array no_textures{SpriteAtlasBinding{atlas_guid, &atlas, {}}};
+    const auto missing_page = buildSpriteScene(scene, no_textures);
+    STAR_CHECK(!missing_page && missing_page.error().code == SpriteSceneErrorCode::MissingPageTexture);
+
+    auto renamed = atlas;
+    renamed.regions[0].name = "other";
+    const std::array renamed_bindings{SpriteAtlasBinding{atlas_guid, &renamed, page_textures}};
+    const auto missing_region = buildSpriteScene(scene, renamed_bindings);
+    STAR_CHECK(!missing_region && missing_region.error().code == SpriteSceneErrorCode::MissingRegion);
+    STAR_CHECK(missing_region.error().region == "hero" && missing_region.error().atlas == atlas_guid);
+    STAR_CHECK(world.endPlay());
 }
 
 STAR_TEST(worldAudioPlaysComponentsAndStopsOnUnload) {

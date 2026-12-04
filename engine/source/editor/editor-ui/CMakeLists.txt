@@ -45,6 +45,7 @@ star_add_module(EditorUI editor-ui
     src/scene_viewport.hpp
     src/scene_models.cpp
     src/scene_models.hpp
+    src/sprite_atlas_editor.cpp
     src/tilemap_editor.cpp
     src/tilemap_editor.hpp
     "${star_imgui_dir}/backends/imgui_impl_sdl3.cpp"

@@ -5,6 +5,7 @@ star_add_module(Scene scene
     include/scene/game_module.hpp
     include/scene/scene.hpp
     include/scene/scene_archive.hpp
+    include/scene/sprite_scene.hpp
     include/scene/static_render_snapshot.hpp
     include/scene/world.hpp
     include/scene/system.hpp
@@ -15,6 +16,7 @@ star_add_module(Scene scene
     src/scene.cpp
     src/scene_archive.cpp
     src/scene_archive_access.hpp
+    src/sprite_scene.cpp
     src/static_render_snapshot.cpp
     src/transform_math.cpp
     src/transform_math.hpp

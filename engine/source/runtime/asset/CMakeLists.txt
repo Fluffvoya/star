@@ -4,6 +4,7 @@ star_add_module(Asset asset
     include/asset/material.hpp
     include/asset/texture_asset.hpp
     include/asset/model_asset.hpp
+    include/asset/sprite_atlas_asset.hpp
     include/asset/tilemap_asset.hpp
     src/asset_binary.hpp
     src/asset_manager.cpp
@@ -11,6 +12,7 @@ star_add_module(Asset asset
     src/material.cpp
     src/texture_asset.cpp
     src/model_asset.cpp
+    src/sprite_atlas_asset.cpp
     src/tilemap_asset.cpp
 )
 

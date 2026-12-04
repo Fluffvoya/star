@@ -112,6 +112,16 @@ std::span<const reflect::TypeInfo> builtinComponents() noexcept {
         makeProperty<CircleCollider2D, float, &CircleCollider2D::radius>("radius"),
         makeProperty<CircleCollider2D, math::Vec2, &CircleCollider2D::offset>("offset"),
     };
+    static const std::array sprite_renderer{
+        makeProperty<SpriteRenderer2D, Guid, &SpriteRenderer2D::atlas>("atlas"),
+        makeProperty<SpriteRenderer2D, std::string, &SpriteRenderer2D::region>("region"),
+        makeProperty<SpriteRenderer2D, math::Vec2, &SpriteRenderer2D::size>("size"),
+        makeProperty<SpriteRenderer2D, math::Vec3, &SpriteRenderer2D::tint>("tint"),
+        makeProperty<SpriteRenderer2D, float, &SpriteRenderer2D::opacity>("opacity"),
+        makeProperty<SpriteRenderer2D, float, &SpriteRenderer2D::pixels_per_unit>("pixels_per_unit"),
+        makeProperty<SpriteRenderer2D, std::int32_t, &SpriteRenderer2D::layer>("layer"),
+        makeProperty<SpriteRenderer2D, std::int32_t, &SpriteRenderer2D::order>("order"),
+    };
     static const std::array tilemap_collider{
         makeProperty<TilemapCollider2D, Guid, &TilemapCollider2D::tilemap>("tilemap"),
         makeProperty<TilemapCollider2D, float, &TilemapCollider2D::tile_size>("tile_size"),
@@ -168,6 +178,7 @@ std::span<const reflect::TypeInfo> builtinComponents() noexcept {
         describe<RigidBody2D>(rigid_body),
         describe<BoxCollider2D>(box_collider),
         describe<CircleCollider2D>(circle_collider),
+        describe<SpriteRenderer2D>(sprite_renderer),
         describe<TilemapCollider2D>(tilemap_collider),
         describe<AudioSource>(audio_source),
         describe<AudioListener>(audio_listener),

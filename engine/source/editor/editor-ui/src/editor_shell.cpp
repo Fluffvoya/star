@@ -5,6 +5,7 @@
 #include "project_build.hpp"
 #include "scene/world.hpp"
 #include "scene_viewport.hpp"
+#include "sprite_atlas_editor.hpp"
 #include "tilemap_editor.hpp"
 
 #if defined(STAR_EDITOR_MODEL_IMPORT)
@@ -117,7 +118,9 @@ struct EditorShell::Impl {
     std::vector<std::filesystem::path> scenes;
     std::vector<std::filesystem::path> tilemaps;
     std::vector<std::filesystem::path> tilesets;
+    std::vector<std::filesystem::path> atlases;
     TilemapEditor tilemap_editor;
+    SpriteAtlasEditorPanel atlas_editor;
     double next_scan = 0.0;
     char rename_buffer[128] = {};
     Guid rename_target;
@@ -306,7 +309,7 @@ struct EditorShell::Impl {
         quit_requested = close;
         next_document = std::move(replacement);
         save_error.clear();
-        if ((document && document->isDirty()) || (close && tilemap_editor.isDirty())) {
+        if ((document && document->isDirty()) || (close && (tilemap_editor.isDirty() || atlas_editor.isDirty()))) {
             confirm_transition = true;
         } else {
             finishTransition();
@@ -327,16 +330,22 @@ struct EditorShell::Impl {
         if (quit_requested && tilemap_editor.isDirty()) {
             ImGui::TextUnformatted("Save changes to the tile map?");
         }
+        if (quit_requested && atlas_editor.isDirty()) {
+            ImGui::TextUnformatted("Save changes to the sprite atlas?");
+        }
         if (!save_error.empty()) {
             ImGui::TextUnformatted(save_error.c_str());
         }
         if (ImGui::Button("Save")) {
             if ((!document || !document->isDirty() || saveDocument()) &&
-                (!quit_requested || !tilemap_editor.isDirty() || tilemap_editor.save())) {
+                (!quit_requested || !tilemap_editor.isDirty() || tilemap_editor.save()) &&
+                (!quit_requested || !atlas_editor.isDirty() || atlas_editor.save())) {
                 finishTransition();
                 ImGui::CloseCurrentPopup();
             } else if (save_error.empty() && quit_requested && tilemap_editor.isDirty()) {
                 save_error = tilemap_editor.getStatus();
+            } else if (save_error.empty() && quit_requested && atlas_editor.isDirty()) {
+                save_error = atlas_editor.getStatus();
             }
         }
         ImGui::SameLine();
@@ -357,6 +366,7 @@ struct EditorShell::Impl {
         scenes.clear();
         tilemaps.clear();
         tilesets.clear();
+        atlases.clear();
         const std::filesystem::path root =
             (project_root.empty() ? std::filesystem::path(".") : project_root) / "Content";
         std::error_code error;
@@ -380,6 +390,8 @@ struct EditorShell::Impl {
                     tilemaps.push_back(entry.path());
                 } else if (extension == ".tileset" && tilesets.size() < 512) {
                     tilesets.push_back(entry.path());
+                } else if (extension == ".atlas" && atlases.size() < 512) {
+                    atlases.push_back(entry.path());
                 }
             }
         } catch (...) {
@@ -388,6 +400,7 @@ struct EditorShell::Impl {
         std::sort(scenes.begin(), scenes.end());
         std::sort(tilemaps.begin(), tilemaps.end());
         std::sort(tilesets.begin(), tilesets.end());
+        std::sort(atlases.begin(), atlases.end());
     }
 
     void sync_name_buffer(const GameObject *selected) {
@@ -714,14 +727,14 @@ struct EditorShell::Impl {
                     if (nested->enum_ops.get != nullptr) {
                         enum_value = nested->enum_ops.get(member);
                     }
-                    const auto current = std::ranges::find(nested->enum_entries, enum_value, &reflect::EnumEntry::value);
+                    const auto current =
+                        std::ranges::find(nested->enum_entries, enum_value, &reflect::EnumEntry::value);
                     drawPropertyLabel(name);
                     if (current == nested->enum_entries.end() || nested->enum_ops.get == nullptr ||
                         nested->enum_ops.set == nullptr ||
                         reflect::hasFlag(property.flags, reflect::PropertyFlags::ReadOnly)) {
-                        const std::string label =
-                            current == nested->enum_entries.end() ? std::format("{}", enum_value)
-                                                                  : std::string(current->name);
+                        const std::string label = current == nested->enum_entries.end() ? std::format("{}", enum_value)
+                                                                                        : std::string(current->name);
                         ImGui::TextDisabled("%s", label.c_str());
                     } else {
                         ImGui::PushID(name.c_str());
@@ -917,7 +930,7 @@ struct EditorShell::Impl {
         ImGui::Separator();
         const auto model_assets =
             scene_viewport ? scene_viewport->getModelAssets() : std::span<const SceneModelAsset>{};
-        if (scenes.empty() && model_assets.empty() && tilemaps.empty() && tilesets.empty()) {
+        if (scenes.empty() && model_assets.empty() && tilemaps.empty() && tilesets.empty() && atlases.empty()) {
             ImGui::TextDisabled("No supported assets under Content/");
         } else if (!scenes.empty()) {
             ImGui::SeparatorText("Scenes");
@@ -967,6 +980,18 @@ struct EditorShell::Impl {
                     }
                     ImGui::EndPopup();
                 }
+                ImGui::PopID();
+            }
+        }
+        if (!atlases.empty()) {
+            ImGui::SeparatorText("Sprite Atlases");
+            for (const auto &path : atlases) {
+                ImGui::PushID(path.string().c_str());
+                if (ImGui::Selectable(path.filename().string().c_str(), false, ImGuiSelectableFlags_AllowDoubleClick) &&
+                    ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                    atlas_editor.open(path);
+                }
+                ImGui::SetItemTooltip("%s", path.string().c_str());
                 ImGui::PopID();
             }
         }
@@ -1215,6 +1240,7 @@ struct EditorShell::Impl {
         }
         draw_content(focus_content);
         tilemap_editor.draw();
+        atlas_editor.draw();
         drawProjectSettings();
         draw_console();
         draw_statistics(status);

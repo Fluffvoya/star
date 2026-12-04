@@ -22,6 +22,7 @@ foreach(module IN ITEMS Core Reflection Serialization Scene RHI Jobs Platform In
         list(APPEND test_source "${module_source_dir}/tests/texture_importer_tests.cpp")
         list(APPEND test_source "${module_source_dir}/tests/model_importer_tests.cpp")
         list(APPEND test_source "${module_source_dir}/tests/audio_importer_tests.cpp")
+        list(APPEND test_source "${module_source_dir}/tests/sprite_atlas_importer_tests.cpp")
         list(APPEND test_source "${module_source_dir}/tests/convex_decomposition_tests.cpp")
     elseif(module MATCHES "^(Serialization|Scene|Input|Audio|Physics|Asset|Renderer|EditorCore)$")
         set(test_source "${module_source_dir}/tests/${module_slug}_tests.cpp")
@@ -77,8 +78,10 @@ if(TARGET StarHeaderTool)
 endif()
 
 target_sources(StarAssetTests PRIVATE "${PROJECT_SOURCE_DIR}/engine/source/runtime/asset/tests/material_tests.cpp")
+target_sources(StarAssetTests PRIVATE "${PROJECT_SOURCE_DIR}/engine/source/runtime/asset/tests/sprite_atlas_tests.cpp")
 target_sources(StarRendererTests PRIVATE "${PROJECT_SOURCE_DIR}/engine/source/runtime/renderer/tests/sprite_tests.cpp")
 target_sources(StarRendererTests PRIVATE "${PROJECT_SOURCE_DIR}/engine/source/runtime/renderer/tests/camera_2d_tests.cpp")
+target_sources(StarRendererTests PRIVATE "${PROJECT_SOURCE_DIR}/engine/source/runtime/renderer/tests/sprite_atlas_tests.cpp")
 
 if(TARGET StarPlatformer)
     add_test(NAME platformer-verify COMMAND StarPlatformer --verify)

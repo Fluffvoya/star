@@ -5,6 +5,7 @@
 #include "scene/game_object.hpp"
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace star {
@@ -57,6 +58,21 @@ struct PixelPerfectCamera2D {
     // When false the view fills the window with a fractional magnification.
     bool integer_scaling = true;
     friend bool operator==(const PixelPerfectCamera2D &, const PixelPerfectCamera2D &) = default;
+};
+
+// Draws one region of a sprite atlas at the object's world position. The region pivot decides where
+// the object origin sits inside the sprite, and UVs come from the atlas rather than the component.
+struct SpriteRenderer2D {
+    Guid atlas;
+    std::string region;
+    // World size. Leave both axes at zero to use the authored pixel size and pixels_per_unit.
+    math::Vec2 size;
+    math::Vec3 tint{1.0F, 1.0F, 1.0F};
+    float opacity = 1.0F;
+    float pixels_per_unit = 16.0F;
+    std::int32_t layer = 0;
+    std::int32_t order = 0;
+    friend bool operator==(const SpriteRenderer2D &, const SpriteRenderer2D &) = default;
 };
 
 struct MeshRenderer {
@@ -181,6 +197,9 @@ template <> struct ComponentTraits<Camera2D> {
 };
 template <> struct ComponentTraits<PixelPerfectCamera2D> {
     static constexpr auto name = "star::PixelPerfectCamera2D";
+};
+template <> struct ComponentTraits<SpriteRenderer2D> {
+    static constexpr auto name = "star::SpriteRenderer2D";
 };
 template <> struct ComponentTraits<MeshRenderer> {
     static constexpr auto name = "star::MeshRenderer";
