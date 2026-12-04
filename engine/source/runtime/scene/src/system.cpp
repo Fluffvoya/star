@@ -1,6 +1,7 @@
 #include "scene/world.hpp"
 
 #include "jobs/task_graph.hpp"
+#include "world_audio.hpp"
 
 #include <algorithm>
 #include <array>
@@ -254,7 +255,7 @@ std::expected<void, SceneError> World::tick(float delta) noexcept {
             return result;
         }
     }
-    return {};
+    return m_playing && m_audio ? m_audio->sync(m_scenes) : std::expected<void, SceneError>{};
 }
 
 } // namespace star

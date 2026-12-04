@@ -79,6 +79,8 @@ struct CircleCollider2D {
     friend bool operator==(const CircleCollider2D &, const CircleCollider2D &) = default;
 };
 
+enum class AudioOutputBus : std::uint8_t { Master, Music, Sfx, Voice, UI };
+
 struct AudioSource {
     Guid clip;
     float gain = 1.0F;
@@ -89,6 +91,8 @@ struct AudioSource {
     bool spatial = false;
     bool stream = false;
     bool loop = false;
+    AudioOutputBus bus = AudioOutputBus::Sfx;
+    friend bool operator==(const AudioSource &, const AudioSource &) = default;
 };
 
 struct AudioListener {

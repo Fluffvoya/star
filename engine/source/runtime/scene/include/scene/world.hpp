@@ -1,5 +1,6 @@
 #pragma once
 
+#include "audio/audio_engine.hpp"
 #include "scene/game_module.hpp"
 
 #include <memory>
@@ -30,11 +31,17 @@ class STAR_SCENE_API World final {
     [[nodiscard]] std::expected<void, GameModuleError> unloadGameModule(reflect::ModuleId owner) noexcept;
     [[nodiscard]] std::expected<void, SceneError> configureFixedStep(float step, std::uint32_t max_steps) noexcept;
 
+    // Call on the world owner thread. Clip registrations belong to the configured audio engine.
+    [[nodiscard]] std::expected<void, audio::AudioError> enableAudio(audio::OutputMode mode) noexcept;
+    [[nodiscard]] bool registerAudioClip(Guid clip, const std::filesystem::path &path) noexcept;
+    [[nodiscard]] std::expected<std::size_t, audio::AudioError> mixAudio(std::span<float> samples) noexcept;
+
   private:
     friend class SystemContext;
     friend class Scene;
     friend struct SceneArchiveAccess;
     struct LoadedGameModule;
+    struct AudioState;
 
     struct RegisteredObject {
         const GameObjectType *type = nullptr;
@@ -57,6 +64,7 @@ class STAR_SCENE_API World final {
     reflect::TypeRegistry m_module_reflection;
     bool m_loading_module = false;
     std::vector<std::unique_ptr<Scene>> m_scenes;
+    std::unique_ptr<AudioState> m_audio;
     std::vector<RegisteredSystem> m_systems;
     float m_fixed_step = 1.0F / 60.0F;
     double m_physics_time = 0.0;

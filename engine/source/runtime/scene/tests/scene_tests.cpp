@@ -45,6 +45,69 @@ STAR_TEST(scenePersistsPhysicalAndAudioComponents) {
     STAR_CHECK(read_listener && !read_listener->enabled);
 }
 
+STAR_TEST(worldAudioPlaysComponentsAndStopsOnUnload) {
+    using namespace star;
+    struct WaveFile {
+        std::filesystem::path path = std::filesystem::temp_directory_path() / (Guid::generate().toString() + ".wav");
+        ~WaveFile() {
+            std::error_code error;
+            std::filesystem::remove(path, error);
+        }
+    } clip;
+    {
+        constexpr std::array<std::uint8_t, 44> header{
+            'R', 'I', 'F',  'F',  36, 32, 0, 0,    'W', 'A', 'V', 'E', 'f', 'm', 't', ' ', 16,  0,   0, 0,  1, 0,
+            1,   0,   0x80, 0xbb, 0,  0,  0, 0x77, 1,   0,   2,   0,   16,  0,   'd', 'a', 't', 'a', 0, 32, 0, 0,
+        };
+        std::ofstream file(clip.path, std::ios::binary);
+        file.write(reinterpret_cast<const char *>(header.data()), header.size());
+        for (int index = 0; index < 4096; ++index) {
+            file.put(0);
+            file.put(index % 48 < 24 ? 0x18 : static_cast<char>(0xe8));
+        }
+        file.close();
+        STAR_CHECK(file);
+    }
+    World world;
+    STAR_CHECK(world.enableAudio(audio::OutputMode::Offline));
+    const auto scene = world.createScene();
+    STAR_CHECK(scene);
+    const auto source_handle = (*scene)->createObject("Emitter");
+    const auto listener_handle = (*scene)->createObject("Listener");
+    STAR_CHECK(source_handle && listener_handle);
+    const AudioSource source{.clip = Guid::generate(),
+                             .play_on_start = true,
+                             .spatial = true,
+                             .stream = true,
+                             .loop = true,
+                             .bus = AudioOutputBus::Music};
+    (*scene)->findComponent<Transform>(*source_handle)->position = {3.0F, 0.0F, -1.0F};
+    STAR_CHECK((*scene)->queueAddComponent(*source_handle, componentTypeId<AudioSource>(), &source));
+    STAR_CHECK((*scene)->queueAddComponent(*listener_handle, componentTypeId<AudioListener>()));
+    STAR_CHECK(world.beginPlay());
+    const auto missing_clip = world.tick(0.0F);
+    STAR_CHECK(!missing_clip && missing_clip.error() == SceneError::InvalidComponent);
+    STAR_CHECK(world.registerAudioClip(source.clip, clip.path));
+    STAR_CHECK(world.tick(0.0F));
+
+    std::array<float, 4096> samples{};
+    const auto balance = [&samples] {
+        float result = 0.0F;
+        for (std::size_t index = 0; index < samples.size(); index += 2) {
+            result += std::abs(samples[index + 1]) - std::abs(samples[index]);
+        }
+        return result;
+    };
+    STAR_CHECK(world.mixAudio(samples) && balance() > 1.0F);
+    (*scene)->findComponent<Transform>(*source_handle)->position.x = -3.0F;
+    STAR_CHECK(world.tick(0.0F));
+    STAR_CHECK(world.mixAudio(samples) && balance() < -1.0F);
+    STAR_CHECK(world.unloadScene(**scene));
+    STAR_CHECK(world.mixAudio(samples));
+    STAR_CHECK(std::ranges::all_of(samples, [](float value) { return std::abs(value) < 0.00001F; }));
+    STAR_CHECK(world.endPlay());
+}
+
 #ifdef STAR_TEST_PHYSICS_2D
 STAR_TEST(sceneSteps2DBodiesAndReleasesPhysicsAtEndPlay) {
     using namespace star;

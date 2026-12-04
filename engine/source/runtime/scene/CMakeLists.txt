@@ -17,10 +17,12 @@ star_add_module(Scene scene
     src/transform_math.cpp
     src/transform_math.hpp
     src/world.cpp
+    src/world_audio.cpp
+    src/world_audio.hpp
     src/system.cpp
 )
 
-target_link_libraries(StarScene PUBLIC Star::Core Star::Reflection Star::Serialization Star::Asset Star::Renderer PRIVATE EnTT::EnTT Star::Jobs Star::Platform)
+target_link_libraries(StarScene PUBLIC Star::Core Star::Reflection Star::Serialization Star::Asset Star::Renderer Star::Audio PRIVATE EnTT::EnTT Star::Jobs Star::Platform)
 
 if(TARGET StarPhysics)
     target_sources(StarScene PRIVATE src/scene_physics_2d.cpp src/scene_physics_2d.hpp)
