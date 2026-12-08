@@ -1,7 +1,9 @@
 star_add_module(Animation animation
     include/animation/animation_graph.hpp
+    include/animation/animation_graph_asset.hpp
     include/animation/sprite_animation.hpp
     src/animation_graph.cpp
+    src/animation_graph_asset.cpp
     src/sprite_animation.cpp
 )
 

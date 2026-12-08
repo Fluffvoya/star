@@ -20,6 +20,7 @@ enum class StaticRenderErrorCode : std::uint8_t {
     InvalidLight,
     InvalidMaterial,
     AllocationFailed,
+    SkinningFailed,
 };
 
 struct StaticRenderError {
@@ -30,7 +31,7 @@ struct StaticRenderError {
 
 using StaticRenderSnapshot = renderer::RenderScene;
 
-// Call after Scene transform propagation. The snapshot owns its transformed geometry and textures.
+// Call after animation and transform propagation. The snapshot owns its transformed geometry and textures.
 // It carries every scene camera, the first directional light and up to kMaxRenderPointLights point lights.
 [[nodiscard]] STAR_SCENE_API std::expected<StaticRenderSnapshot, StaticRenderError>
 extractStaticRenderSnapshot(Scene &scene, AssetManager &assets, std::uint32_t layer_mask = ~std::uint32_t{0});

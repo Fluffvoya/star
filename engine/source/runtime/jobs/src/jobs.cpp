@@ -400,14 +400,20 @@ JobHandle Jobs::parallelForIndices(std::size_t count, std::size_t grain_size,
 
     auto shared_function = std::make_shared<std::move_only_function<void(std::size_t)>>(std::move(function));
 
-    for (std::size_t begin = 0; begin < count; begin += grain_size) {
-        const std::size_t end = std::min(begin + grain_size, count);
-        std::move_only_function<void()> chunk = [state, shared_function, begin, end] {
+    // Allocate chunk callables before publishing work. A partially submitted range could outlive
+    // its caller if a later callable allocation threw before a completion handle was returned.
+    std::vector<std::move_only_function<void()>> chunks;
+    chunks.reserve(task_count);
+    for (std::size_t begin = 0; begin < count;) {
+        const std::size_t end = begin + std::min(grain_size, count - begin);
+        chunks.emplace_back([state, shared_function, begin, end] {
             for (std::size_t index = begin; index < end; ++index) {
                 (*shared_function)(index);
             }
-        };
-
+        });
+        begin = end;
+    }
+    for (auto &chunk : chunks) {
         if (!scheduler->submit(state, JobPriority::Normal, std::move(chunk))) {
             state->completeOne();
         }

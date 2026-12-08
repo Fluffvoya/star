@@ -32,6 +32,17 @@ std::span<const reflect::TypeInfo> builtinComponents() noexcept {
         makeProperty<MeshRenderer, bool, &MeshRenderer::cast_shadows>("cast_shadows"),
         makeProperty<MeshRenderer, std::uint32_t, &MeshRenderer::layer_mask>("layer_mask"),
     };
+    static const std::array animator{
+        makeProperty<Animator, Guid, &Animator::graph>("graph"),
+        makeProperty<Animator, Guid, &Animator::skeleton>("skeleton"),
+        makeProperty<Animator, float, &Animator::speed>("speed"),
+        makeProperty<Animator, bool, &Animator::preview>("preview"),
+    };
+    static const std::array skinned_mesh{
+        makeProperty<SkeletalMeshRenderer, Guid, &SkeletalMeshRenderer::mesh>("mesh"),
+        makeProperty<SkeletalMeshRenderer, bool, &SkeletalMeshRenderer::cast_shadows>("cast_shadows"),
+        makeProperty<SkeletalMeshRenderer, std::uint32_t, &SkeletalMeshRenderer::layer_mask>("layer_mask"),
+    };
     static const std::array camera_2d{
         makeProperty<Camera2D, float, &Camera2D::orthographic_height>("orthographic_height"),
         makeProperty<Camera2D, float, &Camera2D::near_plane>("near_plane"),
@@ -264,6 +275,8 @@ std::span<const reflect::TypeInfo> builtinComponents() noexcept {
         describe<Camera2D>(camera_2d),
         describe<PixelPerfectCamera2D>(pixel_perfect_camera_2d),
         describe<SpriteRenderer2D>(sprite_renderer_2d),
+        describe<Animator>(animator),
+        describe<SkeletalMeshRenderer>(skinned_mesh),
         describe<TilemapRenderer2D>(tilemap_renderer_2d),
         describe<MeshRenderer>(mesh),
         describe<Light>(light),

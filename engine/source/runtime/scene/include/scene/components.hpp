@@ -6,10 +6,16 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
+#include <span>
 #include <string>
+#include <utility>
+#include <variant>
 #include <vector>
 
 namespace star {
+
+struct SceneAnimationAccess;
 
 // A specialization supplies the same qualified name as the registered metadata.
 template <class Component> struct ComponentTraits;
@@ -39,6 +45,46 @@ struct Camera {
     float vertical_fov = math::pi / 3.0F;
     float near_plane = 0.1F;
     float far_plane = 1000.0F;
+};
+
+enum class AnimatorStatus : std::uint8_t { Idle, Ready, MissingAsset, InvalidAsset, SamplingFailed };
+
+struct STAR_SCENE_API Animator {
+    Animator();
+    ~Animator();
+    Animator(const Animator &);
+    Animator &operator=(const Animator &);
+    Animator(Animator &&) noexcept;
+    Animator &operator=(Animator &&) noexcept;
+
+    Guid graph;
+    Guid skeleton;
+    float speed = 1.0F;
+    bool preview = false;
+
+    [[nodiscard]] bool setFloat(std::size_t slot, float value) noexcept;
+    [[nodiscard]] bool setInteger(std::size_t slot, std::int64_t value) noexcept;
+    [[nodiscard]] bool setBool(std::size_t slot, bool value) noexcept;
+    [[nodiscard]] bool trigger(std::size_t slot) noexcept;
+    [[nodiscard]] AnimatorStatus status() const noexcept { return m_status; }
+    [[nodiscard]] std::span<const math::Mat4> pose() const noexcept;
+    [[nodiscard]] std::span<const std::string> events() const noexcept;
+    [[nodiscard]] math::Vec3 rootMotion() const noexcept;
+
+  private:
+    friend struct SceneAnimationAccess;
+    struct State;
+    using Parameter = std::variant<float, std::int64_t, bool, std::monostate>;
+    bool setParameter(std::size_t slot, Parameter value) noexcept;
+    std::unique_ptr<State> m_runtime;
+    std::vector<std::pair<std::size_t, Parameter>> m_pending;
+    AnimatorStatus m_status = AnimatorStatus::Idle;
+};
+
+struct SkeletalMeshRenderer {
+    Guid mesh;
+    bool cast_shadows = true;
+    std::uint32_t layer_mask = ~std::uint32_t{0};
 };
 
 // Orthographic camera for 2D scenes. The object looks down -Z and the view is centred on its origin.
@@ -340,6 +386,14 @@ template <> struct ComponentTraits<PixelPerfectCamera2D> {
 };
 template <> struct ComponentTraits<SpriteRenderer2D> {
     static constexpr auto name = "star::SpriteRenderer2D";
+};
+
+template <> struct ComponentTraits<Animator> {
+    static constexpr auto name = "star::Animator";
+};
+
+template <> struct ComponentTraits<SkeletalMeshRenderer> {
+    static constexpr auto name = "star::SkeletalMeshRenderer";
 };
 template <> struct ComponentTraits<TilemapRenderer2D> {
     static constexpr auto name = "star::TilemapRenderer2D";
