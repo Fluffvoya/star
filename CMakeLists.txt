@@ -4,6 +4,7 @@ option(STAR_BUILD_ASSET_PIPELINE "Build source asset import and derived data too
 option(STAR_BUILD_EDITOR "Build the editor and its ImGui layer" ON)
 option(STAR_BUILD_PHYSICS "Build the physics runtime with vcpkg dependencies" OFF)
 option(STAR_BUILD_COACD "Enable the editor CoACD convex decomposition backend" ${STAR_BUILD_PHYSICS})
+option(STAR_BUILD_D3D12 "Build the Windows D3D12 runtime" OFF)
 if(STAR_BUILD_ASSET_PIPELINE AND NOT "asset-pipeline" IN_LIST VCPKG_MANIFEST_FEATURES)
     list(APPEND VCPKG_MANIFEST_FEATURES asset-pipeline)
 endif()
@@ -13,8 +14,15 @@ endif()
 if(STAR_BUILD_ASSET_PIPELINE AND STAR_BUILD_COACD AND NOT "convex-decomposition" IN_LIST VCPKG_MANIFEST_FEATURES)
     list(APPEND VCPKG_MANIFEST_FEATURES convex-decomposition)
 endif()
+if(STAR_BUILD_D3D12 AND NOT "d3d12" IN_LIST VCPKG_MANIFEST_FEATURES)
+    list(APPEND VCPKG_MANIFEST_FEATURES d3d12)
+endif()
 
 project(StarEngine VERSION 0.1.0 DESCRIPTION "Star Engine" LANGUAGES C CXX)
+
+if(STAR_BUILD_D3D12 AND NOT WIN32)
+    message(FATAL_ERROR "STAR_BUILD_D3D12 requires Windows")
+endif()
 
 option(STAR_BUILD_SAMPLES "Build sample programs" ON)
 option(STAR_BUILD_TESTS "Build local tests" ON)
