@@ -78,6 +78,11 @@ if(TARGET StarHeaderTool)
 endif()
 
 target_sources(StarAssetTests PRIVATE "${PROJECT_SOURCE_DIR}/engine/source/runtime/asset/tests/material_tests.cpp")
+if(STAR_BUILD_SKELETAL_ANIMATION AND TARGET StarAssetPipeline)
+    target_sources(StarAnimationTests PRIVATE
+        "${PROJECT_SOURCE_DIR}/engine/source/runtime/animation/tests/skeletal_animation_tests.cpp")
+    target_link_libraries(StarAnimationTests PRIVATE Star::AssetPipeline)
+endif()
 target_sources(StarAssetTests PRIVATE "${PROJECT_SOURCE_DIR}/engine/source/runtime/asset/tests/sprite_atlas_tests.cpp")
 target_sources(StarRendererTests PRIVATE "${PROJECT_SOURCE_DIR}/engine/source/runtime/renderer/tests/sprite_tests.cpp")
 target_sources(StarRendererTests PRIVATE "${PROJECT_SOURCE_DIR}/engine/source/runtime/renderer/tests/camera_2d_tests.cpp")

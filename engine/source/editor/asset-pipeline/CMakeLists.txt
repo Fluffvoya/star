@@ -27,6 +27,12 @@ star_add_module(AssetPipeline asset-pipeline
 )
 
 target_link_libraries(StarAssetPipeline PUBLIC Star::Core Star::Serialization Star::Asset)
+if(STAR_BUILD_SKELETAL_ANIMATION)
+    find_package(ozz-animation CONFIG REQUIRED)
+    target_sources(StarAssetPipeline PRIVATE include/asset-pipeline/skeletal_cook.hpp src/skeletal_cook.cpp)
+    target_include_directories(StarAssetPipeline PRIVATE "${PROJECT_SOURCE_DIR}/engine/source/runtime/animation/src")
+    target_link_libraries(StarAssetPipeline PRIVATE ozz::ozz_animation_offline)
+endif()
 if(STAR_BUILD_COACD)
     find_package(CoACD CONFIG REQUIRED)
     target_compile_definitions(StarAssetPipeline PRIVATE STAR_WITH_COACD=1)

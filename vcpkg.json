@@ -13,6 +13,10 @@
     "xxhash"
   ],
   "features": {
+    "skeletal-animation": {
+      "description": "Runtime ozz skeletal animation and offline builders",
+      "dependencies": ["ozz-animation"]
+    },
     "asset-pipeline": {
       "description": "Source asset import and derived data tools",
       "dependencies": ["fastgltf"]
