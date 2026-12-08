@@ -7,15 +7,17 @@ namespace star::sample {
 class GpuCullingPass {
   public:
     [[nodiscard]] static std::expected<GpuCullingPass, rhi::DeviceError> create(rhi::Device &device,
-                                                                                std::span<const std::byte> shader);
+                                                                                const rhi::ShaderModuleDesc &shader);
 
     [[nodiscard]] std::expected<void, rhi::DeviceError> cull(rhi::CommandList &commands) const;
     [[nodiscard]] std::expected<void, rhi::DeviceError> draw(rhi::CommandList &commands) const;
     void copyArguments(rhi::CommandList &commands) const noexcept;
     [[nodiscard]] std::expected<std::uint32_t, rhi::DeviceError> verify(rhi::Device &device) const;
+    void destroy(rhi::Device &device) const noexcept;
 
   private:
     rhi::ComputePipelineHandle m_pipeline;
+    rhi::PipelineLayoutHandle m_layout;
     rhi::BufferHandle m_bounds;
     rhi::BufferHandle m_arguments;
     rhi::BufferHandle m_readback;

@@ -24,7 +24,7 @@ function(star_compile_slang output source entry stage backend)
         BYPRODUCTS "${reflection}"
         COMMAND "${CMAKE_COMMAND}" -E rm -f "${output}" "${reflection}"
         COMMAND "${STAR_SLANGC}" "${source}" -entry "${entry}" -stage "${stage}"
-            -target "${target}" ${profile} -o "${output}"
+            -target "${target}" ${profile} ${ARGN} -o "${output}"
             -reflection-json "${reflection}" -depfile "${output}.d"
         ${validation}
         DEPENDS "${source}" "${STAR_SLANGC}"
@@ -35,5 +35,5 @@ function(star_compile_slang output source entry stage backend)
 endfunction()
 
 function(star_compile_slang_spirv output source entry stage)
-    star_compile_slang("${output}" "${source}" "${entry}" "${stage}" vulkan)
+    star_compile_slang("${output}" "${source}" "${entry}" "${stage}" vulkan ${ARGN})
 endfunction()

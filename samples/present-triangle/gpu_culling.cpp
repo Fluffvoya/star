@@ -33,7 +33,7 @@ struct CullConstants {
 } // namespace
 
 std::expected<GpuCullingPass, rhi::DeviceError> GpuCullingPass::create(rhi::Device &device,
-                                                                       std::span<const std::byte> bytecode) {
+                                                                       const rhi::ShaderModuleDesc &description) {
     if (!device.getCapabilities().supportsBindlessBuffers || !device.getCapabilities().supportsIndirectDraw) {
         return std::unexpected(DeviceError::Unsupported);
     }
@@ -59,8 +59,7 @@ std::expected<GpuCullingPass, rhi::DeviceError> GpuCullingPass::create(rhi::Devi
     if (!bounds_index || !draw_index) {
         return std::unexpected(DeviceError::BackendFailure);
     }
-    const auto shader = device.createShaderModule(
-        {.stage = ShaderStage::Compute, .spirv = {}, .debugName = "Cull compute shader", .dxil = bytecode});
+    const auto shader = device.createShaderModule(description);
     if (!shader) {
         return std::unexpected(shader.error());
     }
@@ -93,16 +92,24 @@ std::expected<GpuCullingPass, rhi::DeviceError> GpuCullingPass::create(rhi::Devi
     }
     static_cast<void>(device.destroy(*upload));
     static_cast<void>(device.destroy(*shader));
-    static_cast<void>(device.destroy(*layout));
 
     GpuCullingPass pass;
     pass.m_pipeline = *pipeline;
+    pass.m_layout = *layout;
     pass.m_bounds = *bounds;
     pass.m_arguments = *arguments;
     pass.m_readback = *readback;
     pass.m_bounds_index = *bounds_index;
     pass.m_draw_index = *draw_index;
     return pass;
+}
+
+void GpuCullingPass::destroy(rhi::Device &device) const noexcept {
+    static_cast<void>(device.destroy(m_pipeline));
+    static_cast<void>(device.destroy(m_layout));
+    static_cast<void>(device.destroy(m_bounds));
+    static_cast<void>(device.destroy(m_arguments));
+    static_cast<void>(device.destroy(m_readback));
 }
 
 std::expected<void, rhi::DeviceError> GpuCullingPass::cull(rhi::CommandList &commands) const {

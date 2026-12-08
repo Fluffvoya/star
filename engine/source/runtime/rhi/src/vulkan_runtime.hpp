@@ -37,6 +37,8 @@ class VulkanRuntime final {
     VolkInstanceTable inst{};
     VolkDeviceTable vk{};
     bool validationEnabled = false;
+    bool storage_buffer_dynamic_indexing = false;
+    bool multi_draw_indirect = false;
     std::atomic_uint32_t validationErrors{0};
 };
 

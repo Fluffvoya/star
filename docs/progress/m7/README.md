@@ -10,7 +10,7 @@
 | 03 | [Windows D3D12 RHI 三角形呈现](03-d3d12-presentation.md) | Windows 实机通过 D3D12 与 Vulkan 呈现 |
 | 04 | [macOS Metal RHI 三角形呈现与缓冲区](04-metal-presentation.md) | 代码已接入，macOS 构建与实机验收暂缓 |
 | 05 | [D3D12 Modern bindless 缓冲区与 GPU 剔除](05-d3d12-gpu-culling.md) | Windows 实机通过 GPU 剔除、间接绘制和参数回读 |
-| 06 | Vulkan Modern bindless 缓冲区与 GPU 剔除 | 待接入 |
+| 06 | [Vulkan Modern bindless 缓冲区与 GPU 剔除](06-vulkan-gpu-culling.md) | Windows 实机通过，Linux 实机验收暂缓 |
 | 07 | Metal Modern argument buffers 与 GPU 剔除 | 待接入，macOS 实机验收暂缓 |
 | 08 | 示例功能对照 | Windows 待验收，Linux 和 macOS 实机验收暂缓 |
 

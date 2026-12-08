@@ -30,6 +30,7 @@ struct VulkanBuffer {
     VmaAllocation allocation = VK_NULL_HANDLE;
     MemoryType memory = MemoryType::GpuOnly;
     std::uint64_t size = 0;
+    VkBufferUsageFlags usage = 0;
 };
 
 struct VulkanTexture {
@@ -57,6 +58,7 @@ struct VulkanTexture {
 
 struct VulkanShader {
     VkShaderModule module = VK_NULL_HANDLE;
+    ShaderStage stage = ShaderStage::Vertex;
 };
 
 struct VulkanSampler {
@@ -75,6 +77,9 @@ struct VulkanBindGroupLayout {
 
 struct VulkanPipelineLayout {
     VkPipelineLayout layout = VK_NULL_HANDLE;
+    VkShaderStageFlags push_stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    std::uint32_t push_size = 0;
+    bool bindless = false;
 };
 
 struct VulkanBindGroup {
@@ -83,7 +88,7 @@ struct VulkanBindGroup {
 
 struct VulkanPipeline {
     VkPipeline pipeline = VK_NULL_HANDLE;
-    VkPipelineLayout layout = VK_NULL_HANDLE;
+    VulkanPipelineLayout layout;
 };
 
 struct VulkanSwapchain {
@@ -109,6 +114,7 @@ using BindGroupLayoutPool = ResourcePool<VulkanBindGroupLayout, BindGroupLayoutH
 using PipelineLayoutPool = ResourcePool<VulkanPipelineLayout, PipelineLayoutHandle>;
 using BindGroupPool = ResourcePool<VulkanBindGroup, BindGroupHandle>;
 using PipelinePool = ResourcePool<VulkanPipeline, GraphicsPipelineHandle>;
+using ComputePipelinePool = ResourcePool<VulkanPipeline, ComputePipelineHandle>;
 using SwapchainPool = ResourcePool<VulkanSwapchain, SwapchainHandle>;
 
 struct DevicePools {
@@ -121,8 +127,34 @@ struct DevicePools {
     PipelineLayoutPool pipeline_layouts;
     BindGroupPool bind_groups;
     PipelinePool pipelines;
+    ComputePipelinePool compute_pipelines;
     SwapchainPool swapchains;
+    VkDescriptorSet bindless_set = VK_NULL_HANDLE;
 };
+
+struct BufferSync {
+    VkPipelineStageFlags2 stage;
+    VkAccessFlags2 access;
+};
+
+[[nodiscard]] BufferSync toBufferSync(BufferState state) noexcept {
+    switch (state) {
+    case BufferState::ShaderRead:
+        return {VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT};
+    case BufferState::ShaderWrite:
+        return {VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT};
+    case BufferState::CopySource:
+        return {VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT};
+    case BufferState::CopyDestination:
+        return {VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT};
+    case BufferState::IndirectArgument:
+        return {VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT};
+    case BufferState::Automatic:
+    case BufferState::Common:
+        return {VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT};
+    }
+    return {VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE};
+}
 
 [[nodiscard]] VkShaderStageFlagBits vulkanShaderStage(ShaderStage stage) noexcept {
     switch (stage) {
@@ -288,11 +320,29 @@ class VulkanCommandList final : public CommandList {
             return;
         }
         try {
-            for (const BufferBarrier &buffer : buffers) {
-                if (!m_pools.buffers.contains(buffer.buffer)) {
+            for (const BufferBarrier &barrier : buffers) {
+                const auto *buffer = m_pools.buffers.get(barrier.buffer);
+                if (!buffer) {
                     m_error = DeviceError::InvalidHandle;
                     return;
                 }
+                const auto before = toBufferSync(barrier.before);
+                const auto after = toBufferSync(barrier.after);
+                VkBufferMemoryBarrier2 native{};
+                native.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2;
+                native.srcStageMask = before.stage;
+                native.srcAccessMask = before.access;
+                native.dstStageMask = after.stage;
+                native.dstAccessMask = after.access;
+                native.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                native.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                native.buffer = (*buffer)->buffer;
+                native.size = VK_WHOLE_SIZE;
+                VkDependencyInfo dependency{};
+                dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+                dependency.bufferMemoryBarrierCount = 1;
+                dependency.pBufferMemoryBarriers = &native;
+                m_runtime.vk.vkCmdPipelineBarrier2(m_commands, &dependency);
             }
             for (const TextureBarrier &barrier : textures) {
                 const auto *texture = m_pools.textures.get(barrier.texture);
@@ -307,9 +357,8 @@ class VulkanCommandList final : public CommandList {
                                           vulkanTextureSync(barrier.before), after);
                 }
             }
-            if (!buffers.empty() || std::any_of(textures.begin(), textures.end(), [](const TextureBarrier &barrier) {
-                    return barrier.after == TextureState::Undefined;
-                })) {
+            if (std::any_of(textures.begin(), textures.end(),
+                            [](const TextureBarrier &barrier) { return barrier.after == TextureState::Undefined; })) {
                 VkMemoryBarrier2 memory{};
                 memory.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
                 memory.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
@@ -501,6 +550,11 @@ class VulkanCommandList final : public CommandList {
         }
         m_runtime.vk.vkCmdBindPipeline(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, resolved->pipeline);
         m_current_layout = resolved->layout;
+        m_graphics_bound = true;
+        if (m_current_layout.bindless) {
+            m_runtime.vk.vkCmdBindDescriptorSets(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_current_layout.layout,
+                                                 0, 1, &m_pools.bindless_set, 0, nullptr);
+        }
         if (bind_groups.empty()) {
             return;
         }
@@ -515,8 +569,8 @@ class VulkanCommandList final : public CommandList {
                 }
                 sets.push_back(resolved_group->set);
             }
-            m_runtime.vk.vkCmdBindDescriptorSets(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_current_layout, 0,
-                                                 static_cast<std::uint32_t>(sets.size()), sets.data(), 0, nullptr);
+            m_runtime.vk.vkCmdBindDescriptorSets(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_current_layout.layout,
+                                                 0, static_cast<std::uint32_t>(sets.size()), sets.data(), 0, nullptr);
         } catch (const std::bad_alloc &) {
             m_error = DeviceError::OutOfMemory;
         }
@@ -527,12 +581,72 @@ class VulkanCommandList final : public CommandList {
         if (m_closed) {
             return;
         }
-        if (m_current_layout == VK_NULL_HANDLE || data == nullptr || size == 0) {
+        if (m_current_layout.layout == VK_NULL_HANDLE || data == nullptr || size == 0 ||
+            size > m_current_layout.push_size || size % sizeof(std::uint32_t) != 0) {
             m_error = DeviceError::InvalidState;
             return;
         }
-        m_runtime.vk.vkCmdPushConstants(m_commands, m_current_layout,
-                                        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, size, data);
+        m_runtime.vk.vkCmdPushConstants(m_commands, m_current_layout.layout, m_current_layout.push_stages, 0, size,
+                                        data);
+    }
+
+    std::expected<void, DeviceError> bindComputePipeline(ComputePipelineHandle handle) noexcept override {
+        std::scoped_lock lock(m_mutex);
+        if (m_closed || m_in_pass || m_queue == QueueType::Copy) {
+            return std::unexpected(DeviceError::InvalidState);
+        }
+        const auto *pipeline = m_pools.compute_pipelines.get(handle);
+        if (!pipeline) {
+            return std::unexpected(DeviceError::InvalidHandle);
+        }
+        m_current_layout = pipeline->layout;
+        m_runtime.vk.vkCmdBindPipeline(m_commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline->pipeline);
+        if (pipeline->layout.bindless) {
+            m_runtime.vk.vkCmdBindDescriptorSets(m_commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline->layout.layout, 0,
+                                                 1, &m_pools.bindless_set, 0, nullptr);
+        }
+        m_compute_bound = true;
+        return {};
+    }
+
+    std::expected<void, DeviceError> dispatch(std::uint32_t x, std::uint32_t y, std::uint32_t z) noexcept override {
+        std::scoped_lock lock(m_mutex);
+        if (m_closed || m_in_pass || !m_compute_bound) {
+            return std::unexpected(DeviceError::InvalidState);
+        }
+        const auto &limits = m_runtime.properties.limits.maxComputeWorkGroupCount;
+        if (x == 0 || x > limits[0] || y == 0 || y > limits[1] || z == 0 || z > limits[2]) {
+            return std::unexpected(DeviceError::InvalidDescriptor);
+        }
+        m_runtime.vk.vkCmdDispatch(m_commands, x, y, z);
+        return {};
+    }
+
+    std::expected<void, DeviceError> drawIndirect(BufferHandle handle, std::uint64_t offset,
+                                                  std::uint32_t count) noexcept override {
+        std::scoped_lock lock(m_mutex);
+        if (m_closed || !m_in_pass || !m_graphics_bound) {
+            return std::unexpected(DeviceError::InvalidState);
+        }
+        const auto *buffer = m_pools.buffers.get(handle);
+        if (!buffer) {
+            return std::unexpected(DeviceError::InvalidHandle);
+        }
+        static_assert(sizeof(DrawIndirectArguments) == sizeof(VkDrawIndirectCommand));
+        constexpr std::uint32_t stride = sizeof(DrawIndirectArguments);
+        const std::uint64_t bytes = static_cast<std::uint64_t>(count) * stride;
+        if (count == 0 || offset % sizeof(std::uint32_t) != 0 || offset > (*buffer)->size ||
+            bytes > (*buffer)->size - offset || !((*buffer)->usage & VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT)) {
+            return std::unexpected(DeviceError::InvalidDescriptor);
+        }
+        const auto limit = m_runtime.multi_draw_indirect ? m_runtime.properties.limits.maxDrawIndirectCount : 1U;
+        while (count != 0) {
+            const auto batch = std::min(count, limit);
+            m_runtime.vk.vkCmdDrawIndirect(m_commands, (*buffer)->buffer, offset, batch, stride);
+            offset += static_cast<std::uint64_t>(batch) * stride;
+            count -= batch;
+        }
+        return {};
     }
 
     void bindVertexBuffer(BufferHandle buffer, std::uint64_t offset) noexcept override {
@@ -679,11 +793,13 @@ class VulkanCommandList final : public CommandList {
     std::optional<DeviceError> m_error;
     std::vector<TextureHandle> m_texture_references;
     TextureHandle m_pass_target;
-    VkPipelineLayout m_current_layout = VK_NULL_HANDLE;
+    VulkanPipelineLayout m_current_layout;
     std::uint32_t m_label_depth = 0;
     bool m_in_pass = false;
     bool m_pass_present = false;
     bool m_closed = false;
+    bool m_graphics_bound = false;
+    bool m_compute_bound = false;
     bool m_completed = false;
 };
 
@@ -694,10 +810,27 @@ class VulkanDevice final : public Device {
         if (m_runtime.device != VK_NULL_HANDLE) {
             m_runtime.vk.vkDeviceWaitIdle(m_runtime.device);
             m_pools.swapchains.visit([this](VulkanSwapchain &swapchain) { releaseSwapchain(swapchain); });
+            const auto destroy_pipeline = [this](const VulkanPipeline &pipeline) {
+                m_runtime.vk.vkDestroyPipeline(m_runtime.device, pipeline.pipeline, nullptr);
+            };
+            m_pools.pipelines.visit(destroy_pipeline);
+            m_pools.compute_pipelines.visit(destroy_pipeline);
+            m_pools.pipeline_layouts.visit([this](const VulkanPipelineLayout &layout) {
+                m_runtime.vk.vkDestroyPipelineLayout(m_runtime.device, layout.layout, nullptr);
+            });
+            m_pools.shaders.visit([this](const VulkanShader &shader) {
+                m_runtime.vk.vkDestroyShaderModule(m_runtime.device, shader.module, nullptr);
+            });
         }
         if (m_descriptor_pool != VK_NULL_HANDLE) {
             m_runtime.vk.vkDestroyDescriptorPool(m_runtime.device, m_descriptor_pool, nullptr);
             m_descriptor_pool = VK_NULL_HANDLE;
+        }
+        if (m_bindless_pool != VK_NULL_HANDLE) {
+            m_runtime.vk.vkDestroyDescriptorPool(m_runtime.device, m_bindless_pool, nullptr);
+        }
+        if (m_bindless_layout != VK_NULL_HANDLE) {
+            m_runtime.vk.vkDestroyDescriptorSetLayout(m_runtime.device, m_bindless_layout, nullptr);
         }
     }
 
@@ -713,6 +846,10 @@ class VulkanDevice final : public Device {
         m_capabilities.supportsTimestampQueries = m_runtime.queueProperties.timestampValidBits != 0;
         m_capabilities.supportsValidation = m_runtime.validationEnabled;
         m_capabilities.supportsPresentation = m_runtime.surface != VK_NULL_HANDLE;
+        m_capabilities.supportsIndirectDraw = true;
+        if (m_capabilities.supportsComputeQueue && m_runtime.storage_buffer_dynamic_indexing) {
+            initializeBindlessBuffers();
+        }
         try {
             m_frames.resize(info.framesInFlight);
         } catch (const std::bad_alloc &) {
@@ -756,6 +893,7 @@ class VulkanDevice final : public Device {
             auto buffer = std::make_unique<VulkanBuffer>(m_runtime.allocator);
             buffer->memory = description.memory;
             buffer->size = description.size;
+            buffer->usage = usage;
             VkBufferCreateInfo create{};
             create.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
             create.size = description.size;
@@ -768,10 +906,37 @@ class VulkanDevice final : public Device {
                 return std::unexpected(vulkanError(result));
             }
             m_runtime.nameObject(VK_OBJECT_TYPE_BUFFER, vulkanHandle(buffer->buffer), name.c_str());
-            return m_pools.buffers.emplace(std::move(buffer));
+            const auto handle = m_pools.buffers.emplace(std::move(buffer));
+            if (handle && supportsBindlessBuffer(*handle, **m_pools.buffers.get(*handle))) {
+                const auto &created = **m_pools.buffers.get(*handle);
+                VkDescriptorBufferInfo info{created.buffer, 0, created.size};
+                VkWriteDescriptorSet write{};
+                write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                write.dstSet = m_pools.bindless_set;
+                write.dstBinding = 2;
+                write.dstArrayElement = handle->getIndex();
+                write.descriptorCount = 1;
+                write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                write.pBufferInfo = &info;
+                m_runtime.vk.vkUpdateDescriptorSets(m_runtime.device, 1, &write, 0, nullptr);
+            }
+            return handle;
         } catch (const std::bad_alloc &) {
             return std::unexpected(DeviceError::OutOfMemory);
         }
+    }
+
+    std::expected<std::uint32_t, DeviceError> getBufferDescriptorIndex(BufferHandle handle,
+                                                                       BufferDescriptorAccess) const noexcept override {
+        std::scoped_lock lock(m_mutex);
+        const auto *buffer = m_pools.buffers.get(handle);
+        if (!buffer) {
+            return std::unexpected(DeviceError::InvalidHandle);
+        }
+        if (!supportsBindlessBuffer(handle, **buffer)) {
+            return std::unexpected(DeviceError::Unsupported);
+        }
+        return handle.getIndex();
     }
 
     std::expected<TextureHandle, DeviceError> createTexture(const TextureDesc &description) override {
@@ -905,6 +1070,7 @@ class VulkanDevice final : public Device {
         create.pCode = description.spirv.data();
         std::scoped_lock lock(m_mutex);
         VulkanShader shader;
+        shader.stage = description.stage;
         const VkResult result = m_runtime.vk.vkCreateShaderModule(m_runtime.device, &create, nullptr, &shader.module);
         if (result != VK_SUCCESS) {
             return std::unexpected(vulkanError(result));
@@ -987,6 +1153,13 @@ class VulkanDevice final : public Device {
 
     std::expected<PipelineLayoutHandle, DeviceError>
     createPipelineLayout(const PipelineLayoutDesc &description) override {
+        if (description.push_constant_size > m_runtime.properties.limits.maxPushConstantsSize ||
+            description.push_constant_size % sizeof(std::uint32_t) != 0) {
+            return std::unexpected(DeviceError::InvalidDescriptor);
+        }
+        if (description.bindless_buffers && (!m_pools.bindless_set || !description.bind_groups.empty())) {
+            return std::unexpected(DeviceError::Unsupported);
+        }
         try {
             std::vector<VkDescriptorSetLayout> layouts;
             layouts.reserve(description.bind_groups.size());
@@ -998,8 +1171,14 @@ class VulkanDevice final : public Device {
                 }
                 layouts.push_back(layout->layout);
             }
+            if (description.bindless_buffers) {
+                layouts.push_back(m_bindless_layout);
+            }
             VkPushConstantRange range{};
             range.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+            if (description.bindless_buffers) {
+                range.stageFlags |= VK_SHADER_STAGE_COMPUTE_BIT;
+            }
             range.offset = 0;
             range.size = description.push_constant_size;
             VkPipelineLayoutCreateInfo create{};
@@ -1011,6 +1190,9 @@ class VulkanDevice final : public Device {
                 create.pPushConstantRanges = &range;
             }
             VulkanPipelineLayout result_layout;
+            result_layout.push_stages = range.stageFlags;
+            result_layout.push_size = range.size;
+            result_layout.bindless = description.bindless_buffers;
             const VkResult result =
                 m_runtime.vk.vkCreatePipelineLayout(m_runtime.device, &create, nullptr, &result_layout.layout);
             if (result != VK_SUCCESS) {
@@ -1235,11 +1417,46 @@ class VulkanDevice final : public Device {
             if (result != VK_SUCCESS) {
                 return std::unexpected(vulkanError(result));
             }
-            pipeline.layout = layout->layout;
+            pipeline.layout = *layout;
             return m_pools.pipelines.emplace(pipeline);
         } catch (const std::bad_alloc &) {
             return std::unexpected(DeviceError::OutOfMemory);
         }
+    }
+
+    std::expected<ComputePipelineHandle, DeviceError> createComputePipeline(const ComputePipelineDesc &desc) override {
+        if (!m_capabilities.supportsComputeQueue) {
+            return std::unexpected(DeviceError::Unsupported);
+        }
+        std::scoped_lock lock(m_mutex);
+        const auto *layout = m_pools.pipeline_layouts.get(desc.layout);
+        const auto *shader = m_pools.shaders.get(desc.shader);
+        if (!layout || !shader) {
+            return std::unexpected(DeviceError::InvalidHandle);
+        }
+        if (shader->stage != ShaderStage::Compute ||
+            (layout->push_size != 0 && !(layout->push_stages & VK_SHADER_STAGE_COMPUTE_BIT))) {
+            return std::unexpected(DeviceError::InvalidDescriptor);
+        }
+        VulkanPipeline pipeline;
+        pipeline.layout = *layout;
+        VkComputePipelineCreateInfo create{};
+        create.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+        create.layout = layout->layout;
+        create.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        create.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        create.stage.module = shader->module;
+        create.stage.pName = "main";
+        const auto result = m_runtime.vk.vkCreateComputePipelines(m_runtime.device, VK_NULL_HANDLE, 1, &create, nullptr,
+                                                                  &pipeline.pipeline);
+        if (result != VK_SUCCESS) {
+            return std::unexpected(vulkanError(result));
+        }
+        const auto handle = m_pools.compute_pipelines.emplace(pipeline);
+        if (!handle) {
+            m_runtime.vk.vkDestroyPipeline(m_runtime.device, pipeline.pipeline, nullptr);
+        }
+        return handle;
     }
 
     std::expected<void, DeviceError> destroy(BufferHandle buffer) noexcept override {
@@ -1348,6 +1565,17 @@ class VulkanDevice final : public Device {
             m_runtime.vk.vkDestroyPipeline(m_runtime.device, resolved->pipeline, nullptr);
         }
         m_pools.pipelines.erase(pipeline);
+        return {};
+    }
+
+    std::expected<void, DeviceError> destroy(ComputePipelineHandle pipeline) noexcept override {
+        std::scoped_lock lock(m_mutex);
+        const auto *resolved = m_pools.compute_pipelines.get(pipeline);
+        if (!resolved) {
+            return std::unexpected(DeviceError::InvalidHandle);
+        }
+        m_runtime.vk.vkDestroyPipeline(m_runtime.device, resolved->pipeline, nullptr);
+        m_pools.compute_pipelines.erase(pipeline);
         return {};
     }
 
@@ -1587,6 +1815,65 @@ class VulkanDevice final : public Device {
     void endFrame() noexcept override {}
 
   private:
+    void initializeBindlessBuffers() noexcept {
+        VkPhysicalDeviceDescriptorIndexingProperties indexing{};
+        indexing.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_PROPERTIES;
+        VkPhysicalDeviceProperties2 properties{};
+        properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+        properties.pNext = &indexing;
+        m_runtime.inst.vkGetPhysicalDeviceProperties2(m_runtime.physicalDevice, &properties);
+        constexpr std::uint32_t requested_count = 4096;
+        m_bindless_count =
+            std::min({requested_count, indexing.maxPerStageDescriptorUpdateAfterBindStorageBuffers,
+                      indexing.maxDescriptorSetUpdateAfterBindStorageBuffers,
+                      indexing.maxPerStageUpdateAfterBindResources, indexing.maxUpdateAfterBindDescriptorsInAllPools});
+        if (m_bindless_count == 0) {
+            return;
+        }
+        const VkDescriptorSetLayoutBinding binding{
+            2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, m_bindless_count,
+            VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        constexpr VkDescriptorBindingFlags flags =
+            VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT;
+        VkDescriptorSetLayoutBindingFlagsCreateInfo bindings{};
+        bindings.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
+        bindings.bindingCount = 1;
+        bindings.pBindingFlags = &flags;
+        VkDescriptorSetLayoutCreateInfo layout{};
+        layout.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+        layout.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
+        layout.pNext = &bindings;
+        layout.bindingCount = 1;
+        layout.pBindings = &binding;
+        const auto &vk = m_runtime.vk;
+        if (vk.vkCreateDescriptorSetLayout(m_runtime.device, &layout, nullptr, &m_bindless_layout) != VK_SUCCESS) {
+            return;
+        }
+        const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, m_bindless_count};
+        VkDescriptorPoolCreateInfo pool{};
+        pool.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+        pool.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
+        pool.maxSets = 1;
+        pool.poolSizeCount = 1;
+        pool.pPoolSizes = &size;
+        if (vk.vkCreateDescriptorPool(m_runtime.device, &pool, nullptr, &m_bindless_pool) != VK_SUCCESS) {
+            return;
+        }
+        VkDescriptorSetAllocateInfo allocation{};
+        allocation.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        allocation.descriptorPool = m_bindless_pool;
+        allocation.descriptorSetCount = 1;
+        allocation.pSetLayouts = &m_bindless_layout;
+        m_capabilities.supportsBindlessBuffers =
+            vk.vkAllocateDescriptorSets(m_runtime.device, &allocation, &m_pools.bindless_set) == VK_SUCCESS;
+    }
+
+    [[nodiscard]] bool supportsBindlessBuffer(BufferHandle handle, const VulkanBuffer &buffer) const noexcept {
+        return m_capabilities.supportsBindlessBuffers && handle.getIndex() < m_bindless_count &&
+               (buffer.usage & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) != 0 &&
+               buffer.size <= m_runtime.properties.limits.maxStorageBufferRange;
+    }
+
     // Callers hold m_mutex.
     VkDescriptorPool ensureDescriptorPool() {
         if (m_descriptor_pool != VK_NULL_HANDLE) {
@@ -1808,6 +2095,9 @@ class VulkanDevice final : public Device {
     Capabilities m_capabilities;
     DevicePools m_pools;
     VkDescriptorPool m_descriptor_pool = VK_NULL_HANDLE;
+    VkDescriptorPool m_bindless_pool = VK_NULL_HANDLE;
+    VkDescriptorSetLayout m_bindless_layout = VK_NULL_HANDLE;
+    std::uint32_t m_bindless_count = 0;
     std::vector<std::vector<std::unique_ptr<VulkanCommandList>>> m_frames;
     std::size_t m_frame = 0;
     std::uint64_t m_last_token = 0;

@@ -206,12 +206,15 @@ if(STAR_TEST_VULKAN)
 
     if(TARGET StarPresentTriangle)
         add_test(NAME vulkan-present-triangle COMMAND StarPresentTriangle --frames=3)
+        add_test(NAME vulkan-modern-triangle COMMAND StarPresentTriangle --modern --frames=12)
         set_tests_properties(vulkan-present-triangle PROPERTIES
             LABELS "vulkan"
             SKIP_RETURN_CODE 77
             TIMEOUT 60
             ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
             FAIL_REGULAR_EXPRESSION "[[]error[]] Vulkan:;Validation Error:")
+        set_tests_properties(vulkan-modern-triangle PROPERTIES LABELS "vulkan" TIMEOUT 60
+            FAIL_REGULAR_EXPRESSION "\\[error\\]")
     endif()
 endif()
 
