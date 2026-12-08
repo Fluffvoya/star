@@ -1,0 +1,10 @@
+Type: SpriteAnimation
+Version: 1
+Properties:
+  Atlas: 7d08162dcf354d69ba6899ee927f9287
+  Loop: Loop
+  Frames:
+    - {Region: idle, DurationMs: 75}
+    - {Region: left, DurationMs: 90, Event: Footstep}
+    - {Region: idle, DurationMs: 75}
+    - {Region: right, DurationMs: 90, Event: Footstep}

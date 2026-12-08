@@ -9,6 +9,7 @@
 | M4 | [资产管线与 3D 渲染基础](m4/README.md) | [M4 收尾与验收核对](m4/26-m4-completion.md) | [Windows 实机基线](m4/19-windows-acceptance.md) |
 | M5 | [编辑器第一版](m5/README.md) | [Linux Vulkan 阶段记录](m5/README.md) | [Windows Vulkan 实机验收](m5/18-windows-acceptance.md) |
 | M6 | [物理、音频、输入、2D](m6/README.md) | 待验收 | [M6 收尾与 Windows 复验](m6/24-m6-completion.md) |
+| M8 | [动画与游戏 UI](m8/README.md) | 待验收 | 见阶段报告 |
 
 各报告记录对应阶段的交付范围和实测结果。Windows 上复验时参照 [构建与测试指南](../windows-build.md)。
 
