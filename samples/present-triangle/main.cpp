@@ -1,6 +1,7 @@
 #include "core/core.hpp"
 #include "platform/platform.hpp"
 #include "rhi/d3d12.hpp"
+#include "rhi/metal.hpp"
 #include "rhi/rhi.hpp"
 #include "rhi/vulkan.hpp"
 
@@ -11,12 +12,39 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <string>
 #include <string_view>
 #include <vector>
 
 namespace {
 
 const star::LogCategory k_log_category("PresentTriangle", star::LogLevel::Info);
+
+enum class Backend { Vulkan, D3D12, Metal };
+
+[[nodiscard]] std::string_view backendName(Backend backend) {
+    switch (backend) {
+    case Backend::Vulkan:
+        return "Vulkan";
+    case Backend::D3D12:
+        return "D3D12";
+    case Backend::Metal:
+        return "Metal";
+    }
+    return {};
+}
+
+[[nodiscard]] std::string_view shaderExtension(Backend backend) {
+    switch (backend) {
+    case Backend::Vulkan:
+        return ".spv";
+    case Backend::D3D12:
+        return ".dxil";
+    case Backend::Metal:
+        return ".metal";
+    }
+    return {};
+}
 
 [[nodiscard]] bool has_flag(int argc, char **argv, std::string_view flag) {
     for (int index = 1; index < argc; ++index) {
@@ -62,19 +90,37 @@ const star::LogCategory k_log_category("PresentTriangle", star::LogLevel::Info);
 }
 
 [[nodiscard]] std::expected<star::rhi::ShaderModuleHandle, star::rhi::DeviceError>
-createShader(star::rhi::Device &device, const std::filesystem::path &path, star::rhi::ShaderStage stage, bool d3d12,
-             std::string_view name) {
+createShader(star::rhi::Device &device, const std::filesystem::path &directory, star::rhi::ShaderStage stage,
+             Backend backend, std::string_view name) {
+    const auto extension = shaderExtension(backend);
+    const auto stem = stage == star::rhi::ShaderStage::Vertex ? "triangle-vertex" : "triangle-fragment";
+    const auto path = directory / (std::string(stem) + std::string(extension));
     const auto bytes = loadShaderBytes(path);
     if (bytes.empty()) {
         return std::unexpected(star::rhi::DeviceError::InvalidDescriptor);
     }
-    const auto words = d3d12 ? std::vector<std::uint32_t>{} : spirvWords(bytes);
+    const auto words = backend == Backend::Vulkan ? spirvWords(bytes) : std::vector<std::uint32_t>{};
     return device.createShaderModule({
         .stage = stage,
         .spirv = words,
         .debugName = name,
-        .dxil = d3d12 ? std::as_bytes(std::span(bytes)) : std::span<const std::byte>{},
+        .dxil = backend == Backend::D3D12 ? std::as_bytes(std::span(bytes)) : std::span<const std::byte>{},
+        .msl = backend == Backend::Metal ? std::string_view(bytes.data(), bytes.size()) : std::string_view{},
+        .entry_point = stage == star::rhi::ShaderStage::Vertex ? "vertexMain" : "fragmentMain",
     });
+}
+
+[[nodiscard]] std::expected<std::unique_ptr<star::rhi::Device>, star::rhi::DeviceError>
+createDevice(Backend backend, const star::rhi::DeviceCreateInfo &info, bool gpu_validation) {
+    switch (backend) {
+    case Backend::Vulkan:
+        return star::rhi::createVulkanDevice(info);
+    case Backend::D3D12:
+        return star::rhi::createD3D12Device(info, gpu_validation);
+    case Backend::Metal:
+        return star::rhi::createMetalDevice(info);
+    }
+    return std::unexpected(star::rhi::DeviceError::InvalidDescriptor);
 }
 
 } // namespace
@@ -82,9 +128,20 @@ createShader(star::rhi::Device &device, const std::filesystem::path &path, star:
 int main(int argc, char **argv) {
     const std::uint64_t frame_limit = parse_frame_limit(argc, argv);
     const std::filesystem::path executable_dir = std::filesystem::path(argv[0]).parent_path();
-    const bool d3d12 = has_flag(argc, argv, "--d3d12");
     const bool gpu_validation = has_flag(argc, argv, "--gpu-validation");
-    const std::string_view backend = d3d12 ? "D3D12" : "Vulkan";
+#if defined(__APPLE__)
+    constexpr Backend default_backend = Backend::Metal;
+#else
+    constexpr Backend default_backend = Backend::Vulkan;
+#endif
+    Backend backend = default_backend;
+    if (has_flag(argc, argv, "--metal")) {
+        backend = Backend::Metal;
+    }
+    if (has_flag(argc, argv, "--d3d12")) {
+        backend = Backend::D3D12;
+    }
+    const auto backend_name = backendName(backend);
 
     auto platform = star::PlatformContext::initialize();
     if (!platform) {
@@ -95,7 +152,7 @@ int main(int argc, char **argv) {
         .title = "Star Present Triangle",
         .width = 1280,
         .height = 720,
-        .vulkan = !d3d12,
+        .vulkan = backend == Backend::Vulkan,
     });
     if (!window) {
         star::log::warning(k_log_category, "Window creation failed: {}", window.error().message);
@@ -105,15 +162,14 @@ int main(int argc, char **argv) {
     star::rhi::DeviceCreateInfo create_info{};
     create_info.enableValidation = has_flag(argc, argv, "--validation");
     create_info.native_window = (*window)->getNativeHandle();
-    auto device_result =
-        d3d12 ? star::rhi::createD3D12Device(create_info, gpu_validation) : star::rhi::createVulkanDevice(create_info);
+    auto device_result = createDevice(backend, create_info, gpu_validation);
     if (!device_result) {
-        star::log::warning(k_log_category, "{} device unavailable ({})", backend,
+        star::log::warning(k_log_category, "{} device unavailable ({})", backend_name,
                            static_cast<int>(device_result.error()));
         return device_result.error() == star::rhi::DeviceError::BackendUnavailable ? 77 : 1;
     }
     std::unique_ptr<star::rhi::Device> device = std::move(*device_result);
-    star::log::info(k_log_category, "{} presentation on {}", backend, device->getDeviceName());
+    star::log::info(k_log_category, "{} presentation on {}", backend_name, device->getDeviceName());
 
     const auto [pixel_width, pixel_height] = (*window)->getPixelSize();
     auto swapchain_result =
@@ -133,13 +189,11 @@ int main(int argc, char **argv) {
     }
 
     const auto vertex_shader =
-        createShader(*device, executable_dir / (d3d12 ? "triangle-vertex.dxil" : "triangle-vertex.spv"),
-                     star::rhi::ShaderStage::Vertex, d3d12, "Triangle Vertex");
+        createShader(*device, executable_dir, star::rhi::ShaderStage::Vertex, backend, "Triangle Vertex");
     const auto fragment_shader =
-        createShader(*device, executable_dir / (d3d12 ? "triangle-fragment.dxil" : "triangle-fragment.spv"),
-                     star::rhi::ShaderStage::Fragment, d3d12, "Triangle Fragment");
+        createShader(*device, executable_dir, star::rhi::ShaderStage::Fragment, backend, "Triangle Fragment");
     if (!vertex_shader || !fragment_shader) {
-        star::log::error(k_log_category, "{} shader module creation failed", backend);
+        star::log::error(k_log_category, "{} shader module creation failed", backend_name);
         return 1;
     }
     auto layout_result = device->createPipelineLayout(star::rhi::PipelineLayoutDesc{

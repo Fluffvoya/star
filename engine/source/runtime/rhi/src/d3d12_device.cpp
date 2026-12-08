@@ -4,6 +4,7 @@
 
 #include "core/core.hpp"
 #include "d3d12_runtime.hpp"
+#include "presentation_device.hpp"
 #include "resource_pool.hpp"
 
 #include <SDL3/SDL_video.h>
@@ -75,39 +76,20 @@ struct Backbuffer {
 
 class D3D12Device;
 
-class D3D12CommandList final : public CommandList {
+class D3D12CommandList final : public PresentationCommandList {
   public:
     explicit D3D12CommandList(D3D12Device &device) noexcept : m_device(device) {}
 
-    void barrier(std::span<const BufferBarrier> buffers, std::span<const TextureBarrier> textures) noexcept override {
-        if (!buffers.empty() || !textures.empty()) {
-            m_error = DeviceError::Unsupported;
-        }
-    }
     void beginDebugMarker(std::string_view) noexcept override {}
     void endDebugMarker() noexcept override {}
-    void writeTimestamp(std::uint32_t) noexcept override { m_error = DeviceError::Unsupported; }
     void beginRenderPass(const RenderPassBeginInfo &description) noexcept override;
     void endRenderPass() noexcept override;
     void setViewport(float x, float y, float width, float height) noexcept override;
     void setScissor(std::int32_t x, std::int32_t y, std::uint32_t width, std::uint32_t height) noexcept override;
     void bindGraphicsPipeline(GraphicsPipelineHandle pipeline,
                               std::span<const BindGroupHandle> groups) noexcept override;
-    void pushConstants(const void *, std::uint32_t size) noexcept override {
-        if (size != 0) {
-            m_error = DeviceError::Unsupported;
-        }
-    }
-    void bindVertexBuffer(BufferHandle, std::uint64_t) noexcept override { m_error = DeviceError::Unsupported; }
-    void bindIndexBuffer(BufferHandle, std::uint64_t, bool) noexcept override { m_error = DeviceError::Unsupported; }
     void draw(std::uint32_t vertex_count, std::uint32_t instance_count, std::uint32_t first_vertex,
               std::uint32_t first_instance) noexcept override;
-    void drawIndexed(std::uint32_t, std::uint32_t, std::uint32_t, std::int32_t, std::uint32_t) noexcept override {
-        m_error = DeviceError::Unsupported;
-    }
-    void copyBufferToTexture(BufferHandle, TextureHandle) noexcept override { m_error = DeviceError::Unsupported; }
-    void copyTextureToBuffer(TextureHandle, BufferHandle) noexcept override { m_error = DeviceError::Unsupported; }
-    void copyBuffer(BufferHandle, BufferHandle, std::uint64_t) noexcept override { m_error = DeviceError::Unsupported; }
 
   private:
     friend class D3D12Device;
@@ -121,10 +103,9 @@ class D3D12CommandList final : public CommandList {
     SwapchainHandle m_rendered_chain;
     TextureFormat m_target_format = TextureFormat::Bgra8Unorm;
     bool m_bound_pipeline = false;
-    std::optional<DeviceError> m_error;
 };
 
-class D3D12Device final : public Device {
+class D3D12Device final : public PresentationDevice {
   public:
     explicit D3D12Device(D3D12Runtime runtime, SDL_Window *window, bool validation);
     ~D3D12Device() override { static_cast<void>(waitIdle()); }
@@ -132,68 +113,22 @@ class D3D12Device final : public Device {
 
     [[nodiscard]] const Capabilities &getCapabilities() const noexcept override { return m_capabilities; }
     [[nodiscard]] std::string_view getDeviceName() const noexcept override { return m_name; }
-    [[nodiscard]] std::expected<BufferHandle, DeviceError> createBuffer(const BufferDesc &) override {
-        return std::unexpected(DeviceError::Unsupported);
-    }
-    [[nodiscard]] std::expected<TextureHandle, DeviceError> createTexture(const TextureDesc &) override {
-        return std::unexpected(DeviceError::Unsupported);
-    }
-    [[nodiscard]] std::expected<void, DeviceError> writeBuffer(BufferHandle, std::span<const std::byte>,
-                                                               std::uint64_t) override {
-        return std::unexpected(DeviceError::Unsupported);
-    }
-    [[nodiscard]] std::expected<void, DeviceError> readBuffer(BufferHandle, std::span<std::byte>,
-                                                              std::uint64_t) override {
-        return std::unexpected(DeviceError::Unsupported);
-    }
     [[nodiscard]] std::expected<ShaderModuleHandle, DeviceError>
     createShaderModule(const ShaderModuleDesc &desc) override;
-    [[nodiscard]] std::expected<SamplerHandle, DeviceError> createSampler(const SamplerDesc &) override {
-        return std::unexpected(DeviceError::Unsupported);
-    }
-    [[nodiscard]] std::expected<TextureViewHandle, DeviceError> createTextureView(const TextureViewDesc &) override {
-        return std::unexpected(DeviceError::Unsupported);
-    }
-    [[nodiscard]] std::expected<BindGroupLayoutHandle, DeviceError>
-    createBindGroupLayout(const BindGroupLayoutDesc &) override {
-        return std::unexpected(DeviceError::Unsupported);
-    }
     [[nodiscard]] std::expected<PipelineLayoutHandle, DeviceError>
     createPipelineLayout(const PipelineLayoutDesc &desc) override;
-    [[nodiscard]] std::expected<BindGroupHandle, DeviceError> createBindGroup(const BindGroupDesc &) override {
-        return std::unexpected(DeviceError::Unsupported);
-    }
     [[nodiscard]] std::expected<GraphicsPipelineHandle, DeviceError>
     createGraphicsPipeline(const GraphicsPipelineDesc &desc) override;
-    [[nodiscard]] std::expected<void, DeviceError> destroy(BufferHandle) noexcept override {
-        return std::unexpected(DeviceError::InvalidHandle);
-    }
-    [[nodiscard]] std::expected<void, DeviceError> destroy(TextureHandle) noexcept override {
-        return std::unexpected(DeviceError::InvalidHandle);
-    }
     [[nodiscard]] std::expected<void, DeviceError> destroy(ShaderModuleHandle shader) noexcept override {
         return erase(m_shaders, shader);
     }
-    [[nodiscard]] std::expected<void, DeviceError> destroy(SamplerHandle) noexcept override {
-        return std::unexpected(DeviceError::InvalidHandle);
-    }
-    [[nodiscard]] std::expected<void, DeviceError> destroy(TextureViewHandle) noexcept override {
-        return std::unexpected(DeviceError::InvalidHandle);
-    }
-    [[nodiscard]] std::expected<void, DeviceError> destroy(BindGroupLayoutHandle) noexcept override {
-        return std::unexpected(DeviceError::InvalidHandle);
-    }
     [[nodiscard]] std::expected<void, DeviceError> destroy(PipelineLayoutHandle layout) noexcept override {
         return erase(m_layouts, layout);
-    }
-    [[nodiscard]] std::expected<void, DeviceError> destroy(BindGroupHandle) noexcept override {
-        return std::unexpected(DeviceError::InvalidHandle);
     }
     [[nodiscard]] std::expected<void, DeviceError> destroy(GraphicsPipelineHandle pipeline) noexcept override {
         return erase(m_pipelines, pipeline);
     }
     [[nodiscard]] std::expected<void, DeviceError> destroy(SwapchainHandle handle) noexcept override;
-    [[nodiscard]] bool isAlive(BufferHandle) const noexcept override { return false; }
     [[nodiscard]] bool isAlive(TextureHandle texture) const noexcept override {
         const std::lock_guard lock(m_mutex);
         return m_backbuffers.contains(texture);
@@ -657,7 +592,7 @@ std::expected<CommandList *, DeviceError> D3D12Device::beginCommandList(QueueTyp
     if (FAILED(result)) {
         return std::unexpected(reportDeviceError(result, "Begin D3D12 graphics command list"));
     }
-    m_list.m_error.reset();
+    m_list.resetError();
     m_list.m_target = nullptr;
     m_list.m_rendered_chain = {};
     m_list.m_bound_pipeline = false;
@@ -684,8 +619,8 @@ std::expected<SubmitToken, DeviceError> D3D12Device::submit(QueueType queue, std
         m_list.m_commands.Reset();
         return std::unexpected(reportDeviceError(result, "Close command list"));
     }
-    if (m_list.m_error) {
-        return std::unexpected(*m_list.m_error);
+    if (const auto error = m_list.getError()) {
+        return std::unexpected(*error);
     }
     if (m_list.m_target) {
         return std::unexpected(DeviceError::InvalidState);

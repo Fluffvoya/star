@@ -3,6 +3,7 @@ find_package(SDL3 3.2 REQUIRED CONFIG)
 star_add_module(RHI rhi
     include/rhi/rhi.hpp
     include/rhi/d3d12.hpp
+    include/rhi/metal.hpp
     include/rhi/render_graph.hpp
     include/rhi/shader_compiler.hpp
     include/rhi/vulkan.hpp
@@ -11,11 +12,29 @@ star_add_module(RHI rhi
     src/shader_compiler.cpp
     src/device_selection.cpp
     src/d3d12_device.cpp
+    src/metal_device.cpp
+    src/presentation_device.hpp
     src/vulkan_device.cpp
     src/vulkan_probe.cpp
 )
 
 target_link_libraries(StarRHI PUBLIC Star::Core PRIVATE SDL3::SDL3)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    set(metal_cpp_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../third-party/metal-cpp")
+    if(NOT EXISTS "${metal_cpp_dir}/Metal/Metal.hpp")
+        message(FATAL_ERROR "Initialize the pinned metal-cpp dependency with git submodule update --init --recursive.")
+    endif()
+    enable_language(OBJCXX)
+    find_library(star_metal_framework Metal REQUIRED)
+    find_library(star_foundation_framework Foundation REQUIRED)
+    find_library(star_quartz_core_framework QuartzCore REQUIRED)
+    target_sources(StarRHI PRIVATE src/metal_surface.hpp src/metal_surface.mm)
+    target_include_directories(StarRHI SYSTEM PRIVATE "${metal_cpp_dir}")
+    target_compile_definitions(StarRHI PRIVATE STAR_WITH_METAL=1)
+    target_link_libraries(StarRHI PRIVATE
+        "${star_metal_framework}" "${star_foundation_framework}" "${star_quartz_core_framework}")
+endif()
 
 if(STAR_BUILD_D3D12)
     if(MINGW)

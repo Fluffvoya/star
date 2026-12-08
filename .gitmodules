@@ -7,3 +7,6 @@
 [submodule "engine/source/third-party/imgui"]
 	path = engine/source/third-party/imgui
 	url = https://github.com/ocornut/imgui.git
+[submodule "engine/source/third-party/metal-cpp"]
+	path = engine/source/third-party/metal-cpp
+	url = https://github.com/apple/metal-cpp.git

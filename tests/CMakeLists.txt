@@ -178,6 +178,17 @@ if(STAR_TEST_D3D12)
     set_tests_properties(d3d12-present-triangle PROPERTIES FAIL_REGULAR_EXPRESSION "\\[error\\]")
 endif()
 
+if(STAR_TEST_METAL)
+    if(NOT TARGET StarPresentTriangle)
+        message(FATAL_ERROR "Metal acceptance requires the present-triangle sample and slangc")
+    endif()
+    add_test(NAME metal-rhi COMMAND StarRHITests)
+    add_test(NAME metal-present-triangle COMMAND StarPresentTriangle --metal --frames=12)
+    set_tests_properties(metal-rhi metal-present-triangle PROPERTIES LABELS "metal" TIMEOUT 60)
+    set_tests_properties(metal-rhi PROPERTIES ENVIRONMENT "STAR_TEST_REQUIRE_METAL=1")
+    set_tests_properties(metal-present-triangle PROPERTIES FAIL_REGULAR_EXPRESSION "\\[error\\]")
+endif()
+
 
 if(STAR_TEST_VULKAN)
     if(NOT TARGET StarSceneForward)
