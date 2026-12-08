@@ -1,0 +1,41 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -113,6 +113,9 @@
+ # Starts building the sources tree
+ add_subdirectory(src)
+-
++
++install(EXPORT ozz-targets FILE ozz-animation-config.cmake
++  NAMESPACE ozz:: DESTINATION lib/cmake/ozz-animation)
++
+ # Continues with howtos
+ if(ozz_build_howtos AND NOT EMSCRIPTEN)
+   add_subdirectory(howtos)
+diff --git a/src/base/CMakeLists.txt b/src/base/CMakeLists.txt
+--- a/src/base/CMakeLists.txt
++++ b/src/base/CMakeLists.txt
+@@ -78,3 +78,3 @@
+-install(TARGETS ozz_base DESTINATION lib)
++install(TARGETS ozz_base EXPORT ozz-targets DESTINATION lib)
+-
++
+ fuse_target("ozz_base")
+diff --git a/src/animation/runtime/CMakeLists.txt b/src/animation/runtime/CMakeLists.txt
+--- a/src/animation/runtime/CMakeLists.txt
++++ b/src/animation/runtime/CMakeLists.txt
+@@ -39,3 +39,3 @@
+-install(TARGETS ozz_animation DESTINATION lib)
++install(TARGETS ozz_animation EXPORT ozz-targets DESTINATION lib)
+-
++
+ fuse_target("ozz_animation")
+diff --git a/src/animation/offline/CMakeLists.txt b/src/animation/offline/CMakeLists.txt
+--- a/src/animation/offline/CMakeLists.txt
++++ b/src/animation/offline/CMakeLists.txt
+@@ -32,3 +32,3 @@
+-install(TARGETS ozz_animation_offline DESTINATION lib)
++install(TARGETS ozz_animation_offline EXPORT ozz-targets DESTINATION lib)
+-
++
+ fuse_target("ozz_animation_offline")

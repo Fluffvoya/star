@@ -5,3 +5,4 @@
 | 阶段 | 交付 | 状态 |
 | --- | --- | --- |
 | 01 | [精灵动画资产与播放](01-sprite-animation.md) | Windows x64 MinGW 通过模块测试及 Vulkan 样例启动 |
+| 02 | [骨骼归档与 Ozz 采样](02-skeletal-runtime.md) | Windows x64 MinGW 通过烘焙、采样与混合测试 |
