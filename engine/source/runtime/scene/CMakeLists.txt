@@ -11,6 +11,8 @@ star_add_module(Scene scene
     include/scene/world.hpp
     include/scene/system.hpp
     src/builtin_components.cpp
+    src/scene_animation.cpp
+    src/scene_animation.hpp
     src/camera_2d.cpp
     src/builtin_components.hpp
     src/game_module.cpp
@@ -28,7 +30,11 @@ star_add_module(Scene scene
     src/system.cpp
 )
 
-target_link_libraries(StarScene PUBLIC Star::Core Star::Reflection Star::Serialization Star::Asset Star::Renderer Star::Audio PRIVATE EnTT::EnTT Star::Jobs Star::Platform)
+target_link_libraries(StarScene PUBLIC Star::Core Star::Reflection Star::Serialization Star::Asset Star::Renderer Star::Audio PRIVATE EnTT::EnTT Star::Jobs Star::Platform Star::Animation)
+
+if(STAR_BUILD_SKELETAL_ANIMATION)
+    target_compile_definitions(StarScene PRIVATE STAR_WITH_SKELETAL_ANIMATION=1)
+endif()
 
 if(TARGET StarPhysics)
     target_sources(StarScene PRIVATE src/scene_physics_2d.cpp src/scene_physics_2d.hpp

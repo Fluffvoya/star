@@ -85,6 +85,9 @@ if(STAR_BUILD_SKELETAL_ANIMATION AND TARGET StarAssetPipeline)
     target_sources(StarAssetPipelineTests PRIVATE
         "${PROJECT_SOURCE_DIR}/engine/source/editor/asset-pipeline/tests/skinned_model_importer_tests.cpp")
     target_link_libraries(StarAssetPipelineTests PRIVATE Star::Animation)
+    target_sources(StarSceneTests PRIVATE
+        "${PROJECT_SOURCE_DIR}/engine/source/runtime/scene/tests/scene_animation_tests.cpp")
+    target_link_libraries(StarSceneTests PRIVATE Star::AssetPipeline)
 endif()
 if(TARGET StarUITests)
     target_sources(StarUITests PRIVATE "${PROJECT_SOURCE_DIR}/engine/source/runtime/ui/tests/ui_text_tests.cpp")

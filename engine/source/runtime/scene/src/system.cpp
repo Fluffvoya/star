@@ -1,6 +1,7 @@
 #include "scene/world.hpp"
 
 #include "jobs/task_graph.hpp"
+#include "scene_animation.hpp"
 #include "world_audio.hpp"
 
 #include <algorithm>
@@ -191,6 +192,13 @@ std::expected<void, SceneError> World::runPhase(TickPhase phase, float delta) no
         for (const auto &scene : m_scenes) {
             if (const auto physics = scene->stepPhysics(delta); !physics) {
                 return physics;
+            }
+        }
+    }
+    if (phase == TickPhase::Animation) {
+        for (const auto &scene : m_scenes) {
+            if (const auto animated = SceneAnimationAccess::update(*scene, m_assets, delta, m_playing); !animated) {
+                return animated;
             }
         }
     }

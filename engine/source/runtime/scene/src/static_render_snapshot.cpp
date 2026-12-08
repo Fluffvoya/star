@@ -54,8 +54,8 @@ struct BoundsAccumulator {
     }
 };
 
-bool appendInstance(StaticRenderSnapshot &snapshot, const MeshInstance &instance, const LoadedModel &loaded,
-                    BoundsAccumulator &bounds) {
+bool appendInstance(StaticRenderSnapshot &snapshot, const MeshInstance &instance, std::span<const StaticMeshPart> parts,
+                    std::size_t texture_offset, BoundsAccumulator &bounds) {
     const auto &matrix = instance.transform;
     const auto x = xyz(matrix.columns[0]);
     const auto y = xyz(matrix.columns[1]);
@@ -68,7 +68,7 @@ bool appendInstance(StaticRenderSnapshot &snapshot, const MeshInstance &instance
         return false;
     }
 
-    for (auto part : loaded.handle.get()->parts) {
+    for (auto part : parts) {
         for (auto &vertex : part.vertices) {
             vertex.position = matrix.transformPoint(vertex.position);
             auto normal = normal_x * vertex.normal.x + normal_y * vertex.normal.y + normal_z * vertex.normal.z;
@@ -90,7 +90,7 @@ bool appendInstance(StaticRenderSnapshot &snapshot, const MeshInstance &instance
         if (part.material) {
             for (auto *index : {&part.material->base_color_texture, &part.material->metallic_roughness_texture}) {
                 if (*index) {
-                    **index += loaded.texture_offset;
+                    **index += texture_offset;
                 }
             }
         }
@@ -207,7 +207,8 @@ std::expected<StaticRenderSnapshot, StaticRenderError> extractStaticRenderSnapsh
                 overrides.push_back(*resolved);
             }
             const auto first_part = snapshot.model.parts.size();
-            if (!appendInstance(snapshot, instance, it->second, bounds)) {
+            if (!appendInstance(snapshot, instance, it->second.handle.get()->parts, it->second.texture_offset,
+                                bounds)) {
                 return std::unexpected(
                     StaticRenderError{StaticRenderErrorCode::InvalidTransform, instance.object, instance.mesh});
             }
@@ -247,6 +248,64 @@ std::expected<StaticRenderSnapshot, StaticRenderError> extractStaticRenderSnapsh
                     material = pbr;
                 }
             }
+        }
+        std::map<Guid, std::pair<AssetHandle<SkinnedModelAsset>, std::size_t>> skinned_assets;
+        std::expected<void, StaticRenderError> skin_status;
+        const auto skinned = scene.each<const SkeletalMeshRenderer, const Animator>(
+            [&](ObjectHandle object, const SkeletalMeshRenderer &mesh, const Animator &animator) noexcept {
+                if (!skin_status || !mesh.mesh.isValid() || (mesh.layer_mask & layer_mask) == 0 ||
+                    animator.pose().empty()) {
+                    return;
+                }
+                const auto *node = scene.findObject(object);
+                const auto *transform = scene.findWorldTransform(object);
+                if (!node || !node->isActiveInHierarchy() || node->isPendingDestroy() || !transform) {
+                    return;
+                }
+                try {
+                    auto found = skinned_assets.find(mesh.mesh);
+                    if (found == skinned_assets.end()) {
+                        auto loaded = assets.load<SkinnedModelAsset>(mesh.mesh);
+                        if (!loaded) {
+                            skin_status = std::unexpected(
+                                StaticRenderError{StaticRenderErrorCode::AssetLoadFailed, object, mesh.mesh});
+                            return;
+                        }
+                        const auto offset = snapshot.model.textures.size();
+                        const auto &textures = loaded->get()->geometry.textures;
+                        snapshot.model.textures.insert(snapshot.model.textures.end(), textures.begin(), textures.end());
+                        found = skinned_assets.emplace(mesh.mesh, std::pair{std::move(*loaded), offset}).first;
+                    }
+                    const auto &[asset, texture_offset] = found->second;
+                    const auto &model = *asset.get();
+                    std::vector<StaticMeshPart> posed;
+                    posed.reserve(model.geometry.parts.size());
+                    for (std::size_t index = 0; index < model.geometry.parts.size(); ++index) {
+                        const auto &part = model.geometry.parts[index];
+                        auto vertices = skinVertices(model, index, animator.pose());
+                        if (!vertices) {
+                            skin_status = std::unexpected(
+                                StaticRenderError{StaticRenderErrorCode::SkinningFailed, object, mesh.mesh});
+                            return;
+                        }
+                        posed.push_back(
+                            {part.name, part.material_name, part.material, std::move(*vertices), part.indices});
+                    }
+                    const MeshInstance instance{object, mesh.mesh, transform->matrix, mesh.cast_shadows, {}};
+                    if (!appendInstance(snapshot, instance, posed, texture_offset, bounds)) {
+                        skin_status = std::unexpected(
+                            StaticRenderError{StaticRenderErrorCode::InvalidTransform, object, mesh.mesh});
+                    }
+                } catch (...) {
+                    skin_status =
+                        std::unexpected(StaticRenderError{StaticRenderErrorCode::AllocationFailed, object, mesh.mesh});
+                }
+            });
+        if (!skinned) {
+            return std::unexpected(StaticRenderError{StaticRenderErrorCode::QueryFailed});
+        }
+        if (!skin_status) {
+            return std::unexpected(skin_status.error());
         }
         snapshot.bounds = bounds.result();
 

@@ -3,6 +3,7 @@
 #include "asset/audio_clip_asset.hpp"
 #include "asset/export.hpp"
 #include "asset/model_asset.hpp"
+#include "asset/skinned_model.hpp"
 #include "core/guid.hpp"
 
 #include <concepts>
@@ -21,18 +22,20 @@ namespace star {
 // Adding a decoded asset type means extending this concept, AssetKind, the payload variant and the
 // matching getter below. The compile-time list keeps load<T>() type safe without a runtime registry.
 template <typename T>
-concept DecodedAsset = std::same_as<T, TextureAsset> || std::same_as<T, StaticModelAsset> ||
-                       std::same_as<T, MaterialAsset> || std::same_as<T, AudioClipAsset>;
+concept DecodedAsset =
+    std::same_as<T, TextureAsset> || std::same_as<T, StaticModelAsset> || std::same_as<T, SkinnedModelAsset> ||
+    std::same_as<T, MaterialAsset> || std::same_as<T, AudioClipAsset>;
 
 namespace detail {
 struct AssetLoadEntry;
-enum class AssetKind : std::uint8_t { Blob, Texture, Model, Material, AudioClip };
+enum class AssetKind : std::uint8_t { Blob, Texture, Model, Material, AudioClip, SkinnedModel };
 
 template <DecodedAsset T>
-constexpr AssetKind asset_kind = std::same_as<T, TextureAsset>       ? AssetKind::Texture
-                                 : std::same_as<T, StaticModelAsset> ? AssetKind::Model
-                                 : std::same_as<T, MaterialAsset>    ? AssetKind::Material
-                                                                     : AssetKind::AudioClip;
+constexpr AssetKind asset_kind = std::same_as<T, TextureAsset>        ? AssetKind::Texture
+                                 : std::same_as<T, StaticModelAsset>  ? AssetKind::Model
+                                 : std::same_as<T, SkinnedModelAsset> ? AssetKind::SkinnedModel
+                                 : std::same_as<T, MaterialAsset>     ? AssetKind::Material
+                                                                      : AssetKind::AudioClip;
 } // namespace detail
 
 enum class AssetState : std::uint8_t { Unloaded, Loading, Ready, Failed };
@@ -60,6 +63,7 @@ class STAR_ASSET_API AssetBlobHandle final {
     template <DecodedAsset T> friend class AssetHandle;
     [[nodiscard]] const TextureAsset *getTexture() const noexcept;
     [[nodiscard]] const StaticModelAsset *getModel() const noexcept;
+    [[nodiscard]] const SkinnedModelAsset *getSkinnedModel() const noexcept;
     [[nodiscard]] const MaterialAsset *getMaterial() const noexcept;
     [[nodiscard]] const AudioClipAsset *getAudioClip() const noexcept;
     explicit AssetBlobHandle(std::shared_ptr<detail::AssetLoadEntry> entry) noexcept;
@@ -81,6 +85,8 @@ template <DecodedAsset T> class AssetHandle final {
             return m_storage.getTexture();
         } else if constexpr (std::same_as<T, StaticModelAsset>) {
             return m_storage.getModel();
+        } else if constexpr (std::same_as<T, SkinnedModelAsset>) {
+            return m_storage.getSkinnedModel();
         } else if constexpr (std::same_as<T, MaterialAsset>) {
             return m_storage.getMaterial();
         } else {

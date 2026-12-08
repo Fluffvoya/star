@@ -13,8 +13,8 @@
 namespace star {
 namespace detail {
 
-using AssetPayload =
-    std::variant<std::vector<std::byte>, TextureAsset, StaticModelAsset, MaterialAsset, AudioClipAsset>;
+using AssetPayload = std::variant<std::vector<std::byte>, TextureAsset, StaticModelAsset, MaterialAsset, AudioClipAsset,
+                                  SkinnedModelAsset>;
 
 struct AssetLoadEntry {
     std::atomic<AssetState> state{AssetState::Loading};
@@ -88,6 +88,11 @@ std::expected<detail::AssetPayload, AssetLoadError> readAsset(const std::filesys
             return std::move(*clip);
         }
         break;
+    case detail::AssetKind::SkinnedModel:
+        if (auto model = readSkinnedModel(*bytes)) {
+            return std::move(*model);
+        }
+        break;
     }
     return std::unexpected(AssetLoadError::DecodeFailed);
 }
@@ -122,6 +127,10 @@ const TextureAsset *AssetBlobHandle::getTexture() const noexcept {
 
 const StaticModelAsset *AssetBlobHandle::getModel() const noexcept {
     return getState() == AssetState::Ready ? std::get_if<StaticModelAsset>(&*m_entry->result) : nullptr;
+}
+
+const SkinnedModelAsset *AssetBlobHandle::getSkinnedModel() const noexcept {
+    return getState() == AssetState::Ready ? std::get_if<SkinnedModelAsset>(&*m_entry->result) : nullptr;
 }
 
 const MaterialAsset *AssetBlobHandle::getMaterial() const noexcept {

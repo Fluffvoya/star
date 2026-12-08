@@ -1,5 +1,6 @@
 #include "scene/world.hpp"
 
+#include "scene_animation.hpp"
 #include "world_audio.hpp"
 
 #include <algorithm>
@@ -41,14 +42,19 @@ std::expected<void, SceneError> World::endPlay() noexcept {
     }
     m_physics_time = 0.0;
     m_dispatching = true;
+    std::expected<void, SceneError> result;
     for (const auto &scene : m_scenes) {
         scene->endPlay(EndPlayReason::WorldStopped);
+        const auto animation_reset = SceneAnimationAccess::reset(*scene);
+        if (!animation_reset && result) {
+            result = std::unexpected(animation_reset.error());
+        }
     }
     if (m_audio) {
         m_audio->stopAll();
     }
     m_dispatching = false;
-    return {};
+    return result;
 }
 
 std::expected<Scene *, SceneError> World::createScene() noexcept {
