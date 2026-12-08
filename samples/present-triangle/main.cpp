@@ -126,6 +126,38 @@ createDevice(Backend backend, const star::rhi::DeviceCreateInfo &info, bool gpu_
     return std::unexpected(star::rhi::DeviceError::InvalidDescriptor);
 }
 
+struct Presentation {
+    std::unique_ptr<star::Window> window;
+    std::unique_ptr<star::rhi::Device> device;
+};
+
+[[nodiscard]] std::expected<Presentation, star::rhi::DeviceError> openPresentation(Backend backend, bool validation,
+                                                                                   bool gpu_validation, bool modern) {
+    auto window = star::createWindow(star::WindowDescriptor{
+        .title = "Star Present Triangle",
+        .width = 1280,
+        .height = 720,
+        .vulkan = backend == Backend::Vulkan,
+    });
+    if (!window) {
+        star::log::warning(k_log_category, "{} window unavailable ({})", backendName(backend), window.error().message);
+        return std::unexpected(star::rhi::DeviceError::BackendUnavailable);
+    }
+    const star::rhi::DeviceCreateInfo info{
+        .enableValidation = validation,
+        .native_window = (*window)->getNativeHandle(),
+    };
+    auto device = createDevice(backend, info, gpu_validation);
+    if (!device) {
+        return std::unexpected(device.error());
+    }
+    const auto &capabilities = (*device)->getCapabilities();
+    if (modern && (!capabilities.supportsBindlessBuffers || !capabilities.supportsIndirectDraw)) {
+        return std::unexpected(star::rhi::DeviceError::Unsupported);
+    }
+    return Presentation{std::move(*window), std::move(*device)};
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -135,47 +167,56 @@ int main(int argc, char **argv) {
     const bool modern = has_flag(argc, argv, "--modern");
 #if defined(__APPLE__)
     constexpr Backend default_backend = Backend::Metal;
+#elif defined(_WIN32)
+    constexpr Backend default_backend = Backend::D3D12;
 #else
     constexpr Backend default_backend = Backend::Vulkan;
 #endif
-    Backend backend = default_backend;
-    if (has_flag(argc, argv, "--metal")) {
-        backend = Backend::Metal;
+    std::optional<Backend> requested;
+    for (const auto &option : {std::pair{"--d3d12", Backend::D3D12}, std::pair{"--vulkan", Backend::Vulkan},
+                               std::pair{"--metal", Backend::Metal}}) {
+        if (!has_flag(argc, argv, option.first)) {
+            continue;
+        }
+        if (requested) {
+            star::log::error(k_log_category, "Choose one backend flag");
+            return 2;
+        }
+        requested = option.second;
     }
-    if (has_flag(argc, argv, "--d3d12")) {
-        backend = Backend::D3D12;
+    if (gpu_validation) {
+        if (requested && *requested != Backend::D3D12) {
+            star::log::error(k_log_category, "--gpu-validation requires D3D12");
+            return 2;
+        }
+        requested = Backend::D3D12;
     }
-    const auto backend_name = backendName(backend);
+    auto backend = requested.value_or(default_backend);
 
     auto platform = star::PlatformContext::initialize();
     if (!platform) {
         star::log::warning(k_log_category, "Platform unavailable: {}", platform.error().message);
         return 77;
     }
-    auto window = star::createWindow(star::WindowDescriptor{
-        .title = "Star Present Triangle",
-        .width = 1280,
-        .height = 720,
-        .vulkan = backend == Backend::Vulkan,
-    });
-    if (!window) {
-        star::log::warning(k_log_category, "Window creation failed: {}", window.error().message);
-        return 77;
+    const bool validation = has_flag(argc, argv, "--validation");
+    auto presentation = openPresentation(backend, validation, gpu_validation, modern);
+    if (!presentation && !requested && backend == Backend::D3D12 &&
+        presentation.error() != star::rhi::DeviceError::OutOfMemory) {
+        star::log::warning(k_log_category, "D3D12 unavailable ({}), trying Vulkan",
+                           static_cast<int>(presentation.error()));
+        backend = Backend::Vulkan;
+        presentation = openPresentation(backend, validation, false, modern);
     }
-
-    star::rhi::DeviceCreateInfo create_info{};
-    create_info.enableValidation = has_flag(argc, argv, "--validation");
-    create_info.native_window = (*window)->getNativeHandle();
-    auto device_result = createDevice(backend, create_info, gpu_validation);
-    if (!device_result) {
+    const auto backend_name = backendName(backend);
+    if (!presentation) {
         star::log::warning(k_log_category, "{} device unavailable ({})", backend_name,
-                           static_cast<int>(device_result.error()));
-        return device_result.error() == star::rhi::DeviceError::BackendUnavailable ? 77 : 1;
+                           static_cast<int>(presentation.error()));
+        return presentation.error() == star::rhi::DeviceError::BackendUnavailable ? 77 : 1;
     }
-    std::unique_ptr<star::rhi::Device> device = std::move(*device_result);
+    auto &[window, device] = *presentation;
     star::log::info(k_log_category, "{} presentation on {}", backend_name, device->getDeviceName());
 
-    const auto [pixel_width, pixel_height] = (*window)->getPixelSize();
+    const auto [pixel_width, pixel_height] = window->getPixelSize();
     auto swapchain_result =
         device->createSwapchain(star::rhi::SwapchainDesc{.width = static_cast<std::uint32_t>(pixel_width),
                                                          .height = static_cast<std::uint32_t>(pixel_height),
@@ -248,7 +289,7 @@ int main(int argc, char **argv) {
     }
 
     const auto recreate_swapchain = [&]() {
-        const auto [width, height] = (*window)->getPixelSize();
+        const auto [width, height] = window->getPixelSize();
         if (width <= 0 || height <= 0) {
             return true;
         }
@@ -263,9 +304,9 @@ int main(int argc, char **argv) {
     std::uint64_t rendered = 0;
     bool running = true;
     while (running && (frame_limit == 0 || rendered < frame_limit)) {
-        const std::span<const star::WindowEvent> events = (*window)->pollEvents();
+        const std::span<const star::WindowEvent> events = window->pollEvents();
         (void)events;
-        if ((*window)->shouldClose()) {
+        if (window->shouldClose()) {
             break;
         }
 
@@ -368,5 +409,5 @@ int main(int argc, char **argv) {
     static_cast<void>(device->destroy(*fragment_shader));
     static_cast<void>(device->destroy(swapchain));
     star::log::info(k_log_category, "Rendered {} frames", rendered);
-    return running ? 0 : 1;
+    return running && (frame_limit == 0 || rendered == frame_limit) ? 0 : 1;
 }
