@@ -1,14 +1,17 @@
 #include "asset/asset_manager.hpp"
+#include "asset/audio_clip_asset.hpp"
 #include "asset/model_asset.hpp"
 #include "asset/texture_asset.hpp"
 #include "asset/tilemap_asset.hpp"
 #include "test_support.hpp"
 
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -336,4 +339,125 @@ STAR_TEST(model_asset_round_trips_material_state) {
     STAR_CHECK(decoded->parts.at(0).material->blend == MaterialBlendMode::Transparent);
     STAR_CHECK(decoded->parts.at(0).material->shading == MaterialShadingModel::Unlit);
     STAR_CHECK(decoded->parts.at(0).material->double_sided);
+}
+
+namespace {
+
+std::vector<std::byte> waveSource(std::uint16_t channels, std::uint32_t sample_rate) {
+    std::vector<std::byte> bytes;
+    const auto append = [&bytes](std::uint32_t value, int count) {
+        for (int byte = 0; byte < count; ++byte) {
+            bytes.push_back(std::byte((value >> (byte * 8)) & 0xffU));
+        }
+    };
+    const auto tag = [&bytes](std::string_view text) {
+        for (const char character : text) {
+            bytes.push_back(std::byte(character));
+        }
+    };
+    tag("RIFF");
+    append(36, 4);
+    tag("WAVEfmt ");
+    append(16, 4);
+    append(1, 2);
+    append(channels, 2);
+    append(sample_rate, 4);
+    append(sample_rate * static_cast<std::uint32_t>(channels) * 2U, 4);
+    append(static_cast<std::uint32_t>(channels) * 2, 2);
+    append(16, 2);
+    tag("data");
+    append(8, 4);
+    for (int index = 0; index < 4; ++index) {
+        append(0x1000, 2);
+    }
+    return bytes;
+}
+
+} // namespace
+
+STAR_TEST(audio_clip_reads_container_headers_and_round_trips_the_cooked_form) {
+    const auto wave = waveSource(2, 44'100);
+    const auto parsed = readAudioClipSource(wave);
+    STAR_CHECK(parsed && parsed->format == AudioClipFormat::Wav);
+    STAR_CHECK(parsed->sample_rate == 44'100 && parsed->channels == 2);
+    STAR_CHECK(parsed->encoded.size() == wave.size());
+
+    // A recognisable container whose header stops before the format fields keeps zero metadata.
+    const auto truncated_source = readAudioClipSource(std::span(wave).first(12));
+    STAR_CHECK(truncated_source && truncated_source->format == AudioClipFormat::Wav);
+    STAR_CHECK(truncated_source->sample_rate == 0 && truncated_source->channels == 0);
+
+    std::vector<std::byte> ogg{std::byte{'O'}, std::byte{'g'}, std::byte{'g'}, std::byte{'S'}, std::byte{0}};
+    ogg.resize(28, std::byte{0});
+    ogg[26] = std::byte{1};
+    ogg[27] = std::byte{30};
+    for (const char character : std::string_view("\x01vorbis")) {
+        ogg.push_back(std::byte(character));
+    }
+    ogg.resize(ogg.size() + 4, std::byte{0});
+    ogg.push_back(std::byte{2});
+    ogg.push_back(std::byte{0x44});
+    ogg.push_back(std::byte{0xAC});
+    ogg.push_back(std::byte{0});
+    ogg.push_back(std::byte{0});
+    const auto ogg_clip = readAudioClipSource(ogg);
+    STAR_CHECK(ogg_clip && ogg_clip->format == AudioClipFormat::Ogg);
+    STAR_CHECK(ogg_clip->sample_rate == 44'100 && ogg_clip->channels == 2);
+
+    std::vector<std::byte> flac{std::byte{'f'}, std::byte{'L'}, std::byte{'a'}, std::byte{'C'}};
+    flac.resize(8 + 34, std::byte{0});
+    flac[4] = std::byte{0x80};
+    flac[7] = std::byte{34};
+    // 48 kHz and stereo: 20 bits of rate followed by 3 bits of channel count minus one.
+    flac[18] = std::byte{0x0B};
+    flac[19] = std::byte{0xB8};
+    flac[20] = std::byte{0x02};
+    const auto flac_clip = readAudioClipSource(flac);
+    STAR_CHECK(flac_clip && flac_clip->format == AudioClipFormat::Flac);
+    STAR_CHECK(flac_clip->sample_rate == 48'000 && flac_clip->channels == 2);
+
+    // MPEG1 layer 3, 44.1 kHz, stereo.
+    const std::array<std::byte, 4> mp3_frame{std::byte{0xFF}, std::byte{0xFB}, std::byte{0x90}, std::byte{0x00}};
+    const auto mp3_clip = readAudioClipSource(mp3_frame);
+    STAR_CHECK(mp3_clip && mp3_clip->format == AudioClipFormat::Mp3);
+    STAR_CHECK(mp3_clip->sample_rate == 44'100 && mp3_clip->channels == 2);
+
+    STAR_CHECK(!readAudioClipSource({}));
+
+    const auto payload = writeAudioClipAsset(*parsed);
+    STAR_CHECK(payload.has_value());
+    const auto decoded = readAudioClipAsset(*payload);
+    STAR_CHECK(decoded && *decoded == *parsed);
+    const auto short_payload = readAudioClipAsset(std::span(*payload).first(payload->size() - 1));
+    STAR_CHECK(!short_payload && short_payload.error() == AudioClipAssetError::TruncatedPayload);
+    auto bad_magic = *payload;
+    bad_magic.front() = std::byte{'X'};
+    STAR_CHECK(!readAudioClipAsset(bad_magic));
+    auto empty = *parsed;
+    empty.encoded.clear();
+    STAR_CHECK(!writeAudioClipAsset(empty));
+}
+
+STAR_TEST(asset_manager_loads_audio_clips_as_a_fourth_asset_kind) {
+    const auto source = waveSource(1, 22'050);
+    const auto parsed = readAudioClipSource(source);
+    STAR_CHECK(parsed.has_value());
+    const auto payload = writeAudioClipAsset(*parsed);
+    STAR_CHECK(payload.has_value());
+
+    AssetFile file;
+    file.write(asText(*payload));
+    AssetManager manager;
+    const auto guid = Guid::generate();
+    STAR_CHECK(manager.registerAsset<AudioClipAsset>(guid, file.path).has_value());
+
+    const auto handle = manager.load<AudioClipAsset>(guid);
+    STAR_CHECK(handle && handle->isReady());
+    const auto *clip = handle->get();
+    STAR_CHECK(clip != nullptr && clip->format == AudioClipFormat::Wav);
+    STAR_CHECK(clip->sample_rate == 22'050 && clip->channels == 1);
+    STAR_CHECK(clip->encoded.size() == source.size());
+
+    const auto wrong_kind = manager.load<TextureAsset>(guid);
+    STAR_CHECK(!wrong_kind && wrong_kind.error() == AssetLoadError::TypeMismatch);
 }

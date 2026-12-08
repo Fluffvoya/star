@@ -36,3 +36,4 @@ $env:VK_LAYER_VALIDATE_SYNC = '1'
 
 - Linux x64、macOS arm64、Windows MSVC 和实体手柄尚未验证。本机构建缺少 libclang，未启用头工具生成验证。
 - [场景音频](15-scene-audio.md) 当前通过 Guid 注册文件路径。[3D 场景组件](18-scene-physics-3d.md) 当前面向根对象，角色和关节通过独立运行时 API 使用。[瓦片地图编辑器](19-editor-tilemaps.md) 使用色调预览，图集纹理预览、自动瓦片规则与 Scene 瓦片组件尚未接入。
+- 后续在[阶段 21](21-component-gap-closure.md) 补上头工具生成验证、物理角色与关节组件、2D 新碰撞体与关节、精灵与瓦片地图场景组件；音频资产、图集资产、自动瓦片规则与 2D 光照仍未完成。

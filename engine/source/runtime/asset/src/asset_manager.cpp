@@ -13,7 +13,8 @@
 namespace star {
 namespace detail {
 
-using AssetPayload = std::variant<std::vector<std::byte>, TextureAsset, StaticModelAsset, MaterialAsset>;
+using AssetPayload =
+    std::variant<std::vector<std::byte>, TextureAsset, StaticModelAsset, MaterialAsset, AudioClipAsset>;
 
 struct AssetLoadEntry {
     std::atomic<AssetState> state{AssetState::Loading};
@@ -82,6 +83,11 @@ std::expected<detail::AssetPayload, AssetLoadError> readAsset(const std::filesys
         }
         break;
     }
+    case detail::AssetKind::AudioClip:
+        if (auto clip = readAudioClipAsset(*bytes)) {
+            return std::move(*clip);
+        }
+        break;
     }
     return std::unexpected(AssetLoadError::DecodeFailed);
 }
@@ -120,6 +126,10 @@ const StaticModelAsset *AssetBlobHandle::getModel() const noexcept {
 
 const MaterialAsset *AssetBlobHandle::getMaterial() const noexcept {
     return getState() == AssetState::Ready ? std::get_if<MaterialAsset>(&*m_entry->result) : nullptr;
+}
+
+const AudioClipAsset *AssetBlobHandle::getAudioClip() const noexcept {
+    return getState() == AssetState::Ready ? std::get_if<AudioClipAsset>(&*m_entry->result) : nullptr;
 }
 
 AssetManager::AssetManager(std::uint32_t retention_frames) : m_retention_frames(retention_frames) {}

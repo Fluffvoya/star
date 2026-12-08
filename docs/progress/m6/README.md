@@ -2,6 +2,8 @@
 
 M6 的交付要求见[实现方案 §20](../../architecture/implementation-plan.md#m6-物理音频输入2d)。最终验收包括角色行走、推箱与音效的 3D 示例，以及带瓦片地图关卡的平台跳跃 2D 示例。
 
+Windows x64 MinGW 已通过验收，其他平台的复验状态见[收尾报告](24-m6-completion.md)。
+
 | 阶段 | 报告 |
 | --- | --- |
 | 01 输入动作基础 | [Windows x64 MinGW 验证记录](01-input-actions.md) |
@@ -24,3 +26,7 @@ M6 的交付要求见[实现方案 §20](../../architecture/implementation-plan.
 | 18 3D 物理场景组件 | [Windows x64 MinGW 验证记录](18-scene-physics-3d.md) |
 | 19 瓦片地图编辑器 | [Windows x64 Vulkan 实机记录](19-editor-tilemaps.md) |
 | 20 M6 总体验收 | [Windows x64 Vulkan 与音频实机验收](20-windows-acceptance.md) |
+| 21 组件与生成器补齐 | [Windows x64 MinGW 验证记录](21-component-gap-closure.md) |
+| 22 资产与 2D 缺口补齐 | [Windows x64 MinGW 验证记录](22-asset-and-2d-gaps.md) |
+| 23 精灵图集资产与预览 | [Windows x64 MinGW 验证记录](23-sprite-atlas.md) |
+| 24 M6 收尾 | [交付核对与 Windows x64 MinGW 复验](24-m6-completion.md) |

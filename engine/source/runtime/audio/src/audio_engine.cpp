@@ -11,6 +11,7 @@
 #include <limits>
 #include <new>
 #include <utility>
+#include <vector>
 
 namespace star::audio {
 namespace {
@@ -66,17 +67,35 @@ bool isSettingsValid(const VoiceSettings &settings) {
            settings.min_distance > 0.0F && settings.max_distance >= settings.min_distance;
 }
 
+void applySettings(ma_sound &sound, const VoiceSettings &settings) {
+    ma_sound_set_volume(&sound, settings.gain);
+    ma_sound_set_pitch(&sound, settings.pitch);
+    ma_sound_set_looping(&sound, settings.loop);
+    if (settings.spatial) {
+        ma_sound_set_min_distance(&sound, settings.min_distance);
+        ma_sound_set_max_distance(&sound, settings.max_distance);
+        ma_sound_set_position(&sound, settings.position.x, settings.position.y, settings.position.z);
+    }
+}
+
 } // namespace
 
 namespace detail {
 
 struct Voice {
     ma_sound sound{};
+    ma_decoder decoder{};
+    // Memory playback keeps its own copy because the decoder reads from it while the voice lives.
+    std::vector<std::byte> encoded;
+    bool has_decoder = false;
     bool initialized = false;
 
     ~Voice() {
         if (initialized) {
             ma_sound_uninit(&sound);
+        }
+        if (has_decoder) {
+            ma_decoder_uninit(&decoder);
         }
     }
 };
@@ -179,14 +198,49 @@ std::expected<VoiceHandle, AudioError> AudioEngine::play(const std::filesystem::
         return std::unexpected(result == MA_OUT_OF_MEMORY ? AudioError::AllocationFailed : AudioError::BackendFailure);
     }
     voice->initialized = true;
-    ma_sound_set_volume(&voice->sound, settings.gain);
-    ma_sound_set_pitch(&voice->sound, settings.pitch);
-    ma_sound_set_looping(&voice->sound, settings.loop);
-    if (settings.spatial) {
-        ma_sound_set_min_distance(&voice->sound, settings.min_distance);
-        ma_sound_set_max_distance(&voice->sound, settings.max_distance);
-        ma_sound_set_position(&voice->sound, settings.position.x, settings.position.y, settings.position.z);
+    applySettings(voice->sound, settings);
+    auto handle = m_impl->voices.emplace(std::move(voice));
+    if (!handle) {
+        return std::unexpected(AudioError::AllocationFailed);
     }
+    if (ma_sound_start(&(*m_impl->voices.get(*handle))->sound) != MA_SUCCESS) {
+        m_impl->voices.erase(*handle);
+        return std::unexpected(AudioError::BackendFailure);
+    }
+    return *handle;
+}
+
+std::expected<VoiceHandle, AudioError> AudioEngine::playMemory(std::span<const std::byte> encoded,
+                                                               const VoiceSettings &settings) {
+    if (!m_impl || encoded.empty() || !isSettingsValid(settings)) {
+        return std::unexpected(AudioError::InvalidArgument);
+    }
+    auto voice = std::unique_ptr<detail::Voice>(new (std::nothrow) detail::Voice);
+    if (!voice) {
+        return std::unexpected(AudioError::AllocationFailed);
+    }
+    try {
+        voice->encoded.assign(encoded.begin(), encoded.end());
+    } catch (...) {
+        return std::unexpected(AudioError::AllocationFailed);
+    }
+    auto decoder_config = ma_decoder_config_init_default();
+    decoder_config.allocationCallbacks = {&m_impl->allocator, allocateAudio, reallocateAudio, freeAudio};
+    if (ma_decoder_init_memory(voice->encoded.data(), voice->encoded.size(), &decoder_config, &voice->decoder) !=
+        MA_SUCCESS) {
+        return std::unexpected(AudioError::InvalidArgument);
+    }
+    voice->has_decoder = true;
+    ma_uint32 flags = settings.stream ? 0U : static_cast<ma_uint32>(MA_SOUND_FLAG_DECODE);
+    if (!settings.spatial) {
+        flags |= MA_SOUND_FLAG_NO_SPATIALIZATION;
+    }
+    auto *group = m_impl->getGroup(settings.bus);
+    if (ma_sound_init_from_data_source(&m_impl->engine, &voice->decoder, flags, group, &voice->sound) != MA_SUCCESS) {
+        return std::unexpected(AudioError::BackendFailure);
+    }
+    voice->initialized = true;
+    applySettings(voice->sound, settings);
     auto handle = m_impl->voices.emplace(std::move(voice));
     if (!handle) {
         return std::unexpected(AudioError::AllocationFailed);

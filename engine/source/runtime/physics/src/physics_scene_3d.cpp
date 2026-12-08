@@ -19,6 +19,8 @@
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
+#include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
@@ -224,6 +226,49 @@ JPH::RefConst<JPH::Shape> makeCompound(const CompoundConvexCollider &collider) {
     return result.IsValid() ? JPH::RefConst<JPH::Shape>(result.Get().GetPtr()) : JPH::RefConst<JPH::Shape>{};
 }
 
+JPH::RefConst<JPH::Shape> makeMesh(const MeshCollider &collider) {
+    if (collider.vertices.size() < 3 || collider.indices.size() < 3 || collider.indices.size() % 3 != 0) {
+        return {};
+    }
+    JPH::VertexList vertices;
+    vertices.reserve(collider.vertices.size());
+    for (const auto vertex : collider.vertices) {
+        if (!isFinite(vertex)) {
+            return {};
+        }
+        vertices.push_back(JPH::Float3{vertex.x, vertex.y, vertex.z});
+    }
+    JPH::IndexedTriangleList triangles;
+    triangles.reserve(collider.indices.size() / 3);
+    for (std::size_t index = 0; index < collider.indices.size(); index += 3) {
+        const auto first = collider.indices[index];
+        const auto second = collider.indices[index + 1];
+        const auto third = collider.indices[index + 2];
+        if (first >= vertices.size() || second >= vertices.size() || third >= vertices.size()) {
+            return {};
+        }
+        triangles.emplace_back(first, second, third, 0);
+    }
+    JPH::MeshShapeSettings settings(std::move(vertices), std::move(triangles));
+    const auto result = settings.Create();
+    return result.IsValid() ? JPH::RefConst<JPH::Shape>(result.Get().GetPtr()) : JPH::RefConst<JPH::Shape>{};
+}
+
+JPH::RefConst<JPH::Shape> makeHeightField(const HeightFieldCollider &collider) {
+    const auto count = static_cast<std::size_t>(collider.sample_count);
+    if (count < 4 || count % 2 != 0 || collider.heights.size() != count * count || !isPositive(collider.spacing.x) ||
+        !isPositive(collider.spacing.y) ||
+        !std::ranges::all_of(collider.heights, [](float height) { return std::isfinite(height); })) {
+        return {};
+    }
+    const JPH::Vec3 scale{collider.spacing.x, 1.0F, collider.spacing.y};
+    const JPH::Vec3 offset{-collider.spacing.x * static_cast<float>(count - 1) * 0.5F, 0.0F,
+                           -collider.spacing.y * static_cast<float>(count - 1) * 0.5F};
+    JPH::HeightFieldShapeSettings settings(collider.heights.data(), offset, scale, collider.sample_count);
+    const auto result = settings.Create();
+    return result.IsValid() ? JPH::RefConst<JPH::Shape>(result.Get().GetPtr()) : JPH::RefConst<JPH::Shape>{};
+}
+
 JPH::RefConst<JPH::Shape> makeShape(const ColliderShape &shape) {
     return std::visit(
         []<typename Collider>(const Collider &collider) -> JPH::RefConst<JPH::Shape> {
@@ -241,6 +286,10 @@ JPH::RefConst<JPH::Shape> makeShape(const ColliderShape &shape) {
                 return makeHull(collider);
             } else if constexpr (std::is_same_v<Collider, CompoundConvexCollider>) {
                 return makeCompound(collider);
+            } else if constexpr (std::is_same_v<Collider, MeshCollider>) {
+                return makeMesh(collider);
+            } else if constexpr (std::is_same_v<Collider, HeightFieldCollider>) {
+                return makeHeightField(collider);
             } else if (isPositive(collider.half_height) && isPositive(collider.radius)) {
                 if constexpr (std::is_same_v<Collider, CapsuleCollider>) {
                     return new JPH::CapsuleShape(collider.half_height, collider.radius);
@@ -536,8 +585,8 @@ bool PhysicsScene::setTransform(BodyHandle body, math::Vec3 position, math::Quat
                               ? JPH::EActivation::DontActivate
                               : JPH::EActivation::Activate;
     record.interface->SetPositionAndRotation(
-        record.id, toJoltPosition(position), {rotation.x / norm, rotation.y / norm, rotation.z / norm, rotation.w / norm},
-        activate);
+        record.id, toJoltPosition(position),
+        {rotation.x / norm, rotation.y / norm, rotation.z / norm, rotation.w / norm}, activate);
     return true;
 }
 
@@ -657,9 +706,7 @@ std::expected<JointHandle, Error> PhysicsScene::createJoint(const JointDescripto
 
 bool PhysicsScene::destroyJoint(JointHandle joint) { return m_impl && m_impl->joints.erase(joint); }
 
-std::expected<std::span<const ContactEvent>, Error> PhysicsScene::step() {
-    return step(fixed_step);
-}
+std::expected<std::span<const ContactEvent>, Error> PhysicsScene::step() { return step(fixed_step); }
 
 std::expected<std::span<const ContactEvent>, Error> PhysicsScene::step(float time_step) {
     if (!m_impl || !isPositive(time_step) || Jobs::isWorkerThread()) {

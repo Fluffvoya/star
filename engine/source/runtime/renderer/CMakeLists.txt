@@ -1,10 +1,14 @@
 star_add_module(Renderer renderer
     include/renderer/forward_renderer.hpp
+    include/renderer/pixel_perfect_camera.hpp
     include/renderer/render_scene.hpp
+    include/renderer/sprite_atlas.hpp
     include/renderer/sprite_mesh.hpp
     include/renderer/sprite_renderer.hpp
     include/renderer/tile_map.hpp
     src/forward_renderer.cpp
+    src/pixel_perfect_camera.cpp
+    src/sprite_atlas.cpp
     src/sprite_mesh.cpp
     src/sprite_mesh_internal.hpp
     src/sprite_renderer.cpp

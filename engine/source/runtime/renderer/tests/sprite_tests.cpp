@@ -3,8 +3,10 @@
 #include "renderer/sprite_mesh.hpp"
 #include "renderer/tile_map.hpp"
 
+#include <algorithm>
 #include <array>
 #include <limits>
+#include <utility>
 
 namespace {
 
@@ -86,11 +88,11 @@ STAR_TEST(tileMapRebuildsOnlyChangedChunksAndPreservesPartialEdges) {
 }
 
 STAR_TEST(tileMapCreatesChunkMeshesFromAnAuthoredLayer) {
-    star::TilesetAsset tileset{star::Guid::generate(),
-                               32,
-                               16,
-                               {{"Stone", {0, 0, 16, 16}, 0xff8000ffU, true},
-                                {"Grass", {16, 0, 16, 16}, 0xffffffffU, false}}};
+    star::TilesetAsset tileset{
+        star::Guid::generate(),
+        32,
+        16,
+        {{"Stone", {0, 0, 16, 16}, 0xff8000ffU, true}, {"Grass", {16, 0, 16, 16}, 0xffffffffU, false}}};
     star::TilemapAsset asset{"Terrain.tileset", 2, 2, {{"Ground", {0, 0, 1, 1}}, {"Grass", {0, 2, 0, 0}}}};
     auto ground = TileMap::fromAsset(asset, tileset, 0, 7, {2.0F, 3.0F});
     auto grass = TileMap::fromAsset(asset, tileset, 1, 7);
@@ -105,6 +107,71 @@ STAR_TEST(tileMapCreatesChunkMeshesFromAnAuthoredLayer) {
     asset.layers.front().cells.front() = 3;
     STAR_CHECK(!TileMap::fromAsset(asset, tileset, 0, 7));
     STAR_CHECK(!TileMap::fromAsset(asset, tileset, 2, 7));
+}
+
+STAR_TEST(solidTileContoursMergeRunsAndKeepSolidOnTheInside) {
+    star::TilesetAsset tileset{
+        star::Guid::generate(),
+        32,
+        16,
+        {{"Stone", {0, 0, 16, 16}, 0xffffffffU, true}, {"Air", {16, 0, 16, 16}, 0xffffffffU, false}}};
+    // Four columns of ground on the bottom row and a two-cell platform two rows above it.
+    star::TilemapAsset level{"Terrain.tileset",
+                             4,
+                             4,
+                             {{"Ground", {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1}},
+                              {"Platform", {0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0}}}};
+    const auto contours = solidTileContours(level, tileset);
+    STAR_CHECK(contours.has_value());
+    STAR_CHECK(contours->size() == 2);
+
+    struct Box {
+        star::math::Vec2 minimum;
+        star::math::Vec2 maximum;
+    };
+    const auto bounds = [](const std::vector<star::math::Vec2> &contour) {
+        Box box{contour.front(), contour.front()};
+        for (const auto &point : contour) {
+            box.minimum = {std::min(box.minimum.x, point.x), std::min(box.minimum.y, point.y)};
+            box.maximum = {std::max(box.maximum.x, point.x), std::max(box.maximum.y, point.y)};
+        }
+        return box;
+    };
+    // Counter-clockwise winding keeps chain normals pointing away from the solid area.
+    const auto area = [](const std::vector<star::math::Vec2> &contour) {
+        float total = 0.0F;
+        for (std::size_t index = 0; index < contour.size(); ++index) {
+            const auto &current = contour[index];
+            const auto &next = contour[(index + 1) % contour.size()];
+            total += current.x * next.y - next.x * current.y;
+        }
+        return total * 0.5F;
+    };
+
+    const auto *ground = &(*contours)[0];
+    const auto *platform = &(*contours)[1];
+    if (bounds(*ground).minimum.y > bounds(*platform).minimum.y) {
+        std::swap(ground, platform);
+    }
+    STAR_CHECK(ground->size() == 4);
+    STAR_CHECK(platform->size() == 4);
+    STAR_CHECK((bounds(*ground).minimum == star::math::Vec2{0.0F, 0.0F}));
+    STAR_CHECK((bounds(*ground).maximum == star::math::Vec2{4.0F, 1.0F}));
+    STAR_CHECK((bounds(*platform).minimum == star::math::Vec2{1.0F, 2.0F}));
+    STAR_CHECK((bounds(*platform).maximum == star::math::Vec2{3.0F, 3.0F}));
+    STAR_CHECK(area(*ground) > 0.0F && area(*platform) > 0.0F);
+
+    const auto scaled = solidTileContours(level, tileset, {0.5F, 2.0F});
+    STAR_CHECK(scaled);
+    STAR_CHECK((bounds((*scaled)[0]).maximum.y == 6.0F || bounds((*scaled)[1]).maximum.y == 6.0F));
+
+    star::TilemapAsset empty{"Terrain.tileset", 2, 2, {{"Ground", {0, 0, 0, 0}}}};
+    const auto none = solidTileContours(empty, tileset);
+    STAR_CHECK(none && none->empty());
+    STAR_CHECK(!solidTileContours(level, tileset, {0.0F, 1.0F}));
+    auto broken = level;
+    broken.layers.front().cells.pop_back();
+    STAR_CHECK(!solidTileContours(broken, tileset));
 }
 
 } // namespace
