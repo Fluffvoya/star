@@ -8,9 +8,11 @@ struct CullConstants {
 [[vk::push_constant]] ConstantBuffer<CullConstants> cull;
 
 #if defined(STAR_METAL_CULL)
+#include "metal_bindless.h"
+
 struct CullResources {
-    ByteAddressBuffer bounds;
-    RWByteAddressBuffer draws;
+    ByteAddressBuffer bounds[STAR_METAL_BINDLESS_BUFFER_COUNT];
+    RWByteAddressBuffer draws[STAR_METAL_BINDLESS_BUFFER_COUNT];
 };
 
 ParameterBlock<CullResources> metal_cull_resources;
@@ -32,7 +34,7 @@ void cullMain(uint3 id : SV_DispatchThreadID) {
         return;
     }
 #if defined(STAR_METAL_CULL)
-    emitDraw(metal_cull_resources.bounds, metal_cull_resources.draws, id.x);
+    emitDraw(metal_cull_resources.bounds[cull.bounds_index], metal_cull_resources.draws[cull.draw_index], id.x);
 #else
     ByteAddressBuffer bounds = ResourceDescriptorHeap[cull.bounds_index];
     RWByteAddressBuffer draws = ResourceDescriptorHeap[cull.draw_index];

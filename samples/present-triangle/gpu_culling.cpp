@@ -70,7 +70,7 @@ std::expected<GpuCullingPass, rhi::DeviceError> GpuCullingPass::create(rhi::Devi
     if (!layout) {
         return std::unexpected(layout.error());
     }
-    const auto pipeline = device.createComputePipeline({*layout, *shader, "Cull pipeline"});
+    const auto pipeline = device.createComputePipeline({*layout, *shader, "Cull pipeline", {k_workgroup_size, 1, 1}});
     if (!pipeline) {
         return std::unexpected(pipeline.error());
     }

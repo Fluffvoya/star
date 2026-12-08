@@ -3,6 +3,7 @@
 #if defined(STAR_WITH_METAL)
 
 #include "core/core.hpp"
+#include "metal_bindless.h"
 #include "metal_surface.hpp"
 #include "presentation_device.hpp"
 #include "resource_pool.hpp"
@@ -19,12 +20,12 @@
 #include <SDL3/SDL_video.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <new>
 #include <string>
-#include <variant>
 #include <vector>
 
 namespace star::rhi {
@@ -32,6 +33,9 @@ namespace {
 
 const LogCategory k_log_category("RHI.Metal", LogLevel::Info);
 constexpr std::uint32_t k_drawable_count = 3;
+constexpr std::uint32_t k_bindless_capacity = STAR_METAL_BINDLESS_BUFFER_COUNT;
+constexpr NS::UInteger k_constants_slot = 0;
+constexpr NS::UInteger k_bindless_slot = 1;
 
 struct Shader {
     NS::SharedPtr<MTL::Function> function;
@@ -44,6 +48,23 @@ struct Pipeline {
     MTL::CullMode cull;
     TextureFormat format;
 };
+
+struct PipelineLayout {
+    std::uint32_t constants_size = 0;
+    bool bindless = false;
+};
+
+struct ComputePipeline {
+    NS::SharedPtr<MTL::ComputePipelineState> state;
+    PipelineLayout layout;
+    MTL::Size threads_per_group;
+};
+
+struct BufferArguments {
+    std::array<std::uint64_t, k_bindless_capacity> read;
+    std::array<std::uint64_t, k_bindless_capacity> write;
+};
+static_assert(sizeof(BufferArguments) == 2 * k_bindless_capacity * sizeof(std::uint64_t));
 
 struct Swapchain {
     std::unique_ptr<void, decltype(&SDL_Metal_DestroyView)> view{nullptr, SDL_Metal_DestroyView};
@@ -99,6 +120,7 @@ class MetalDevice;
 class MetalCommandList final : public PresentationCommandList {
   public:
     explicit MetalCommandList(MetalDevice &device) noexcept : m_device(device) {}
+    void barrier(std::span<const BufferBarrier> buffers, std::span<const TextureBarrier> textures) noexcept override;
     void beginDebugMarker(std::string_view name) noexcept override;
     void endDebugMarker() noexcept override;
     void beginRenderPass(const RenderPassBeginInfo &description) noexcept override;
@@ -108,15 +130,25 @@ class MetalCommandList final : public PresentationCommandList {
     void bindGraphicsPipeline(GraphicsPipelineHandle handle, std::span<const BindGroupHandle> groups) noexcept override;
     void draw(std::uint32_t vertex_count, std::uint32_t instance_count, std::uint32_t first_vertex,
               std::uint32_t first_instance) noexcept override;
+    void pushConstants(const void *data, std::uint32_t size) noexcept override;
+    std::expected<void, DeviceError> bindComputePipeline(ComputePipelineHandle handle) noexcept override;
+    std::expected<void, DeviceError> dispatch(std::uint32_t x, std::uint32_t y, std::uint32_t z) noexcept override;
+    std::expected<void, DeviceError> drawIndirect(BufferHandle handle, std::uint64_t offset,
+                                                  std::uint32_t count) noexcept override;
     void copyBuffer(BufferHandle source, BufferHandle destination, std::uint64_t size) noexcept override;
 
   private:
     friend class MetalDevice;
     void discard() noexcept;
+    void endComputeEncoding() noexcept;
 
     MetalDevice &m_device;
     NS::SharedPtr<MTL::CommandBuffer> m_commands;
     NS::SharedPtr<MTL::RenderCommandEncoder> m_encoder;
+    NS::SharedPtr<MTL::ComputeCommandEncoder> m_compute_encoder;
+    std::array<BufferHandle, k_bindless_capacity> m_shader_writes{};
+    MTL::Size m_threads_per_group{};
+    std::uint32_t m_constants_size = 0;
     SwapchainHandle m_rendered_chain;
     TextureFormat m_target_format = TextureFormat::Bgra8Unorm;
     std::uint32_t m_target_width = 0;
@@ -139,9 +171,9 @@ class MetalDevice final : public PresentationDevice {
                                                                std::uint64_t offset) override;
     [[nodiscard]] std::expected<void, DeviceError> readBuffer(BufferHandle handle, std::span<std::byte> data,
                                                               std::uint64_t offset) override;
-    [[nodiscard]] std::expected<void, DeviceError> destroy(BufferHandle handle) noexcept override {
-        return erase(m_buffers, handle);
-    }
+    [[nodiscard]] std::expected<void, DeviceError> destroy(BufferHandle handle) noexcept override;
+    [[nodiscard]] std::expected<std::uint32_t, DeviceError>
+    getBufferDescriptorIndex(BufferHandle handle, BufferDescriptorAccess access) const noexcept override;
     [[nodiscard]] bool isAlive(BufferHandle handle) const noexcept override {
         const std::lock_guard lock(m_mutex);
         return m_buffers.contains(handle);
@@ -152,6 +184,8 @@ class MetalDevice final : public PresentationDevice {
     createPipelineLayout(const PipelineLayoutDesc &desc) override;
     [[nodiscard]] std::expected<GraphicsPipelineHandle, DeviceError>
     createGraphicsPipeline(const GraphicsPipelineDesc &desc) override;
+    [[nodiscard]] std::expected<ComputePipelineHandle, DeviceError>
+    createComputePipeline(const ComputePipelineDesc &desc) override;
     [[nodiscard]] std::expected<void, DeviceError> destroy(ShaderModuleHandle handle) noexcept override {
         return erase(m_shaders, handle);
     }
@@ -160,6 +194,9 @@ class MetalDevice final : public PresentationDevice {
     }
     [[nodiscard]] std::expected<void, DeviceError> destroy(GraphicsPipelineHandle handle) noexcept override {
         return erase(m_pipelines, handle);
+    }
+    [[nodiscard]] std::expected<void, DeviceError> destroy(ComputePipelineHandle handle) noexcept override {
+        return erase(m_compute_pipelines, handle);
     }
     [[nodiscard]] std::expected<void, DeviceError> destroy(SwapchainHandle handle) noexcept override;
     [[nodiscard]] bool isAlive(TextureHandle handle) const noexcept override {
@@ -207,12 +244,14 @@ class MetalDevice final : public PresentationDevice {
     mutable std::mutex m_mutex;
     std::uint64_t m_submitted = 0;
     std::vector<NS::SharedPtr<MTL::Heap>> m_heaps;
+    std::array<std::uint64_t, k_bindless_capacity> m_gpu_addresses{};
     ResourcePool<Buffer, BufferHandle> m_buffers;
     ResourcePool<Swapchain, SwapchainHandle> m_swapchains;
     ResourcePool<Backbuffer, TextureHandle> m_backbuffers;
     ResourcePool<Shader, ShaderModuleHandle> m_shaders;
-    ResourcePool<std::monostate, PipelineLayoutHandle> m_layouts;
+    ResourcePool<PipelineLayout, PipelineLayoutHandle> m_layouts;
     ResourcePool<Pipeline, GraphicsPipelineHandle> m_pipelines;
+    ResourcePool<ComputePipeline, ComputePipelineHandle> m_compute_pipelines;
     MetalCommandList m_list{*this};
 };
 
@@ -227,6 +266,9 @@ bool MetalDevice::initialize() noexcept {
     if (!m_queue) {
         return false;
     }
+    m_capabilities.supportsIndirectDraw = true;
+    m_capabilities.supportsBindlessBuffers = m_device->supportsFamily(MTL::GPUFamilyMetal3) &&
+                                             m_device->argumentBuffersSupport() == MTL::ArgumentBuffersTier2;
     const auto descriptor = NS::TransferPtr(MTL::BinaryArchiveDescriptor::alloc()->init());
     NS::Error *error = nullptr;
     m_archive = NS::TransferPtr(m_device->newBinaryArchive(descriptor.get(), &error));
@@ -282,10 +324,41 @@ std::expected<BufferHandle, DeviceError> MetalDevice::createBuffer(const BufferD
             const std::string label(desc.debugName);
             buffer->setLabel(NS::String::string(label.c_str(), NS::UTF8StringEncoding));
         }
-        return m_buffers.emplace(Buffer{std::move(buffer), desc.memory, desc.usage});
+        const auto handle = m_buffers.emplace(Buffer{std::move(buffer), desc.memory, desc.usage});
+        if (handle && m_capabilities.supportsBindlessBuffers && handle->getIndex() < k_bindless_capacity &&
+            desc.memory == MemoryType::GpuOnly && (desc.usage & BufferUsage::Storage) != BufferUsage::None) {
+            m_gpu_addresses[handle->getIndex()] = m_buffers.get(*handle)->native->gpuAddress();
+        }
+        return handle;
     } catch (const std::bad_alloc &) {
         return std::unexpected(DeviceError::OutOfMemory);
     }
+}
+
+std::expected<void, DeviceError> MetalDevice::destroy(BufferHandle handle) noexcept {
+    const std::lock_guard lock(m_mutex);
+    if (m_list.m_commands) {
+        return std::unexpected(DeviceError::InvalidState);
+    }
+    if (!m_buffers.erase(handle)) {
+        return std::unexpected(DeviceError::InvalidHandle);
+    }
+    if (handle.getIndex() < m_gpu_addresses.size()) {
+        m_gpu_addresses[handle.getIndex()] = 0;
+    }
+    return {};
+}
+
+std::expected<std::uint32_t, DeviceError> MetalDevice::getBufferDescriptorIndex(BufferHandle handle,
+                                                                                BufferDescriptorAccess) const noexcept {
+    const std::lock_guard lock(m_mutex);
+    if (!m_buffers.contains(handle)) {
+        return std::unexpected(DeviceError::InvalidHandle);
+    }
+    if (handle.getIndex() >= m_gpu_addresses.size() || m_gpu_addresses[handle.getIndex()] == 0) {
+        return std::unexpected(DeviceError::Unsupported);
+    }
+    return handle.getIndex();
 }
 
 std::expected<void, DeviceError> MetalDevice::writeBuffer(BufferHandle handle, std::span<const std::byte> data,
@@ -340,7 +413,11 @@ std::expected<ShaderModuleHandle, DeviceError> MetalDevice::createShaderModule(c
             return std::unexpected(DeviceError::InvalidDescriptor);
         }
         NS::Error *error = nullptr;
-        const auto library = NS::TransferPtr(m_device->newLibrary(source_string, nullptr, &error));
+        const auto options = NS::TransferPtr(MTL::CompileOptions::alloc()->init());
+        if (desc.stage == ShaderStage::Compute && m_capabilities.supportsBindlessBuffers) {
+            options->setLanguageVersion(MTL::LanguageVersion3_0);
+        }
+        const auto library = NS::TransferPtr(m_device->newLibrary(source_string, options.get(), &error));
         if (!library) {
             reportMetalError(desc.debugName, error);
             return std::unexpected(DeviceError::InvalidDescriptor);
@@ -361,11 +438,14 @@ std::expected<ShaderModuleHandle, DeviceError> MetalDevice::createShaderModule(c
 }
 
 std::expected<PipelineLayoutHandle, DeviceError> MetalDevice::createPipelineLayout(const PipelineLayoutDesc &desc) {
-    if (!desc.bind_groups.empty() || desc.push_constant_size != 0) {
+    if (!desc.bind_groups.empty() || (desc.bindless_buffers && !m_capabilities.supportsBindlessBuffers)) {
         return std::unexpected(DeviceError::Unsupported);
     }
+    if (desc.push_constant_size > 128 || desc.push_constant_size % sizeof(std::uint32_t) != 0) {
+        return std::unexpected(DeviceError::InvalidDescriptor);
+    }
     const std::lock_guard lock(m_mutex);
-    return m_layouts.emplace({});
+    return m_layouts.emplace({desc.push_constant_size, desc.bindless_buffers});
 }
 
 std::expected<GraphicsPipelineHandle, DeviceError>
@@ -379,10 +459,14 @@ MetalDevice::createGraphicsPipeline(const GraphicsPipelineDesc &desc) {
         return std::unexpected(DeviceError::Unsupported);
     }
     const std::lock_guard lock(m_mutex);
+    const auto *layout = m_layouts.get(desc.layout);
     const auto *vertex = m_shaders.get(desc.vertex_shader);
     const auto *fragment = m_shaders.get(desc.fragment_shader);
-    if (!m_layouts.contains(desc.layout) || !vertex || !fragment) {
+    if (!layout || !vertex || !fragment) {
         return std::unexpected(DeviceError::InvalidHandle);
+    }
+    if (layout->bindless || layout->constants_size != 0) {
+        return std::unexpected(DeviceError::Unsupported);
     }
     if (vertex->stage != ShaderStage::Vertex || fragment->stage != ShaderStage::Fragment) {
         return std::unexpected(DeviceError::InvalidDescriptor);
@@ -414,6 +498,45 @@ MetalDevice::createGraphicsPipeline(const GraphicsPipelineDesc &desc) {
     }
     return m_pipelines.emplace(
         Pipeline{std::move(pipeline), toMetalPrimitive(desc.topology), toMetalCull(desc.cull), format});
+}
+
+std::expected<ComputePipelineHandle, DeviceError> MetalDevice::createComputePipeline(const ComputePipelineDesc &desc) {
+    const auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+    const std::lock_guard lock(m_mutex);
+    const auto *layout = m_layouts.get(desc.layout);
+    const auto *shader = m_shaders.get(desc.shader);
+    if (!layout || !shader) {
+        return std::unexpected(DeviceError::InvalidHandle);
+    }
+    if (shader->stage != ShaderStage::Compute ||
+        std::ranges::any_of(desc.threads_per_group, [](std::uint32_t count) { return count == 0 || count > 1024; })) {
+        return std::unexpected(DeviceError::InvalidDescriptor);
+    }
+    const auto threads =
+        MTL::Size::Make(desc.threads_per_group[0], desc.threads_per_group[1], desc.threads_per_group[2]);
+    const auto descriptor = NS::TransferPtr(MTL::ComputePipelineDescriptor::alloc()->init());
+    descriptor->setComputeFunction(shader->function.get());
+    NS::Error *error = nullptr;
+    if (m_archive && m_archive->addComputePipelineFunctions(descriptor.get(), &error)) {
+        descriptor->setBinaryArchives(NS::Array::array(m_archive.get()));
+    }
+    error = nullptr;
+    auto pipeline =
+        NS::TransferPtr(m_device->newComputePipelineState(descriptor.get(), MTL::PipelineOptionNone, nullptr, &error));
+    if (!pipeline && m_archive) {
+        descriptor->setBinaryArchives(nullptr);
+        error = nullptr;
+        pipeline = NS::TransferPtr(
+            m_device->newComputePipelineState(descriptor.get(), MTL::PipelineOptionNone, nullptr, &error));
+    }
+    if (!pipeline) {
+        reportMetalError(desc.debugName, error);
+        return std::unexpected(DeviceError::BackendFailure);
+    }
+    if (threads.width * threads.height * threads.depth > pipeline->maxTotalThreadsPerThreadgroup()) {
+        return std::unexpected(DeviceError::InvalidDescriptor);
+    }
+    return m_compute_pipelines.emplace({std::move(pipeline), *layout, threads});
 }
 
 std::expected<SwapchainHandle, DeviceError> MetalDevice::createSwapchain(const SwapchainDesc &desc) {
@@ -609,6 +732,7 @@ std::expected<SubmitToken, DeviceError> MetalDevice::submit(QueueType queue, std
         m_list.discard();
         return std::unexpected(DeviceError::InvalidState);
     }
+    m_list.endComputeEncoding();
     auto result = complete(*m_list.m_commands.get());
     m_list.discard();
     if (!result) {
@@ -630,6 +754,7 @@ std::expected<void, DeviceError> MetalDevice::waitIdle() noexcept {
 }
 
 void MetalCommandList::discard() noexcept {
+    endComputeEncoding();
     if (m_encoder) {
         m_encoder->endEncoding();
         m_encoder.reset();
@@ -638,6 +763,41 @@ void MetalCommandList::discard() noexcept {
     m_rendered_chain = {};
     m_bound_pipeline = false;
     m_debug_groups = 0;
+    m_shader_writes.fill({});
+}
+
+void MetalCommandList::endComputeEncoding() noexcept {
+    if (m_compute_encoder) {
+        m_compute_encoder->endEncoding();
+        m_compute_encoder.reset();
+    }
+    m_constants_size = 0;
+}
+
+void MetalCommandList::barrier(std::span<const BufferBarrier> buffers,
+                               std::span<const TextureBarrier> textures) noexcept {
+    if (!textures.empty()) {
+        m_error = DeviceError::Unsupported;
+        return;
+    }
+    const std::lock_guard lock(m_device.m_mutex);
+    if (!m_commands || m_encoder) {
+        m_error = DeviceError::InvalidState;
+        return;
+    }
+    if (!buffers.empty()) {
+        endComputeEncoding();
+    }
+    for (const auto &barrier : buffers) {
+        if (!m_device.m_buffers.contains(barrier.buffer)) {
+            m_error = DeviceError::InvalidHandle;
+            return;
+        }
+        const auto index = barrier.buffer.getIndex();
+        if (index < m_shader_writes.size()) {
+            m_shader_writes[index] = barrier.after == BufferState::ShaderWrite ? barrier.buffer : BufferHandle{};
+        }
+    }
 }
 
 void MetalCommandList::beginDebugMarker(std::string_view name) noexcept {
@@ -673,6 +833,7 @@ void MetalCommandList::beginRenderPass(const RenderPassBeginInfo &desc) noexcept
         m_error = DeviceError::InvalidState;
         return;
     }
+    endComputeEncoding();
     const auto *image = m_device.m_backbuffers.get(desc.color_target);
     if (!image) {
         m_error = DeviceError::InvalidHandle;
@@ -753,6 +914,93 @@ void MetalCommandList::draw(std::uint32_t vertex_count, std::uint32_t instance_c
     m_encoder->drawPrimitives(m_topology, first_vertex, vertex_count, instance_count, first_instance);
 }
 
+void MetalCommandList::pushConstants(const void *data, std::uint32_t size) noexcept {
+    if (size == 0) {
+        return;
+    }
+    if (!m_compute_encoder || !data || size > m_constants_size || size % sizeof(std::uint32_t) != 0) {
+        m_error = DeviceError::InvalidState;
+        return;
+    }
+    m_compute_encoder->setBytes(data, size, k_constants_slot);
+}
+
+std::expected<void, DeviceError> MetalCommandList::bindComputePipeline(ComputePipelineHandle handle) noexcept {
+    const auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+    const std::lock_guard lock(m_device.m_mutex);
+    if (!m_commands || m_encoder) {
+        return std::unexpected(DeviceError::InvalidState);
+    }
+    const auto *pipeline = m_device.m_compute_pipelines.get(handle);
+    if (!pipeline) {
+        return std::unexpected(DeviceError::InvalidHandle);
+    }
+    endComputeEncoding();
+    m_compute_encoder = NS::RetainPtr(m_commands->computeCommandEncoder());
+    if (!m_compute_encoder) {
+        return std::unexpected(DeviceError::BackendFailure);
+    }
+    m_compute_encoder->setComputePipelineState(pipeline->state.get());
+    m_threads_per_group = pipeline->threads_per_group;
+    m_constants_size = pipeline->layout.constants_size;
+    if (pipeline->layout.bindless) {
+        const BufferArguments resources{m_device.m_gpu_addresses, m_device.m_gpu_addresses};
+        const auto argument_buffer = NS::TransferPtr(
+            m_device.m_device->newBuffer(&resources, sizeof(resources), MTL::ResourceStorageModeShared));
+        if (!argument_buffer) {
+            endComputeEncoding();
+            return std::unexpected(DeviceError::OutOfMemory);
+        }
+        m_compute_encoder->setBuffer(argument_buffer.get(), 0, k_bindless_slot);
+        for (const auto &heap : m_device.m_heaps) {
+            m_compute_encoder->useHeap(heap.get());
+        }
+        constexpr auto usage = static_cast<MTL::ResourceUsage>(MTL::ResourceUsageRead | MTL::ResourceUsageWrite);
+        for (const auto writable : m_shader_writes) {
+            if (const auto *buffer = m_device.m_buffers.get(writable)) {
+                m_compute_encoder->useResource(buffer->native.get(), usage);
+            }
+        }
+    }
+    return {};
+}
+
+std::expected<void, DeviceError> MetalCommandList::dispatch(std::uint32_t x, std::uint32_t y,
+                                                            std::uint32_t z) noexcept {
+    if (!m_compute_encoder) {
+        return std::unexpected(DeviceError::InvalidState);
+    }
+    if (x == 0 || y == 0 || z == 0) {
+        return std::unexpected(DeviceError::InvalidDescriptor);
+    }
+    m_compute_encoder->dispatchThreadgroups(MTL::Size::Make(x, y, z), m_threads_per_group);
+    return {};
+}
+
+std::expected<void, DeviceError> MetalCommandList::drawIndirect(BufferHandle handle, std::uint64_t offset,
+                                                                std::uint32_t count) noexcept {
+    const std::lock_guard lock(m_device.m_mutex);
+    if (!m_encoder || !m_bound_pipeline) {
+        return std::unexpected(DeviceError::InvalidState);
+    }
+    const auto *buffer = m_device.m_buffers.get(handle);
+    if (!buffer) {
+        return std::unexpected(DeviceError::InvalidHandle);
+    }
+    static_assert(sizeof(DrawIndirectArguments) == sizeof(MTL::DrawPrimitivesIndirectArguments));
+    constexpr std::uint64_t stride = sizeof(DrawIndirectArguments);
+    const auto size = buffer->native->length();
+    if (count == 0 || offset % sizeof(std::uint32_t) != 0 || offset > size || count * stride > size - offset ||
+        (buffer->usage & BufferUsage::Indirect) == BufferUsage::None) {
+        return std::unexpected(DeviceError::InvalidDescriptor);
+    }
+    for (std::uint32_t command = 0; command < count; ++command) {
+        m_encoder->drawPrimitives(m_topology, buffer->native.get(),
+                                  static_cast<NS::UInteger>(offset + command * stride));
+    }
+    return {};
+}
+
 void MetalCommandList::copyBuffer(BufferHandle source, BufferHandle destination, std::uint64_t size) noexcept {
     const auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
     const std::lock_guard lock(m_device.m_mutex);
@@ -760,6 +1008,7 @@ void MetalCommandList::copyBuffer(BufferHandle source, BufferHandle destination,
         m_error = DeviceError::InvalidState;
         return;
     }
+    endComputeEncoding();
     const auto *from = m_device.m_buffers.get(source);
     const auto *to = m_device.m_buffers.get(destination);
     if (!from || !to) {

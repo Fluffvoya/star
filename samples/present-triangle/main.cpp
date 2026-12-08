@@ -146,10 +146,6 @@ int main(int argc, char **argv) {
         backend = Backend::D3D12;
     }
     const auto backend_name = backendName(backend);
-    if (modern && backend == Backend::Metal) {
-        star::log::error(k_log_category, "The Metal Modern triangle path is unavailable");
-        return 2;
-    }
 
     auto platform = star::PlatformContext::initialize();
     if (!platform) {
@@ -240,6 +236,9 @@ int main(int argc, char **argv) {
                 .spirv = words,
                 .debugName = "Cull compute shader",
                 .dxil = backend == Backend::D3D12 ? std::as_bytes(std::span(bytecode)) : std::span<const std::byte>{},
+                .msl =
+                    backend == Backend::Metal ? std::string_view(bytecode.data(), bytecode.size()) : std::string_view{},
+                .entry_point = "cullMain",
             });
         if (!pass) {
             star::log::error(k_log_category, "Initialize GPU culling failed ({})", static_cast<int>(pass.error()));
