@@ -15,7 +15,10 @@
   "features": {
     "game-ui": {
       "description": "Retained-mode game UI and Flexbox layout",
-      "dependencies": ["yoga"]
+      "dependencies": [
+        "yoga", "freetype", { "name": "harfbuzz", "features": ["freetype"] },
+        { "name": "msdfgen", "default-features": false }
+      ]
     },
     "skeletal-animation": {
       "description": "Runtime ozz skeletal animation and offline builders",
