@@ -206,8 +206,8 @@ if(STAR_TEST_VULKAN)
         FAIL_REGULAR_EXPRESSION "[[]error[]] Vulkan:;Validation Error:")
 
     if(TARGET StarPresentTriangle)
-        add_test(NAME vulkan-present-triangle COMMAND StarPresentTriangle --frames=3)
-        add_test(NAME vulkan-modern-triangle COMMAND StarPresentTriangle --modern --frames=12)
+        add_test(NAME vulkan-present-triangle COMMAND StarPresentTriangle --vulkan --frames=3)
+        add_test(NAME vulkan-modern-triangle COMMAND StarPresentTriangle --vulkan --modern --frames=12)
         set_tests_properties(vulkan-present-triangle PROPERTIES
             LABELS "vulkan"
             SKIP_RETURN_CODE 77
