@@ -2,6 +2,7 @@ find_package(SDL3 3.2 REQUIRED CONFIG)
 
 star_add_module(RHI rhi
     include/rhi/rhi.hpp
+    include/rhi/d3d12.hpp
     include/rhi/render_graph.hpp
     include/rhi/shader_compiler.hpp
     include/rhi/vulkan.hpp
@@ -9,6 +10,7 @@ star_add_module(RHI rhi
     src/render_graph.cpp
     src/shader_compiler.cpp
     src/device_selection.cpp
+    src/d3d12_device.cpp
     src/vulkan_device.cpp
     src/vulkan_probe.cpp
 )
@@ -30,29 +32,36 @@ if(STAR_BUILD_D3D12)
     target_include_directories(StarD3D12Runtime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(StarD3D12Runtime PUBLIC Microsoft::DirectX-Headers GPUOpen::D3D12MemoryAllocator
         PRIVATE Microsoft::DirectX-Guids d3d12 dxgi)
+    target_link_libraries(StarRHI PRIVATE StarD3D12Runtime Microsoft::DirectX-Guids d3d12)
+    target_compile_definitions(StarRHI PRIVATE STAR_WITH_D3D12=1)
 
-    function(star_deploy_d3d12 target)
-        add_custom_command(TARGET "${target}" POST_BUILD
-            COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:${target}>/D3D12"
+    set(d3d12_output_dir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+    if(is_multi_config)
+        string(APPEND d3d12_output_dir "/$<CONFIG>")
+    endif()
+    add_custom_command(TARGET StarRHI POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${d3d12_output_dir}/D3D12"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:Microsoft::DirectX12-Core>"
+            "$<TARGET_FILE:Microsoft::DirectX12-Layers>"
+            "${d3d12_output_dir}/D3D12"
+        VERBATIM)
+    get_target_property(d3d12ma_type GPUOpen::D3D12MemoryAllocator TYPE)
+    if(d3d12ma_type STREQUAL "SHARED_LIBRARY")
+        add_custom_command(TARGET StarRHI POST_BUILD
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                "$<TARGET_FILE:Microsoft::DirectX12-Core>"
-                "$<TARGET_FILE:Microsoft::DirectX12-Layers>"
-                "$<TARGET_FILE_DIR:${target}>/D3D12"
+                "$<TARGET_FILE:GPUOpen::D3D12MemoryAllocator>" "${d3d12_output_dir}"
             VERBATIM)
-        get_target_property(d3d12ma_type GPUOpen::D3D12MemoryAllocator TYPE)
-        if(d3d12ma_type STREQUAL "SHARED_LIBRARY")
-            add_custom_command(TARGET "${target}" POST_BUILD
-                COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                    "$<TARGET_FILE:GPUOpen::D3D12MemoryAllocator>" "$<TARGET_FILE_DIR:${target}>"
-                VERBATIM)
-        endif()
-    endfunction()
+    endif()
 
     if(STAR_BUILD_TESTS AND BUILD_TESTING)
-        add_executable(StarD3D12DeviceSmoke EXCLUDE_FROM_ALL tests/d3d12_device_smoke.cpp)
+        add_executable(StarD3D12DeviceSmoke tests/d3d12_device_smoke.cpp)
+        if(NOT STAR_TEST_D3D12)
+            set_target_properties(StarD3D12DeviceSmoke PROPERTIES EXCLUDE_FROM_ALL YES)
+        endif()
         target_link_libraries(StarD3D12DeviceSmoke PRIVATE StarD3D12Runtime Microsoft::DirectX-Guids)
         set_target_properties(StarD3D12DeviceSmoke PROPERTIES OUTPUT_NAME star-d3d12-device-smoke)
-        star_deploy_d3d12(StarD3D12DeviceSmoke)
+        add_dependencies(StarD3D12DeviceSmoke StarRHI)
     endif()
 endif()
 

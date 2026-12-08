@@ -7,7 +7,7 @@
 | --- | --- | --- |
 | 01 | [Slang 多目标构建](01-slang-targets.md) | Windows 验证 DXIL、MSL 和 SPIR-V 产物，并运行 Vulkan 三角形 |
 | 02 | [Windows D3D12 设备初始化](02-d3d12-device.md) | Windows 实机通过 Agility 加载和 GPU 复制回读 |
-| 03 | Windows D3D12 RHI 与三角形呈现 | 待实现和实机验证 |
+| 03 | [Windows D3D12 RHI 三角形呈现](03-d3d12-presentation.md) | Windows 实机通过 D3D12 与 Vulkan 呈现 |
 | 04 | macOS arm64 Metal 后端与三角形呈现 | 待实现，macOS 实机验收暂缓 |
 | 05 | Modern 层级的 bindless 与 GPU 驱动剔除 | 待实现和实机验证 |
 | 06 | 示例功能对照 | Windows 待验收，Linux 和 macOS 实机验收暂缓 |

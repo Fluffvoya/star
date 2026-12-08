@@ -3,6 +3,7 @@
 #include "rhi/rhi.hpp"
 
 #include <limits>
+#include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -34,12 +35,12 @@ template <typename T, typename HandleType> class ResourcePool final {
 
     [[nodiscard]] T *get(HandleType handle) noexcept {
         Slot *slot = getSlot(handle);
-        return slot != nullptr && slot->value ? &*slot->value : nullptr;
+        return slot != nullptr && slot->value ? std::addressof(*slot->value) : nullptr;
     }
 
     [[nodiscard]] const T *get(HandleType handle) const noexcept {
         const Slot *slot = getSlot(handle);
-        return slot != nullptr && slot->value ? &*slot->value : nullptr;
+        return slot != nullptr && slot->value ? std::addressof(*slot->value) : nullptr;
     }
 
     void reclaimMarked() noexcept {

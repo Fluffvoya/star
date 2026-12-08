@@ -1,5 +1,6 @@
 #include "core/core.hpp"
 #include "platform/platform.hpp"
+#include "rhi/d3d12.hpp"
 #include "rhi/rhi.hpp"
 #include "rhi/vulkan.hpp"
 
@@ -43,18 +44,37 @@ const star::LogCategory k_log_category("PresentTriangle", star::LogLevel::Info);
     return 0;
 }
 
-[[nodiscard]] std::vector<std::uint32_t> load_spirv(const std::filesystem::path &path) {
+[[nodiscard]] std::vector<char> loadShaderBytes(const std::filesystem::path &path) {
     std::ifstream file(path, std::ios::binary);
     if (!file) {
         return {};
     }
-    const std::vector<char> bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+
+[[nodiscard]] std::vector<std::uint32_t> spirvWords(std::span<const char> bytes) {
     if (bytes.empty() || bytes.size() % sizeof(std::uint32_t) != 0) {
         return {};
     }
-    std::vector<std::uint32_t> spirv(bytes.size() / sizeof(std::uint32_t));
-    std::memcpy(spirv.data(), bytes.data(), bytes.size());
-    return spirv;
+    std::vector<std::uint32_t> words(bytes.size() / sizeof(std::uint32_t));
+    std::memcpy(words.data(), bytes.data(), bytes.size());
+    return words;
+}
+
+[[nodiscard]] std::expected<star::rhi::ShaderModuleHandle, star::rhi::DeviceError>
+createShader(star::rhi::Device &device, const std::filesystem::path &path, star::rhi::ShaderStage stage, bool d3d12,
+             std::string_view name) {
+    const auto bytes = loadShaderBytes(path);
+    if (bytes.empty()) {
+        return std::unexpected(star::rhi::DeviceError::InvalidDescriptor);
+    }
+    const auto words = d3d12 ? std::vector<std::uint32_t>{} : spirvWords(bytes);
+    return device.createShaderModule({
+        .stage = stage,
+        .spirv = words,
+        .debugName = name,
+        .dxil = d3d12 ? std::as_bytes(std::span(bytes)) : std::span<const std::byte>{},
+    });
 }
 
 } // namespace
@@ -62,6 +82,9 @@ const star::LogCategory k_log_category("PresentTriangle", star::LogLevel::Info);
 int main(int argc, char **argv) {
     const std::uint64_t frame_limit = parse_frame_limit(argc, argv);
     const std::filesystem::path executable_dir = std::filesystem::path(argv[0]).parent_path();
+    const bool d3d12 = has_flag(argc, argv, "--d3d12");
+    const bool gpu_validation = has_flag(argc, argv, "--gpu-validation");
+    const std::string_view backend = d3d12 ? "D3D12" : "Vulkan";
 
     auto platform = star::PlatformContext::initialize();
     if (!platform) {
@@ -72,7 +95,7 @@ int main(int argc, char **argv) {
         .title = "Star Present Triangle",
         .width = 1280,
         .height = 720,
-        .vulkan = true,
+        .vulkan = !d3d12,
     });
     if (!window) {
         star::log::warning(k_log_category, "Window creation failed: {}", window.error().message);
@@ -82,16 +105,22 @@ int main(int argc, char **argv) {
     star::rhi::DeviceCreateInfo create_info{};
     create_info.enableValidation = has_flag(argc, argv, "--validation");
     create_info.native_window = (*window)->getNativeHandle();
-    auto device_result = star::rhi::createVulkanDevice(create_info);
+    auto device_result =
+        d3d12 ? star::rhi::createD3D12Device(create_info, gpu_validation) : star::rhi::createVulkanDevice(create_info);
     if (!device_result) {
-        star::log::warning(k_log_category, "Vulkan device unavailable ({})", static_cast<int>(device_result.error()));
+        star::log::warning(k_log_category, "{} device unavailable ({})", backend,
+                           static_cast<int>(device_result.error()));
         return device_result.error() == star::rhi::DeviceError::BackendUnavailable ? 77 : 1;
     }
     std::unique_ptr<star::rhi::Device> device = std::move(*device_result);
-    star::log::info(k_log_category, "Presentation device ready: {}", device->getCapabilities().supportsPresentation);
+    star::log::info(k_log_category, "{} presentation on {}", backend, device->getDeviceName());
 
-    auto swapchain_result = device->createSwapchain(star::rhi::SwapchainDesc{
-        .width = 1280, .height = 720, .vsync = true, .debugName = "Present Triangle Swapchain"});
+    const auto [pixel_width, pixel_height] = (*window)->getPixelSize();
+    auto swapchain_result =
+        device->createSwapchain(star::rhi::SwapchainDesc{.width = static_cast<std::uint32_t>(pixel_width),
+                                                         .height = static_cast<std::uint32_t>(pixel_height),
+                                                         .vsync = true,
+                                                         .debugName = "Present Triangle Swapchain"});
     if (!swapchain_result) {
         star::log::error(k_log_category, "Swapchain creation failed ({})", static_cast<int>(swapchain_result.error()));
         return 1;
@@ -103,24 +132,14 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    const std::vector<std::uint32_t> vertex_spirv = load_spirv(executable_dir / "triangle-vertex.spv");
-    const std::vector<std::uint32_t> fragment_spirv = load_spirv(executable_dir / "triangle-fragment.spv");
-    if (vertex_spirv.empty() || fragment_spirv.empty()) {
-        star::log::error(k_log_category, "Missing compiled shaders next to the executable");
-        return 1;
-    }
-    auto vertex_shader = device->createShaderModule(star::rhi::ShaderModuleDesc{
-        .stage = star::rhi::ShaderStage::Vertex,
-        .spirv = vertex_spirv,
-        .debugName = "Triangle Vertex",
-    });
-    auto fragment_shader = device->createShaderModule(star::rhi::ShaderModuleDesc{
-        .stage = star::rhi::ShaderStage::Fragment,
-        .spirv = fragment_spirv,
-        .debugName = "Triangle Fragment",
-    });
+    const auto vertex_shader =
+        createShader(*device, executable_dir / (d3d12 ? "triangle-vertex.dxil" : "triangle-vertex.spv"),
+                     star::rhi::ShaderStage::Vertex, d3d12, "Triangle Vertex");
+    const auto fragment_shader =
+        createShader(*device, executable_dir / (d3d12 ? "triangle-fragment.dxil" : "triangle-fragment.spv"),
+                     star::rhi::ShaderStage::Fragment, d3d12, "Triangle Fragment");
     if (!vertex_shader || !fragment_shader) {
-        star::log::error(k_log_category, "Shader module creation failed");
+        star::log::error(k_log_category, "{} shader module creation failed", backend);
         return 1;
     }
     auto layout_result = device->createPipelineLayout(star::rhi::PipelineLayoutDesc{
@@ -148,10 +167,12 @@ int main(int argc, char **argv) {
     }
 
     const auto recreate_swapchain = [&]() {
-        const std::int32_t width = (*window)->getWidth();
-        const std::int32_t height = (*window)->getHeight();
-        const auto resized = device->resizeSwapchain(swapchain, static_cast<std::uint32_t>(width > 0 ? width : 1280),
-                                                     static_cast<std::uint32_t>(height > 0 ? height : 720));
+        const auto [width, height] = (*window)->getPixelSize();
+        if (width <= 0 || height <= 0) {
+            return true;
+        }
+        const auto resized =
+            device->resizeSwapchain(swapchain, static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height));
         if (!resized) {
             star::log::error(k_log_category, "Swapchain resize failed ({})", static_cast<int>(resized.error()));
         }
@@ -172,6 +193,7 @@ int main(int argc, char **argv) {
         if (!image_result) {
             if (image_result.error() == star::rhi::DeviceError::Outdated) {
                 if (!recreate_swapchain()) {
+                    running = false;
                     break;
                 }
                 device->endFrame();
@@ -214,13 +236,14 @@ int main(int argc, char **argv) {
         }
         auto presented = device->present(swapchain);
         if (!presented && presented.error() == star::rhi::DeviceError::Outdated) {
-            recreate_swapchain();
+            running = recreate_swapchain();
         } else if (!presented) {
             star::log::error(k_log_category, "Present failed ({})", static_cast<int>(presented.error()));
             running = false;
+        } else {
+            ++rendered;
         }
         device->endFrame();
-        ++rendered;
     }
 
     if (const auto idle = device->waitIdle(); !idle) {
