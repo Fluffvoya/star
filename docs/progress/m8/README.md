@@ -7,3 +7,4 @@
 | 01 | [精灵动画资产与播放](01-sprite-animation.md) | Windows x64 MinGW 通过模块测试及 Vulkan 样例启动 |
 | 02 | [骨骼归档与 Ozz 采样](02-skeletal-runtime.md) | Windows x64 MinGW 通过烘焙、采样与混合测试 |
 | 03 | [动画图、事件、根位移与双骨 IK](03-animation-graph.md) | Windows x64 MinGW 通过动画行为及平台样例测试 |
+| 04 | [游戏 UI 元素树、布局与输入](04-ui-layout.md) | Windows x64 MinGW 通过布局、样式和输入测试 |
