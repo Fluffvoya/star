@@ -15,6 +15,47 @@ star_add_module(RHI rhi
 
 target_link_libraries(StarRHI PUBLIC Star::Core PRIVATE SDL3::SDL3)
 
+if(STAR_BUILD_D3D12)
+    if(MINGW)
+        find_library(D3D12_LIB NAMES d3d12 HINTS ${CMAKE_CXX_IMPLICIT_LINK_DIRECTORIES} REQUIRED)
+    endif()
+    find_package(directx-headers CONFIG REQUIRED)
+    find_package(directx12-agility CONFIG REQUIRED)
+    find_package(D3D12MemoryAllocator CONFIG REQUIRED)
+    set_target_properties(Microsoft::DirectX12-Core Microsoft::DirectX12-Layers GPUOpen::D3D12MemoryAllocator
+        PROPERTIES MAP_IMPORTED_CONFIG_DEVELOPMENT Release MAP_IMPORTED_CONFIG_PROFILE Release
+                   MAP_IMPORTED_CONFIG_SHIPPING Release)
+
+    add_library(StarD3D12Runtime STATIC src/d3d12_runtime.cpp)
+    target_include_directories(StarD3D12Runtime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(StarD3D12Runtime PUBLIC Microsoft::DirectX-Headers GPUOpen::D3D12MemoryAllocator
+        PRIVATE Microsoft::DirectX-Guids d3d12 dxgi)
+
+    function(star_deploy_d3d12 target)
+        add_custom_command(TARGET "${target}" POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:${target}>/D3D12"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "$<TARGET_FILE:Microsoft::DirectX12-Core>"
+                "$<TARGET_FILE:Microsoft::DirectX12-Layers>"
+                "$<TARGET_FILE_DIR:${target}>/D3D12"
+            VERBATIM)
+        get_target_property(d3d12ma_type GPUOpen::D3D12MemoryAllocator TYPE)
+        if(d3d12ma_type STREQUAL "SHARED_LIBRARY")
+            add_custom_command(TARGET "${target}" POST_BUILD
+                COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                    "$<TARGET_FILE:GPUOpen::D3D12MemoryAllocator>" "$<TARGET_FILE_DIR:${target}>"
+                VERBATIM)
+        endif()
+    endfunction()
+
+    if(STAR_BUILD_TESTS AND BUILD_TESTING)
+        add_executable(StarD3D12DeviceSmoke EXCLUDE_FROM_ALL tests/d3d12_device_smoke.cpp)
+        target_link_libraries(StarD3D12DeviceSmoke PRIVATE StarD3D12Runtime Microsoft::DirectX-Guids)
+        set_target_properties(StarD3D12DeviceSmoke PROPERTIES OUTPUT_NAME star-d3d12-device-smoke)
+        star_deploy_d3d12(StarD3D12DeviceSmoke)
+    endif()
+endif()
+
 if(WIN32 OR (UNIX AND NOT APPLE))
     find_package(VulkanHeaders 1.3 QUIET CONFIG)
     # volk's CMake package version is the Vulkan header revision.

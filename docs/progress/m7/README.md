@@ -6,10 +6,11 @@
 | 阶段 | 交付 | 状态 |
 | --- | --- | --- |
 | 01 | [Slang 多目标构建](01-slang-targets.md) | Windows 验证 DXIL、MSL 和 SPIR-V 产物，并运行 Vulkan 三角形 |
-| 02 | Windows D3D12 后端与三角形呈现 | 待实现和实机验证 |
-| 03 | macOS arm64 Metal 后端与三角形呈现 | 待实现和实机验证 |
-| 04 | Modern 层级的 bindless 与 GPU 驱动剔除 | 待实现和实机验证 |
-| 05 | 三后端示例功能对照 | 待验收 |
+| 02 | [Windows D3D12 设备初始化](02-d3d12-device.md) | Windows 实机通过 Agility 加载和 GPU 复制回读 |
+| 03 | Windows D3D12 RHI 与三角形呈现 | 待实现和实机验证 |
+| 04 | macOS arm64 Metal 后端与三角形呈现 | 待实现，macOS 实机验收暂缓 |
+| 05 | Modern 层级的 bindless 与 GPU 驱动剔除 | 待实现和实机验证 |
+| 06 | 示例功能对照 | Windows 待验收，Linux 和 macOS 实机验收暂缓 |
 
 M5 已将图形管线、采样器、绑定组、纹理视图和交换链接入 RHI。
 前向渲染仍使用 Vulkan 专用实现。将前向示例迁移到统一 RHI 时，需要补齐该路径所需的计算、资源状态和同步能力。

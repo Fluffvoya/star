@@ -24,10 +24,20 @@
     "convex-decomposition": {
       "description": "Editor-side CoACD convex decomposition",
       "dependencies": ["coacd"]
+    },
+    "d3d12": {
+      "description": "Windows D3D12 Agility and memory allocation",
+      "dependencies": [
+        { "name": "directx12-agility", "platform": "windows" },
+        { "name": "d3d12-memory-allocator", "platform": "windows" }
+      ]
     }
   },
   "overrides": [
     { "name": "box2d", "version": "3.1.1" },
+    { "name": "d3d12-memory-allocator", "version": "3.2.0" },
+    { "name": "directx-headers", "version": "1.619.5" },
+    { "name": "directx12-agility", "version": "1.619.5" },
     { "name": "joltphysics", "version": "5.2.0#1" },
     { "name": "volk", "version": "1.4.363.0" },
     { "name": "vulkan-headers", "version": "1.4.363.0" }
