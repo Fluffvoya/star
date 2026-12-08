@@ -85,4 +85,32 @@ STAR_TEST(skeletalAnimationRejectsCorruptionAndWrongSkeleton) {
     STAR_CHECK(!result && result.error() == SkeletalError::IncompatibleSkeleton);
 }
 
+STAR_TEST(skeletalAnimationExtractsRootTranslationAcrossLoops) {
+    const auto source = slide();
+    const auto cooked = cookSkeletalAnimation(rig, std::span(&source, 1));
+    STAR_CHECK(cooked);
+    const auto skeleton = Skeleton::load(cooked->skeleton);
+    const auto clip = AnimationClip::load(cooked->clips.front());
+    STAR_CHECK(skeleton && clip);
+    SkeletalPlayer player(*skeleton);
+    const auto delta = player.rootTranslation(*clip, 0, 1.5, 4.5, true);
+    STAR_CHECK(delta && near(delta->x, 6.0F));
+    const auto once = player.rootTranslation(*clip, 0, 1.5, 4.5, false);
+    STAR_CHECK(once && near(once->x, 1.0F));
+}
+
+STAR_TEST(skeletalAnimationSolvesDirectTwoBoneChain) {
+    const auto cooked = cookSkeletalAnimation(rig, {});
+    STAR_CHECK(cooked);
+    const auto skeleton = Skeleton::load(cooked->skeleton);
+    STAR_CHECK(skeleton);
+    SkeletalPlayer player(*skeleton);
+    const TwoBoneConstraint constraint{0, 1, 2, {1.0F, 0.5F, 0.0F}, {0.0F, 1.0F, 0.0F}};
+    const auto pose = player.sample({}, std::span(&constraint, 1));
+    STAR_CHECK(pose && near((*pose)[2].columns[3].x, 1.0F) && near((*pose)[2].columns[3].y, 0.5F));
+    auto invalid = constraint;
+    invalid.end = 3;
+    STAR_CHECK(!player.sample({}, std::span(&invalid, 1)));
+}
+
 } // namespace

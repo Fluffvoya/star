@@ -50,6 +50,16 @@ struct SkeletalLayer {
     std::span<const float> joint_weights;
 };
 
+struct TwoBoneConstraint {
+    std::uint16_t start = 0;
+    std::uint16_t middle = 0;
+    std::uint16_t end = 0;
+    math::Vec3 target;
+    math::Vec3 pole{0.0F, 1.0F, 0.0F};
+    math::Vec3 middle_axis{0.0F, 0.0F, 1.0F};
+    float weight = 1.0F;
+};
+
 class STAR_ANIMATION_API SkeletalPlayer {
   public:
     explicit SkeletalPlayer(const Skeleton &skeleton);
@@ -60,7 +70,12 @@ class STAR_ANIMATION_API SkeletalPlayer {
     // A player owns its scratch buffers and is used by one sampling job at a time.
     // The returned model-space pose remains valid until the next call to sample.
     [[nodiscard]] std::expected<std::span<const math::Mat4>, SkeletalError>
-    sample(std::span<const SkeletalLayer> layers);
+    sample(std::span<const SkeletalLayer> layers, std::span<const TwoBoneConstraint> constraints = {});
+
+    // Model-space translation of a root joint over a playback interval, including loop displacement.
+    // Sampling invalidates the previous pose view.
+    [[nodiscard]] std::expected<math::Vec3, SkeletalError> rootTranslation(const AnimationClip &clip, std::size_t joint,
+                                                                           double previous, double current, bool loop);
 
   private:
     struct State;
