@@ -113,7 +113,9 @@ STAR_TEST(sceneBuildsSpritesFromAtlasRegionsAndPersistsTheRenderer) {
     auto &scene = **created;
     const auto hero = scene.createObject("Hero");
     const auto coin = scene.createObject("Coin");
-    STAR_CHECK(hero && coin);
+    const auto direct = scene.createObject("Direct UV");
+    const auto inactive = scene.createObject("Inactive atlas sprite");
+    STAR_CHECK(hero && coin && direct && inactive);
     scene.findComponent<Transform>(*hero)->position = {2.0F, 1.0F, 0.0F};
     scene.findComponent<Transform>(*coin)->position = {-1.0F, 4.0F, 0.0F};
     const SpriteRenderer2D hero_renderer{.atlas = atlas_guid,
@@ -123,9 +125,14 @@ STAR_TEST(sceneBuildsSpritesFromAtlasRegionsAndPersistsTheRenderer) {
                                          .layer = 2,
                                          .order = 1};
     const SpriteRenderer2D coin_renderer{.atlas = atlas_guid, .region = "coin", .pixels_per_unit = 16.0F, .layer = 1};
+    const SpriteRenderer2D direct_renderer{.atlas = Guid::generate(), .region = {}};
+    const SpriteRenderer2D inactive_renderer{.atlas = Guid::generate(), .region = "missing"};
     STAR_CHECK(scene.queueAddComponent(*hero, componentTypeId<SpriteRenderer2D>(), &hero_renderer));
     STAR_CHECK(scene.queueAddComponent(*coin, componentTypeId<SpriteRenderer2D>(), &coin_renderer));
+    STAR_CHECK(scene.queueAddComponent(*direct, componentTypeId<SpriteRenderer2D>(), &direct_renderer));
+    STAR_CHECK(scene.queueAddComponent(*inactive, componentTypeId<SpriteRenderer2D>(), &inactive_renderer));
     STAR_CHECK(scene.commitCommands());
+    scene.findObject(*inactive)->setActive(false);
 
     const auto saved = saveSceneYaml(scene);
     STAR_CHECK(saved);
@@ -138,6 +145,9 @@ STAR_TEST(sceneBuildsSpritesFromAtlasRegionsAndPersistsTheRenderer) {
 
     STAR_CHECK(world.beginPlay());
     STAR_CHECK(world.tick(0.0F));
+    const auto direct_sprites = buildSpriteScene(scene);
+    STAR_CHECK(direct_sprites && direct_sprites->sprites.size() == 1);
+    STAR_CHECK(direct_sprites->sprites.front().atlas == direct_renderer.atlas);
     const std::array<std::uint32_t, 1> page_textures{7U};
     const std::array bindings{SpriteAtlasBinding{atlas_guid, &atlas, page_textures}};
     const auto sprites = buildAtlasSpriteScene(scene, bindings);

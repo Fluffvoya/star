@@ -26,6 +26,7 @@ struct SpriteScene {
     bool sort_by_y = false;
 };
 
+// Extracts direct-UV sprites and tilemaps. Use buildAtlasSpriteScene for sprites that name a region.
 // Tilemaps resolve from content_directory as <guid>.tilemap plus the tileset named inside it.
 // Pass an empty directory to skip tilemap components.
 [[nodiscard]] STAR_SCENE_API std::expected<SpriteScene, SceneError>

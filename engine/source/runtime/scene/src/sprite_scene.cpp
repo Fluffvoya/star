@@ -32,7 +32,8 @@ buildAtlasSpriteScene(Scene &scene, std::span<const SpriteAtlasBinding> atlases)
             try {
                 const auto *object = scene.findObject(handle);
                 const auto *transform = scene.findWorldTransform(handle);
-                if (object == nullptr || object->isPendingDestroy() || transform == nullptr) {
+                if (renderer.region.empty() || object == nullptr || !object->isActiveInHierarchy() ||
+                    object->isPendingDestroy() || transform == nullptr) {
                     return;
                 }
                 const auto *binding = findBinding(atlases, renderer.atlas);
@@ -51,8 +52,6 @@ buildAtlasSpriteScene(Scene &scene, std::span<const SpriteAtlasBinding> atlases)
                 }
                 renderer::SpritePlacement placement;
                 placement.origin = {transform->matrix.columns[3].x, transform->matrix.columns[3].y};
-                // A region supplies its own rectangle, pivot and pixel size. The component fields stay
-                // the low level entry for sprites that have no region.
                 placement.pixels_per_unit = renderer.pixels_per_unit;
                 placement.tint = renderer.tint;
                 placement.layer = renderer.layer;

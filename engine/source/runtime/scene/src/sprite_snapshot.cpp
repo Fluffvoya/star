@@ -80,7 +80,8 @@ std::expected<SpriteScene, SceneError> buildSpriteScene(const Scene &scene,
             const float scale_x = columnLength(matrix.columns[0]);
             const float scale_y = columnLength(matrix.columns[1]);
 
-            if (const auto *sprite = scene.findComponent<SpriteRenderer2D>(handle)) {
+            if (const auto *sprite = scene.findComponent<SpriteRenderer2D>(handle);
+                sprite != nullptr && sprite->region.empty()) {
                 if (!std::isfinite(scale_x) || !std::isfinite(scale_y)) {
                     return std::unexpected(SceneError::InvalidComponent);
                 }
