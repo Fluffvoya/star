@@ -168,6 +168,16 @@ if(STAR_TEST_WINDOWS_VULKAN)
     set_property(TEST windows-vulkan-present APPEND PROPERTY ENVIRONMENT "SDL_VIDEODRIVER=windows")
 endif()
 
+if(STAR_TEST_D3D12)
+    if(NOT TARGET StarPresentTriangle)
+        message(FATAL_ERROR "D3D12 acceptance requires the present-triangle sample and slangc")
+    endif()
+    add_test(NAME d3d12-device COMMAND StarD3D12DeviceSmoke)
+    add_test(NAME d3d12-present-triangle COMMAND StarPresentTriangle --d3d12 --frames=12)
+    set_tests_properties(d3d12-device d3d12-present-triangle PROPERTIES LABELS "d3d12" TIMEOUT 60)
+    set_tests_properties(d3d12-present-triangle PROPERTIES FAIL_REGULAR_EXPRESSION "\\[error\\]")
+endif()
+
 
 if(STAR_TEST_VULKAN)
     if(NOT TARGET StarSceneForward)

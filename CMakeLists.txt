@@ -27,6 +27,7 @@ endif()
 option(STAR_BUILD_SAMPLES "Build sample programs" ON)
 option(STAR_BUILD_TESTS "Build local tests" ON)
 option(STAR_TEST_WINDOWS_VULKAN "Enable Windows Vulkan acceptance tests requiring a GPU and desktop" OFF)
+option(STAR_TEST_D3D12 "Enable D3D12 acceptance tests requiring a Windows GPU and desktop" OFF)
 option(STAR_TEST_VULKAN "Enable local GPU rendering smoke tests requiring a Vulkan device" OFF)
 option(STAR_BUILD_HEADER_TOOL "Build StarHeaderTool" ON)
 option(STAR_MONOLITHIC "Build engine modules as static libraries" OFF)
@@ -101,6 +102,10 @@ endif()
 
 if(STAR_TEST_WINDOWS_VULKAN AND (NOT WIN32 OR NOT STAR_BUILD_TESTS OR NOT BUILD_TESTING OR NOT STAR_BUILD_SAMPLES))
     message(FATAL_ERROR "STAR_TEST_WINDOWS_VULKAN requires Windows with tests and samples enabled")
+endif()
+
+if(STAR_TEST_D3D12 AND (NOT STAR_BUILD_D3D12 OR NOT STAR_BUILD_TESTS OR NOT BUILD_TESTING OR NOT STAR_BUILD_SAMPLES))
+    message(FATAL_ERROR "STAR_TEST_D3D12 requires the D3D12 runtime, tests and samples")
 endif()
 
 if(STAR_TEST_VULKAN AND (NOT STAR_BUILD_TESTS OR NOT BUILD_TESTING OR NOT STAR_BUILD_SAMPLES))

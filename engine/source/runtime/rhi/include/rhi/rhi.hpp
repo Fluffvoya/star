@@ -177,6 +177,7 @@ struct ShaderModuleDesc {
     ShaderStage stage = ShaderStage::Vertex;
     std::span<const std::uint32_t> spirv;
     std::string_view debugName;
+    std::span<const std::byte> dxil{};
 };
 
 enum class FilterMode : std::uint8_t { Nearest, Linear };

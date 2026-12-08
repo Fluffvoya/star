@@ -26,11 +26,16 @@ add_custom_target(StarPresentTriangleMetalShaders DEPENDS "${triangle_metal_vert
 add_executable(StarPresentTriangle main.cpp)
 add_dependencies(StarPresentTriangle StarPresentTriangleShaders)
 target_link_libraries(StarPresentTriangle PRIVATE Star::RHI Star::Platform Star::Core)
+set(triangle_shaders "${triangle_vertex}" "${triangle_fragment}")
+if(STAR_BUILD_D3D12)
+    add_dependencies(StarPresentTriangle StarPresentTriangleD3D12Shaders)
+    list(APPEND triangle_shaders "${triangle_d3d12_vertex}" "${triangle_d3d12_fragment}")
+endif()
 set_target_properties(StarPresentTriangle PROPERTIES
     OUTPUT_NAME star-present-triangle
-    LINK_DEPENDS "${triangle_vertex};${triangle_fragment}"
+    LINK_DEPENDS "${triangle_shaders}"
 )
-foreach(shader IN ITEMS "${triangle_vertex}" "${triangle_fragment}")
+foreach(shader IN LISTS triangle_shaders)
     add_custom_command(TARGET StarPresentTriangle POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${shader}" "$<TARGET_FILE_DIR:StarPresentTriangle>"
         VERBATIM)
