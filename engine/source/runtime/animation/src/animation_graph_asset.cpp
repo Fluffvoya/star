@@ -32,6 +32,16 @@ std::string_view text(const Mapping &mapping, std::string_view key) {
     return {};
 }
 
+std::string_view scalar(const ArchiveValue &item) {
+    if (const auto *value = std::get_if<std::string>(&item.value)) {
+        return *value;
+    }
+    if (const auto *value = std::get_if<PlainScalar>(&item.value)) {
+        return value->text;
+    }
+    return {};
+}
+
 template <typename T> std::optional<T> number(std::string_view text) {
     if (text.empty()) {
         return {};
@@ -92,6 +102,98 @@ std::optional<AnimationComparison> comparison(std::string_view op) {
     return {};
 }
 
+bool isNumeric(std::size_t index, std::span<const AnimationParameter> parameters) {
+    return index < parameters.size() && (std::holds_alternative<float>(parameters[index]) ||
+                                         std::holds_alternative<std::int64_t>(parameters[index]));
+}
+
+std::optional<std::vector<float>> readFloats(const Mapping &data, std::string_view key, std::size_t limit) {
+    const auto *values = field<Sequence>(data, key);
+    if (!values || values->size() > limit) {
+        return {};
+    }
+    std::vector<float> result;
+    result.reserve(values->size());
+    for (const auto &item : *values) {
+        const auto value = number<float>(scalar(item));
+        if (!value) {
+            return {};
+        }
+        result.push_back(*value);
+    }
+    return result;
+}
+
+std::expected<AnimationBlendSpaceAsset, ArchiveError> readBlendSpace(const Mapping &data,
+                                                                     std::span<const AnimationParameter> parameters) {
+    const auto x_parameter = number<std::size_t>(text(data, "XParameter"));
+    auto x = readFloats(data, "X", 32);
+    std::optional<std::size_t> y_parameter;
+    std::vector<float> y;
+    if (data.contains("YParameter") || data.contains("Y")) {
+        y_parameter = number<std::size_t>(text(data, "YParameter"));
+        auto values = readFloats(data, "Y", 32);
+        if (!y_parameter || !isNumeric(*y_parameter, parameters) || !values || values->empty() ||
+            !evaluateBlendSpace(*values, 0.0F)) {
+            return invalid("/States/BlendSpace/Y");
+        }
+        y = std::move(*values);
+    }
+    if (!x_parameter || !isNumeric(*x_parameter, parameters) || !x || !evaluateBlendSpace(*x, 0.0F)) {
+        return invalid("/States/BlendSpace/X");
+    }
+    const auto count = x->size() * std::max(std::size_t{1}, y.size());
+    const auto *clips = field<Sequence>(data, "Clips");
+    if (!clips || clips->size() != count || count > 32) {
+        return invalid("/States/BlendSpace/Clips");
+    }
+    AnimationBlendSpaceAsset result{*x_parameter, y_parameter, std::move(*x), std::move(y), {}};
+    result.clips.reserve(count);
+    for (const auto &item : *clips) {
+        const auto clip = Guid::parse(scalar(item));
+        if (!clip || !clip->isValid()) {
+            return invalid("/States/BlendSpace/Clips");
+        }
+        result.clips.push_back(*clip);
+    }
+    return result;
+}
+
+std::expected<std::vector<AnimationLayerAsset>, ArchiveError>
+readLayers(const Sequence &layers, std::span<const AnimationParameter> parameters) {
+    if (layers.size() > 16) {
+        return invalid("/States/Layers");
+    }
+    std::vector<AnimationLayerAsset> result;
+    for (const auto &item : layers) {
+        const auto *data = std::get_if<Mapping>(&item.value);
+        if (!data) {
+            return invalid("/States/Layers");
+        }
+        const auto clip = Guid::parse(text(*data, "Clip"));
+        const auto weight = number<float>(text(*data, "Weight"));
+        if (!clip || !clip->isValid() || !weight || *weight < 0.0F || *weight > 1.0F) {
+            return invalid("/States/Layers");
+        }
+        AnimationLayerAsset layer{*clip, *weight, {}, {}};
+        if (data->contains("Parameter")) {
+            layer.parameter = number<std::size_t>(text(*data, "Parameter"));
+            if (!layer.parameter || !isNumeric(*layer.parameter, parameters)) {
+                return invalid("/States/Layers/Parameter");
+            }
+        }
+        if (data->contains("Mask")) {
+            auto mask = readFloats(*data, "Mask", 1024);
+            if (!mask || !std::ranges::all_of(*mask, [](float value) { return value >= 0.0F && value <= 1.0F; })) {
+                return invalid("/States/Layers/Mask");
+            }
+            layer.mask = std::move(*mask);
+        }
+        result.push_back(std::move(layer));
+    }
+    return result;
+}
+
 } // namespace
 
 std::expected<AnimationGraphAsset, ArchiveError> readAnimationGraph(const ArchiveDocument &document) {
@@ -128,7 +230,7 @@ std::expected<AnimationGraphAsset, ArchiveError> readAnimationGraph(const Archiv
             return invalid("/States");
         }
         result.graph.states.emplace_back(name);
-        auto &target = result.states.emplace_back(AnimationStateAsset{*clip, *loop, {}});
+        auto &target = result.states.emplace_back(AnimationStateAsset{*clip, *loop, {}, {}, {}});
         if (state->contains("Events")) {
             const auto *events = field<Sequence>(*state, "Events");
             if (!events || events->size() > 4096) {
@@ -162,6 +264,43 @@ std::expected<AnimationGraphAsset, ArchiveError> readAnimationGraph(const Archiv
             types.emplace_back(text(*map, "Type"));
             result.graph.parameters.push_back(*value);
         }
+    }
+
+    // Interrupted transitions can retain source states. Bound their combined sampling cost at load time.
+    std::size_t pose_layers = 0;
+    for (std::size_t index = 0; index < states->size(); ++index) {
+        const auto &source = std::get<Mapping>((*states)[index].value);
+        auto &target = result.states[index];
+        if (source.contains("BlendSpace")) {
+            const auto *blend = field<Mapping>(source, "BlendSpace");
+            if (!blend) {
+                return invalid("/States/BlendSpace");
+            }
+            auto parsed = readBlendSpace(*blend, result.graph.parameters);
+            if (!parsed) {
+                return std::unexpected(parsed.error());
+            }
+            pose_layers += std::min(std::size_t{2}, parsed->x.size()) *
+                           std::clamp(parsed->y.size(), std::size_t{1}, std::size_t{2});
+            target.blend_space = std::move(*parsed);
+        } else {
+            ++pose_layers;
+        }
+        if (source.contains("Layers")) {
+            const auto *layers = field<Sequence>(source, "Layers");
+            if (!layers) {
+                return invalid("/States/Layers");
+            }
+            auto parsed = readLayers(*layers, result.graph.parameters);
+            if (!parsed) {
+                return std::unexpected(parsed.error());
+            }
+            pose_layers += parsed->size();
+            target.layers = std::move(*parsed);
+        }
+    }
+    if (pose_layers > 32) {
+        return invalid("/States");
     }
 
     if (properties.contains("Transitions")) {

@@ -57,6 +57,7 @@ class STAR_ANIMATION_API AnimationGraphPlayer {
   public:
     [[nodiscard]] static std::expected<AnimationGraphPlayer, AnimationGraphError> create(AnimationGraph graph);
     [[nodiscard]] std::expected<void, AnimationGraphError> setParameter(std::size_t index, AnimationParameter value);
+    [[nodiscard]] std::span<const AnimationParameter> parameters() const noexcept { return m_graph.parameters; }
     // At most one transition is taken per call, in authored order. A fired trigger is
     // consumed by the transition that uses it. Pose weights include interrupted source states.
     [[nodiscard]] std::expected<std::span<const AnimationStateSample>, AnimationGraphError> advance(float delta);
