@@ -185,9 +185,10 @@ if(STAR_TEST_METAL)
     endif()
     add_test(NAME metal-rhi COMMAND StarRHITests)
     add_test(NAME metal-present-triangle COMMAND StarPresentTriangle --metal --frames=12)
-    set_tests_properties(metal-rhi metal-present-triangle PROPERTIES LABELS "metal" TIMEOUT 60)
+    add_test(NAME metal-modern-triangle COMMAND StarPresentTriangle --metal --modern --frames=12)
+    set_tests_properties(metal-rhi metal-present-triangle metal-modern-triangle PROPERTIES LABELS "metal" TIMEOUT 60)
     set_tests_properties(metal-rhi PROPERTIES ENVIRONMENT "STAR_TEST_REQUIRE_METAL=1")
-    set_tests_properties(metal-present-triangle PROPERTIES FAIL_REGULAR_EXPRESSION "\\[error\\]")
+    set_tests_properties(metal-present-triangle metal-modern-triangle PROPERTIES FAIL_REGULAR_EXPRESSION "\\[error\\]")
 endif()
 
 

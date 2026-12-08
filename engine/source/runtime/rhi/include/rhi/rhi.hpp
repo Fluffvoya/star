@@ -241,6 +241,7 @@ struct ComputePipelineDesc {
     PipelineLayoutHandle layout;
     ShaderModuleHandle shader;
     std::string_view debugName;
+    std::array<std::uint32_t, 3> threads_per_group{1, 1, 1};
 };
 
 struct DrawIndirectArguments {

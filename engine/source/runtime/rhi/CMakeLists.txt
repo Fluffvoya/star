@@ -30,6 +30,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     find_library(star_foundation_framework Foundation REQUIRED)
     find_library(star_quartz_core_framework QuartzCore REQUIRED)
     target_sources(StarRHI PRIVATE src/metal_surface.hpp src/metal_surface.mm)
+    target_include_directories(StarRHI PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
     target_include_directories(StarRHI SYSTEM PRIVATE "${metal_cpp_dir}")
     target_compile_definitions(StarRHI PRIVATE STAR_WITH_METAL=1)
     target_link_libraries(StarRHI PRIVATE
