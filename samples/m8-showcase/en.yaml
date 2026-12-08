@@ -1,0 +1,18 @@
+Type: StringTable
+Version: 1
+Properties:
+  Language: en
+  Strings:
+    title: Signal Run
+    subtitle: Collect the four beacons
+    start: Start game
+    settings: Settings
+    quit: Quit
+    language: "Language: English"
+    motion_normal: "Animation: Normal"
+    motion_slow: "Animation: Slow"
+    back: Back
+    score: Beacons
+    controls: "Move: A / D or D-pad"
+    complete: All beacons collected
+    main_menu: Main menu

@@ -31,3 +31,11 @@ SpriteOutput vertexMain(SpriteInput input) {
 float4 fragmentMain(SpriteOutput input) : SV_Target {
     return atlas.Sample(input.uv) * input.tint;
 }
+
+[shader("fragment")]
+float4 fragmentMsdf(SpriteOutput input) : SV_Target {
+    float3 sampleValue = atlas.Sample(input.uv).rgb;
+    float distance = max(min(sampleValue.r, sampleValue.g), min(max(sampleValue.r, sampleValue.g), sampleValue.b));
+    float coverage = saturate((distance - 0.5F) / max(fwidth(distance), 0.02F) + 0.5F);
+    return float4(input.tint.rgb, input.tint.a * coverage);
+}

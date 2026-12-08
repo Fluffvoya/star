@@ -1,0 +1,18 @@
+Type: StringTable
+Version: 1
+Properties:
+  Language: zh-CN
+  Strings:
+    title: 信标跑者
+    subtitle: 收集四个信标
+    start: 开始游戏
+    settings: 设置
+    quit: 退出
+    language: "语言：简体中文"
+    motion_normal: "动画：正常"
+    motion_slow: "动画：慢速"
+    back: 返回
+    score: 信标
+    controls: "移动：A / D 或方向键"
+    complete: 已收集全部信标
+    main_menu: 主菜单

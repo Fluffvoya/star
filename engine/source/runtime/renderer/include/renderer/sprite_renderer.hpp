@@ -33,6 +33,10 @@ class STAR_RENDERER_API SpriteRenderer final {
     create(rhi::Device &device, rhi::TextureFormat target_format, std::span<const std::uint32_t> vertex_spirv,
            std::span<const std::uint32_t> fragment_spirv);
 
+    [[nodiscard]] static std::expected<SpriteRenderer, rhi::DeviceError>
+    create(rhi::Device &device, rhi::TextureFormat target_format, std::span<const std::uint32_t> vertex_spirv,
+           std::span<const std::uint32_t> fragment_spirv, rhi::FilterMode atlas_filter);
+
     SpriteRenderer(SpriteRenderer &&) noexcept;
     SpriteRenderer &operator=(SpriteRenderer &&) noexcept;
     ~SpriteRenderer();

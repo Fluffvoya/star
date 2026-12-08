@@ -1,0 +1,14 @@
+Type: UIDocument
+Version: 1
+Properties:
+  Root:
+    Type: Panel
+    Class: [screen]
+    Children:
+      - Type: Panel
+        Class: [card]
+        Children:
+          - { Type: Text, Class: [title], Text: "@settings" }
+          - { Type: Button, Id: language, Text: "@language", OnClick: Language }
+          - { Type: Button, Id: motion, Text: "@motion_normal", OnClick: Motion }
+          - { Type: Button, Id: back, Text: "@back", OnClick: Menu }
