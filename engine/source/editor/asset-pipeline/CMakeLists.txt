@@ -29,7 +29,9 @@ star_add_module(AssetPipeline asset-pipeline
 target_link_libraries(StarAssetPipeline PUBLIC Star::Core Star::Serialization Star::Asset)
 if(STAR_BUILD_SKELETAL_ANIMATION)
     find_package(ozz-animation CONFIG REQUIRED)
-    target_sources(StarAssetPipeline PRIVATE include/asset-pipeline/skeletal_cook.hpp src/skeletal_cook.cpp)
+    target_sources(StarAssetPipeline PRIVATE include/asset-pipeline/skeletal_cook.hpp
+        include/asset-pipeline/skinned_model_importer.hpp src/skeletal_cook.cpp src/skin_import_internal.hpp)
+    target_compile_definitions(StarAssetPipeline PRIVATE STAR_WITH_SKELETAL_IMPORT=1)
     target_include_directories(StarAssetPipeline PRIVATE "${PROJECT_SOURCE_DIR}/engine/source/runtime/animation/src")
     target_link_libraries(StarAssetPipeline PRIVATE ozz::ozz_animation_offline)
 endif()
