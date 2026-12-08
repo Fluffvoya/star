@@ -4,11 +4,13 @@
 
 #include <ozz/animation/runtime/animation.h>
 #include <ozz/animation/runtime/blending_job.h>
+#include <ozz/animation/runtime/ik_two_bone_job.h>
 #include <ozz/animation/runtime/local_to_model_job.h>
 #include <ozz/animation/runtime/sampling_job.h>
 #include <ozz/animation/runtime/skeleton.h>
 #include <ozz/base/containers/vector.h>
 #include <ozz/base/io/archive.h>
+#include <ozz/base/maths/simd_quaternion.h>
 #include <ozz/base/maths/soa_transform.h>
 
 #include <algorithm>
@@ -66,6 +68,51 @@ bool validLayer(const SkeletalLayer &layer, std::size_t joint_count) {
            (layer.joint_weights.empty() ||
             (layer.joint_weights.size() == joint_count &&
              std::ranges::all_of(layer.joint_weights, [](float value) { return value >= 0.0F && value <= 1.0F; })));
+}
+
+bool finite(math::Vec3 value) { return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z); }
+
+bool validConstraint(const TwoBoneConstraint &ik, const ozz::animation::Skeleton &skeleton) {
+    const auto parents = skeleton.joint_parents();
+    return ik.start < parents.size() && ik.middle < parents.size() && ik.end < parents.size() &&
+           parents[ik.middle] == ik.start && parents[ik.end] == ik.middle && finite(ik.target) && finite(ik.pole) &&
+           finite(ik.middle_axis) && std::abs(math::lengthSquared(ik.middle_axis) - 1.0F) < 1e-4F &&
+           ik.weight >= 0.0F && ik.weight <= 1.0F;
+}
+
+void applyCorrection(ozz::math::SoaQuaternion &group, int lane, const ozz::math::SimdQuaternion &correction) {
+    using namespace ozz::math;
+    const SimdFloat4 packed[4]{group.x, group.y, group.z, group.w};
+    SimdFloat4 lanes[4];
+    Transpose4x4(packed, lanes);
+    const SimdQuaternion rotation{lanes[lane]};
+    lanes[lane] = (rotation * correction).xyzw;
+    SimdFloat4 corrected[4];
+    Transpose4x4(lanes, corrected);
+    group = {corrected[0], corrected[1], corrected[2], corrected[3]};
+}
+
+bool applyConstraint(const TwoBoneConstraint &constraint, ozz::span<const ozz::math::Float4x4> models,
+                     ozz::span<ozz::math::SoaTransform> locals) {
+    using ozz::math::simd_float4::Load;
+    ozz::math::SimdQuaternion start;
+    ozz::math::SimdQuaternion middle;
+    ozz::animation::IKTwoBoneJob job;
+    job.start_joint = &models[constraint.start];
+    job.mid_joint = &models[constraint.middle];
+    job.end_joint = &models[constraint.end];
+    job.target = Load(constraint.target.x, constraint.target.y, constraint.target.z, 0.0F);
+    job.pole_vector = Load(constraint.pole.x, constraint.pole.y, constraint.pole.z, 0.0F);
+    job.mid_axis = Load(constraint.middle_axis.x, constraint.middle_axis.y, constraint.middle_axis.z, 0.0F);
+    job.weight = constraint.weight;
+    job.start_joint_correction = &start;
+    job.mid_joint_correction = &middle;
+    if (!job.Run()) {
+        return false;
+    }
+    applyCorrection(locals[constraint.start / 4].rotation, constraint.start % 4, start);
+    applyCorrection(locals[constraint.middle / 4].rotation, constraint.middle % 4, middle);
+    return true;
 }
 
 } // namespace
@@ -156,13 +203,18 @@ SkeletalPlayer::SkeletalPlayer(SkeletalPlayer &&) noexcept = default;
 SkeletalPlayer &SkeletalPlayer::operator=(SkeletalPlayer &&) noexcept = default;
 
 std::expected<std::span<const math::Mat4>, SkeletalError>
-SkeletalPlayer::sample(std::span<const SkeletalLayer> layers) {
+SkeletalPlayer::sample(std::span<const SkeletalLayer> layers, std::span<const TwoBoneConstraint> constraints) {
     constexpr std::size_t max_layers = 32;
     if (!m_state || layers.size() > max_layers) {
         return std::unexpected(SkeletalError::InvalidInput);
     }
     auto &state = *m_state;
     const auto &skeleton = state.skeleton->skeleton;
+    if (constraints.size() > state.pose.size() || !std::ranges::all_of(constraints, [&](const auto &constraint) {
+            return validConstraint(constraint, skeleton);
+        })) {
+        return std::unexpected(SkeletalError::InvalidInput);
+    }
     for (const auto &layer : layers) {
         if (!validLayer(layer, state.pose.size())) {
             return std::unexpected(SkeletalError::InvalidInput);
@@ -225,11 +277,66 @@ SkeletalPlayer::sample(std::span<const SkeletalLayer> layers) {
         if (!blend.Run() || !local_to_model.Run()) {
             return std::unexpected(SkeletalError::SamplingFailed);
         }
+        for (const auto &constraint : constraints) {
+            if (!applyConstraint(constraint, ozz::make_span(state.models), ozz::make_span(state.locals))) {
+                return std::unexpected(SkeletalError::SamplingFailed);
+            }
+            local_to_model.from = constraint.start;
+            if (!local_to_model.Run()) {
+                return std::unexpected(SkeletalError::SamplingFailed);
+            }
+        }
         std::ranges::transform(state.models, state.pose.begin(), toMatrix);
         return std::span<const math::Mat4>(state.pose);
     } catch (const std::bad_alloc &) {
         return std::unexpected(SkeletalError::AllocationFailed);
     }
+}
+
+std::expected<math::Vec3, SkeletalError> SkeletalPlayer::rootTranslation(const AnimationClip &clip, std::size_t joint,
+                                                                         double previous, double current, bool loop) {
+    if (!m_state || joint >= m_state->pose.size() || m_state->skeleton->skeleton.joint_parents()[joint] != -1 ||
+        !std::isfinite(previous) || !std::isfinite(current) || previous < 0.0 || current < previous ||
+        clip.isAdditive()) {
+        return std::unexpected(SkeletalError::InvalidInput);
+    }
+    const double duration = clip.duration();
+    const auto position = [&](double time) -> std::expected<math::Vec3, SkeletalError> {
+        const SkeletalLayer layer{&clip, static_cast<float>(time), 1.0F, {}};
+        const auto pose = sample(std::span(&layer, 1));
+        if (!pose) {
+            return std::unexpected(pose.error());
+        }
+        const auto &column = (*pose)[joint].columns[3];
+        return math::Vec3{column.x, column.y, column.z};
+    };
+    const auto start = position(loop ? std::fmod(previous, duration) : std::min(previous, duration));
+    if (!start) {
+        return std::unexpected(start.error());
+    }
+    const auto end = position(loop ? std::fmod(current, duration) : std::min(current, duration));
+    if (!end) {
+        return std::unexpected(end.error());
+    }
+    auto delta = *end - *start;
+    if (loop) {
+        const auto cycles = std::floor(current / duration) - std::floor(previous / duration);
+        if (!std::isfinite(cycles) || cycles > std::numeric_limits<float>::max()) {
+            return std::unexpected(SkeletalError::InvalidInput);
+        }
+        if (cycles > 0.0) {
+            const auto first = position(0.0);
+            const auto last = position(duration);
+            if (!first || !last) {
+                return std::unexpected(first ? last.error() : first.error());
+            }
+            delta = delta + (*last - *first) * static_cast<float>(cycles);
+        }
+    }
+    if (!finite(delta)) {
+        return std::unexpected(SkeletalError::SamplingFailed);
+    }
+    return delta;
 }
 
 } // namespace star

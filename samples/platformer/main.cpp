@@ -2,6 +2,7 @@
 
 #include "../sample_input.hpp"
 #include "../sample_render.hpp"
+#include "animation/animation_graph.hpp"
 #include "animation/sprite_animation.hpp"
 #include "asset/sprite_atlas_asset.hpp"
 #include "core/guid.hpp"
@@ -240,6 +241,13 @@ void run(Level level, const Options &options, const std::filesystem::path &asset
         }
     }
     auto animation = loadPlayerAnimation(assets / "player-animation.yaml");
+    auto animation_graph =
+        require(AnimationGraphPlayer::create({{"Idle", "Walk"},
+                                              0,
+                                              {false},
+                                              {{0, 1, 0.0F, false, {{0, AnimationComparison::Equal, true}}},
+                                               {1, 0, 0.0F, false, {{0, AnimationComparison::Equal, false}}}}}),
+                "Cannot create player animation graph");
     const auto player_atlas_id = *Guid::parse("7d08162dcf354d69ba6899ee927f9287");
     const SpriteAtlasAsset player_atlas{
         {{"platformer", *Guid::parse("b5009590cb7d46619d138bdf874cd19d"), atlas_width, 8}},
@@ -348,7 +356,10 @@ void run(Level level, const Options &options, const std::filesystem::path &asset
         player_input.update(events, static_cast<float>(frame_seconds));
         const double delta = std::min(0.25, frame_seconds);
         if (!editing) {
-            if (player_input.read("Gameplay", "Horizontal").value.x != 0.0F && game.grounded()) {
+            const bool walking = player_input.read("Gameplay", "Horizontal").value.x != 0.0F && game.grounded();
+            require(animation_graph.setParameter(0, walking), "Cannot set player movement animation parameter");
+            require(animation_graph.advance(static_cast<float>(delta)), "Cannot advance player animation graph");
+            if (animation_graph.state() == 1) {
                 require(animation.advance(std::chrono::duration_cast<std::chrono::microseconds>(
                             std::chrono::duration<double>(delta))),
                         "Cannot advance player animation");
