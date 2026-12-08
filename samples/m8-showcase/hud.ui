@@ -1,0 +1,10 @@
+Type: UIDocument
+Version: 1
+Properties:
+  Root:
+    Type: Panel
+    Id: hud
+    Children:
+      - { Type: Text, Id: score, Class: [hud-item], Text: "@score" }
+      - { Type: Text, Id: help, Text: "@controls" }
+      - { Type: Button, Id: menu, Text: "@main_menu", OnClick: Menu }

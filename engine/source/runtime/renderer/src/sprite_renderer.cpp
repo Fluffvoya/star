@@ -99,6 +99,13 @@ SpriteRenderer::~SpriteRenderer() = default;
 std::expected<SpriteRenderer, DeviceError> SpriteRenderer::create(rhi::Device &device, rhi::TextureFormat target_format,
                                                                   std::span<const std::uint32_t> vertex_spirv,
                                                                   std::span<const std::uint32_t> fragment_spirv) {
+    return create(device, target_format, vertex_spirv, fragment_spirv, rhi::FilterMode::Nearest);
+}
+
+std::expected<SpriteRenderer, DeviceError> SpriteRenderer::create(rhi::Device &device, rhi::TextureFormat target_format,
+                                                                  std::span<const std::uint32_t> vertex_spirv,
+                                                                  std::span<const std::uint32_t> fragment_spirv,
+                                                                  rhi::FilterMode atlas_filter) {
     auto impl = std::unique_ptr<Impl>(new (std::nothrow) Impl(device));
     if (!impl) {
         return std::unexpected(DeviceError::OutOfMemory);
@@ -113,9 +120,8 @@ std::expected<SpriteRenderer, DeviceError> SpriteRenderer::create(rhi::Device &d
         return std::unexpected(fragment.error());
     }
     impl->fragment = *fragment;
-    const auto sampler = device.createSampler({.min_filter = rhi::FilterMode::Nearest,
-                                               .mag_filter = rhi::FilterMode::Nearest,
-                                               .debugName = "Sprite Sampler"});
+    const auto sampler =
+        device.createSampler({.min_filter = atlas_filter, .mag_filter = atlas_filter, .debugName = "Sprite Sampler"});
     if (!sampler) {
         return std::unexpected(sampler.error());
     }

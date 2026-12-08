@@ -9,3 +9,4 @@
 | 03 | [动画图、事件、根位移与双骨 IK](03-animation-graph.md) | Windows x64 MinGW 通过动画行为及平台样例测试 |
 | 04 | [游戏 UI 元素树、布局与输入](04-ui-layout.md) | Windows x64 MinGW 通过布局、样式和输入测试 |
 | 05 | [游戏 UI 文字与本地化](05-ui-text.md) | Windows x64 MinGW 通过文字排版、CJK 回退及本地化测试 |
+| 06 | [Signal Run 示例与 Vulkan 验收](06-showcase.md) | Windows x64 MinGW 通过示例脚本及 Vulkan 实机呈现 |
