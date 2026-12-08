@@ -146,8 +146,8 @@ int main(int argc, char **argv) {
         backend = Backend::D3D12;
     }
     const auto backend_name = backendName(backend);
-    if (modern && backend != Backend::D3D12) {
-        star::log::error(k_log_category, "The Modern triangle path currently requires --d3d12");
+    if (modern && backend == Backend::Metal) {
+        star::log::error(k_log_category, "The Metal Modern triangle path is unavailable");
         return 2;
     }
 
@@ -230,8 +230,17 @@ int main(int argc, char **argv) {
 
     std::optional<star::sample::GpuCullingPass> culling;
     if (modern) {
-        const auto bytecode = loadShaderBytes(executable_dir / "triangle-cull.dxil");
-        const auto pass = star::sample::GpuCullingPass::create(*device, std::as_bytes(std::span(bytecode)));
+        const auto bytecode =
+            loadShaderBytes(executable_dir / (std::string("triangle-cull") + std::string(shaderExtension(backend))));
+        const auto words = backend == Backend::Vulkan ? spirvWords(bytecode) : std::vector<std::uint32_t>{};
+        const auto pass = star::sample::GpuCullingPass::create(
+            *device,
+            {
+                .stage = star::rhi::ShaderStage::Compute,
+                .spirv = words,
+                .debugName = "Cull compute shader",
+                .dxil = backend == Backend::D3D12 ? std::as_bytes(std::span(bytecode)) : std::span<const std::byte>{},
+            });
         if (!pass) {
             star::log::error(k_log_category, "Initialize GPU culling failed ({})", static_cast<int>(pass.error()));
             return 1;
@@ -350,6 +359,9 @@ int main(int argc, char **argv) {
 
     if (const auto idle = device->waitIdle(); !idle) {
         star::log::warning(k_log_category, "Device wait failed before shutdown");
+    }
+    if (culling) {
+        culling->destroy(*device);
     }
     static_cast<void>(device->destroy(*pipeline_result));
     static_cast<void>(device->destroy(*layout_result));

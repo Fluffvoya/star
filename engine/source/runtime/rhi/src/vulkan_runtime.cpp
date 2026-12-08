@@ -157,6 +157,8 @@ std::expected<void, DeviceError> VulkanRuntime::initialize(bool validation, SDL_
             std::uint32_t queue_family = 0;
             VkQueueFamilyProperties queue_properties{};
             VkPhysicalDeviceProperties properties{};
+            bool storage_buffer_dynamic_indexing = false;
+            bool multi_draw_indirect = false;
         };
         std::vector<AcceptableDevice> acceptable;
         for (VkPhysicalDevice candidate : physical_devices) {
@@ -210,7 +212,10 @@ std::expected<void, DeviceError> VulkanRuntime::initialize(bool validation, SDL_
                 }
                 if (present && families[family].queueCount != 0 &&
                     (families[family].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0) {
-                    acceptable.push_back(AcceptableDevice{candidate, family, families[family], candidate_properties});
+                    acceptable.push_back(
+                        AcceptableDevice{candidate, family, families[family], candidate_properties,
+                                         features.features.shaderStorageBufferArrayDynamicIndexing == VK_TRUE,
+                                         features.features.multiDrawIndirect == VK_TRUE});
                     break;
                 }
             }
@@ -228,6 +233,8 @@ std::expected<void, DeviceError> VulkanRuntime::initialize(bool validation, SDL_
         queueFamily = acceptable[*selected].queue_family;
         queueProperties = acceptable[*selected].queue_properties;
         properties = acceptable[*selected].properties;
+        storage_buffer_dynamic_indexing = acceptable[*selected].storage_buffer_dynamic_indexing;
+        multi_draw_indirect = acceptable[*selected].multi_draw_indirect;
 
         constexpr float priority = 1.0F;
         VkDeviceQueueCreateInfo queue_create{};
@@ -261,6 +268,10 @@ std::expected<void, DeviceError> VulkanRuntime::initialize(bool validation, SDL_
         device_create.pNext = &enable13;
         device_create.queueCreateInfoCount = 1;
         device_create.pQueueCreateInfos = &queue_create;
+        VkPhysicalDeviceFeatures core_features{};
+        core_features.shaderStorageBufferArrayDynamicIndexing = storage_buffer_dynamic_indexing ? VK_TRUE : VK_FALSE;
+        core_features.multiDrawIndirect = multi_draw_indirect ? VK_TRUE : VK_FALSE;
+        device_create.pEnabledFeatures = &core_features;
         if (surface) {
             device_create.enabledExtensionCount = 1;
             device_create.ppEnabledExtensionNames = &swapchain_extension;
