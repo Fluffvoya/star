@@ -11,6 +11,18 @@ star_compile_slang_spirv("${triangle_vertex}" "${triangle_shader}" vertexMain ve
 star_compile_slang_spirv("${triangle_fragment}" "${triangle_shader}" fragmentMain fragment)
 add_custom_target(StarPresentTriangleShaders DEPENDS "${triangle_vertex}" "${triangle_fragment}")
 
+set(triangle_d3d12_vertex "${CMAKE_CURRENT_BINARY_DIR}/triangle-vertex.dxil")
+set(triangle_d3d12_fragment "${CMAKE_CURRENT_BINARY_DIR}/triangle-fragment.dxil")
+star_compile_slang("${triangle_d3d12_vertex}" "${triangle_shader}" vertexMain vertex d3d12)
+star_compile_slang("${triangle_d3d12_fragment}" "${triangle_shader}" fragmentMain fragment d3d12)
+add_custom_target(StarPresentTriangleD3D12Shaders DEPENDS "${triangle_d3d12_vertex}" "${triangle_d3d12_fragment}")
+
+set(triangle_metal_vertex "${CMAKE_CURRENT_BINARY_DIR}/triangle-vertex.metal")
+set(triangle_metal_fragment "${CMAKE_CURRENT_BINARY_DIR}/triangle-fragment.metal")
+star_compile_slang("${triangle_metal_vertex}" "${triangle_shader}" vertexMain vertex metal)
+star_compile_slang("${triangle_metal_fragment}" "${triangle_shader}" fragmentMain fragment metal)
+add_custom_target(StarPresentTriangleMetalShaders DEPENDS "${triangle_metal_vertex}" "${triangle_metal_fragment}")
+
 add_executable(StarPresentTriangle main.cpp)
 add_dependencies(StarPresentTriangle StarPresentTriangleShaders)
 target_link_libraries(StarPresentTriangle PRIVATE Star::RHI Star::Platform Star::Core)
