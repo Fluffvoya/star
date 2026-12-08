@@ -16,7 +16,7 @@
 ### 任务 2：瓦片地图碰撞体
 
 - `renderer::solidTileContours` 从瓦片地图的 solid 标记生成合并后的链形边界：角点格点建立有向边，左转优先链接，共线折叠，Y 轴向上且第 0 行在顶部，轮廓闭合且逆时针，因此链法线背离实心区域。相邻实心格合并为水平或垂直段。
-- `TilemapCollider2D` 组件（`tilemap`、`tile_size`、`one_way`）在 2D 物理步中从内容目录读取 `<guid>.tilemap` 及其内部引用的 tileset，生成 `physics2d::ChainCollider`。轮廓按瓦片单位缓存，组件瓦片尺寸与变换缩放各自生效。
+- `TilemapCollider2D` 组件（`tilemap`、`tile_size`、`one_way`）在 2D 物理步中从内容目录读取 `<guid>.tilemap` 及其内部引用的 tileset，生成 `physics2d::ContourCollider`。轮廓按瓦片单位缓存，组件瓦片尺寸与变换缩放各自生效。
 - `physics2d::BodyDescriptor` 增加 `one_way`，通过 `b2World_SetPreSolveCallback` 判断流形法线方向，只在他体位于表面上方时求解接触。
 
 ### 任务 3：像素完美相机

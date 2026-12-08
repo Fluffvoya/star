@@ -20,8 +20,8 @@
 ### 渲染与场景
 
 - `renderer::regionUv` 复用 `atlasRegion`，因此区域像素矩形与瓦片集得到完全一致的 UV；`regionSize` 与 `nineSliceMargins` 把像素换算成世界单位；`spriteFromRegion` 按轴心放置精灵，`size` 非零时覆盖作者尺寸。
-- 新增 `SpriteRenderer2D` 组件（图集、区域名、尺寸、色调、不透明度、pixels_per_unit、层与层内顺序），已注册反射并可随场景 YAML 保存还原。
-- `buildSpriteScene` 把场景中所有 `SpriteRenderer2D` 提取成 `renderer::Sprite`，烘焙世界变换、解析区域 UV 与轴心、按页绑定渲染器纹理 id，结果可直接交给 `buildSpriteMesh`。缺少图集、缺少区域、缺少页纹理分别报错并带上对象句柄与区域名。
+- `SpriteRenderer2D` 增加区域名与 `pixels_per_unit`，两者已注册反射并可随场景 YAML 保存还原。图集区域提供矩形、轴心和像素尺寸，组件提供色调（含透明度）、层与层内顺序。
+- `buildAtlasSpriteScene` 以对象的世界位置为轴心，将命名区域提取成 `renderer::Sprite`，解析区域 UV 并按页绑定渲染器纹理 ID，结果可直接交给 `buildSpriteMesh`。缺少图集、缺少区域、缺少页纹理分别报错并带上对象句柄与区域名。
 
 ### 编辑器模型与面板
 
