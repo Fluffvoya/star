@@ -103,7 +103,7 @@ renderer::TileMap Level::makeTileMap(std::uint32_t atlas) const {
     descriptor.width = static_cast<std::uint32_t>(rows.front().size());
     descriptor.height = static_cast<std::uint32_t>(rows.size());
     for (std::uint32_t index = 0; index < 4; ++index) {
-        const auto uv = require(renderer::atlasRegion(40, 8, {index * 8, 0, 8, 8}), "Invalid tile atlas");
+        const auto uv = require(renderer::atlasRegion(atlas_width, 8, {index * 8, 0, 8, 8}), "Invalid tile atlas");
         descriptor.palette.push_back({{uv, {1, 1, 1, 1}, atlas, 0}, index < 2});
     }
     auto map = require(renderer::TileMap::create(std::move(descriptor)), "Cannot create a tile map");

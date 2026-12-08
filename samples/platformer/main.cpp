@@ -2,6 +2,8 @@
 
 #include "../sample_input.hpp"
 #include "../sample_render.hpp"
+#include "animation/sprite_animation.hpp"
+#include "asset/sprite_atlas_asset.hpp"
 #include "core/guid.hpp"
 #include "platform/platform.hpp"
 #include "renderer/sprite_renderer.hpp"
@@ -12,7 +14,9 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <optional>
 #include <string_view>
 #include <thread>
@@ -58,16 +62,28 @@ Options parseOptions(int argc, char **argv, const std::filesystem::path &assets)
     return options;
 }
 
-std::array<std::uint8_t, 40 * 8 * 4> makeAtlasPixels() {
-    constexpr std::array<std::array<int, 3>, 5> palette{
-        {{37, 85, 100}, {70, 155, 146}, {183, 150, 90}, {245, 210, 106}, {238, 117, 98}}};
-    std::array<std::uint8_t, 40 * 8 * 4> pixels{};
+std::array<std::uint8_t, atlas_width * 8 * 4> makeAtlasPixels() {
+    constexpr std::array<std::array<int, 3>, 4> palette{
+        {{37, 85, 100}, {70, 155, 146}, {183, 150, 90}, {245, 210, 106}}};
+    constexpr std::array<std::array<std::uint8_t, 8>, 3> player{{
+        {{0x3c, 0x3c, 0x3c, 0x7e, 0x5a, 0x3c, 0x24, 0x24}},
+        {{0x3c, 0x3c, 0x3c, 0x7e, 0x1c, 0x3c, 0x22, 0x60}},
+        {{0x3c, 0x3c, 0x3c, 0x7e, 0x38, 0x3c, 0x44, 0x06}},
+    }};
+    std::array<std::uint8_t, atlas_width * 8 * 4> pixels{};
     for (std::size_t y = 0; y < 8; ++y) {
-        for (std::size_t x = 0; x < 40; ++x) {
+        for (std::size_t x = 0; x < atlas_width; ++x) {
             const auto tile = x / 8;
             const auto within_tile = x % 8;
             const bool border = y == 0 || y == 7 || within_tile == 0 || within_tile == 7;
-            const auto index = (y * 40 + x) * 4;
+            const auto index = (y * atlas_width + x) * 4;
+            if (tile >= 4) {
+                pixels[index] = y < 3 ? 255 : 238;
+                pixels[index + 1] = y < 3 ? 210 : 117;
+                pixels[index + 2] = 98;
+                pixels[index + 3] = (player[tile - 4][y] & (1U << within_tile)) != 0 ? 255 : 0;
+                continue;
+            }
             for (std::size_t channel = 0; channel < 3; ++channel) {
                 pixels[index + channel] = static_cast<std::uint8_t>(palette[tile][channel] * (border ? 3 : 5) / 5);
             }
@@ -75,6 +91,17 @@ std::array<std::uint8_t, 40 * 8 * 4> makeAtlasPixels() {
         }
     }
     return pixels;
+}
+
+SpriteAnimator loadPlayerAnimation(const std::filesystem::path &path) {
+    std::ifstream file(path);
+    if (!file) {
+        throw std::runtime_error("Cannot open player animation");
+    }
+    const std::string source{std::istreambuf_iterator<char>(file), {}};
+    const auto document = require(serialization::readYaml(source), "Invalid player animation YAML");
+    return require(SpriteAnimator::create(require(readSpriteAnimation(document), "Invalid player animation asset")),
+                   "Cannot create player animator");
 }
 
 struct Viewport {
@@ -131,7 +158,14 @@ void editMap(Level &level, TileMap &map, SpriteRenderer &renderer, ChunkGeometry
     uploadTileChunk(renderer, map, chunks, x / TileMap::chunk_size, y / TileMap::chunk_size);
 }
 
-void verifyLevel(const Level &level, const std::filesystem::path &input_asset) {
+void verifyLevel(const Level &level, const std::filesystem::path &input_asset,
+                 const std::filesystem::path &animation_asset) {
+    auto animation = loadPlayerAnimation(animation_asset);
+    const auto first_step = require(animation.advance(std::chrono::milliseconds(75)), "Cannot sample player walk");
+    if (animation.frame().region != "left" || first_step.events.size() != 1 ||
+        animation.clip().frames[first_step.events.front()].event != "Footstep") {
+        throw std::runtime_error("Player walk did not advance or report its footstep");
+    }
     auto map = level.makeTileMap(0);
     require(map.rebuildDirty(), "Cannot prepare the level for verification");
     auto game = Game::create(level, map);
@@ -196,7 +230,7 @@ void run(Level level, const Options &options, const std::filesystem::path &asset
                                    "Cannot initialize the sprite renderer");
     const auto pixels = makeAtlasPixels();
     const auto atlas =
-        require(sprite_renderer.addAtlas(40, 8, std::as_bytes(std::span(pixels))), "Cannot upload atlas");
+        require(sprite_renderer.addAtlas(atlas_width, 8, std::as_bytes(std::span(pixels))), "Cannot upload atlas");
     auto map = level.makeTileMap(atlas);
     require(map.rebuildDirty(), "Cannot build the tile map");
     ChunkGeometry chunks(static_cast<std::size_t>(map.chunkColumns()) * map.chunkRows());
@@ -205,10 +239,26 @@ void run(Level level, const Options &options, const std::filesystem::path &asset
             uploadTileChunk(sprite_renderer, map, chunks, x, y);
         }
     }
-    const auto player_uv = require(atlasRegion(40, 8, {32, 0, 8, 8}), "Invalid player atlas region");
-    const Sprite player{{-0.30F, -0.36F}, {0.60F, 0.72F}, {player_uv, {1, 1, 1, 1}, atlas, 0}};
-    const auto player_mesh = require(buildSpriteMesh(std::span(&player, 1)), "Cannot build the player sprite");
-    const auto player_geometry = require(sprite_renderer.upload(player_mesh), "Cannot upload the player sprite");
+    auto animation = loadPlayerAnimation(assets / "player-animation.yaml");
+    const auto player_atlas_id = *Guid::parse("7d08162dcf354d69ba6899ee927f9287");
+    const SpriteAtlasAsset player_atlas{
+        {{"platformer", *Guid::parse("b5009590cb7d46619d138bdf874cd19d"), atlas_width, 8}},
+        {{"idle", {32, 0, 8, 8}}, {"left", {40, 0, 8, 8}}, {"right", {48, 0, 8, 8}}}};
+    if (animation.clip().atlas != player_atlas_id) {
+        throw std::runtime_error("Player animation references an unavailable atlas");
+    }
+    std::vector<SpriteGeometry> player_geometries;
+    for (const auto &frame : animation.clip().frames) {
+        const auto *region = findSpriteRegion(player_atlas, frame.region);
+        if (region == nullptr) {
+            throw std::runtime_error("Missing player sprite region: " + frame.region);
+        }
+        const auto &[x, y, width, height] = region->rect;
+        const auto uv = require(atlasRegion(atlas_width, 8, {x, y, width, height}), "Invalid player atlas region");
+        const Sprite player{{-0.30F, -0.36F}, {0.60F, 0.72F}, {uv, {1, 1, 1, 1}, atlas, 0}};
+        const auto mesh = require(buildSpriteMesh(std::span(&player, 1)), "Cannot build the player sprite");
+        player_geometries.push_back(require(sprite_renderer.upload(mesh), "Cannot upload the player sprite"));
+    }
 
     auto game = Game::create(level, map);
     auto bindings = SampleInput::load(assets / "platformer-input.yaml", options.profile_path);
@@ -298,6 +348,13 @@ void run(Level level, const Options &options, const std::filesystem::path &asset
         player_input.update(events, static_cast<float>(frame_seconds));
         const double delta = std::min(0.25, frame_seconds);
         if (!editing) {
+            if (player_input.read("Gameplay", "Horizontal").value.x != 0.0F && game.grounded()) {
+                require(animation.advance(std::chrono::duration_cast<std::chrono::microseconds>(
+                            std::chrono::duration<double>(delta))),
+                        "Cannot advance player animation");
+            } else {
+                animation.restart();
+            }
             elapsed += delta;
             jump_queued |= !captured_key && player_input.read("Gameplay", "Jump").pressed;
             while (elapsed >= physics2d::PhysicsScene::fixed_step) {
@@ -325,7 +382,8 @@ void run(Level level, const Options &options, const std::filesystem::path &asset
                         require(sprite_renderer.draw(commands, *chunk, view), "Cannot draw tile chunk");
                     }
                 }
-                require(sprite_renderer.draw(commands, player_geometry, view, {position.x, -position.y}),
+                require(sprite_renderer.draw(commands, player_geometries[animation.frameIndex()], view,
+                                             {position.x, -position.y}),
                         "Cannot draw player");
                 commands.endRenderPass();
             });
@@ -347,7 +405,7 @@ int main(int argc, char **argv) {
         const auto options = parseOptions(argc, argv, assets);
         auto level = Level::load(options.level_path);
         if (options.verify) {
-            verifyLevel(level, assets / "platformer-input.yaml");
+            verifyLevel(level, assets / "platformer-input.yaml", assets / "player-animation.yaml");
         } else {
             run(std::move(level), options, assets);
         }

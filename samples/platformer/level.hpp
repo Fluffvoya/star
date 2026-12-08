@@ -9,6 +9,8 @@
 
 namespace star::sample::platformer {
 
+inline constexpr std::uint32_t atlas_width = 56;
+
 struct Level {
     std::vector<std::string> rows;
     math::Vec2 spawn;

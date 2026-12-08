@@ -4,12 +4,13 @@ endif()
 
 find_package(SDL3 3.2 REQUIRED CONFIG)
 get_target_property(sprite_shaders StarSpriteShaders STAR_SPRITE_SPIRV)
-set(assets ${sprite_shaders} "${CMAKE_CURRENT_SOURCE_DIR}/platformer.map")
+set(assets ${sprite_shaders} "${CMAKE_CURRENT_SOURCE_DIR}/platformer.map"
+    "${CMAKE_CURRENT_SOURCE_DIR}/player-animation.yaml")
 set(input_asset "${CMAKE_CURRENT_SOURCE_DIR}/../gameplay-input.yaml")
 
 add_executable(StarPlatformer main.cpp level.cpp level.hpp)
 add_dependencies(StarPlatformer StarSpriteShaders)
-target_link_libraries(StarPlatformer PRIVATE Star::Physics Star::Input Star::Renderer Star::Platform SDL3::SDL3)
+target_link_libraries(StarPlatformer PRIVATE Star::Physics Star::Input Star::Renderer Star::Platform Star::Animation SDL3::SDL3)
 set_target_properties(StarPlatformer PROPERTIES OUTPUT_NAME star-platformer LINK_DEPENDS "${assets};${input_asset}")
 foreach(asset IN LISTS assets)
     add_custom_command(TARGET StarPlatformer POST_BUILD
