@@ -15,6 +15,12 @@ namespace star {
 
 struct Animator::State {
 #ifdef STAR_WITH_SKELETAL_ANIMATION
+    struct StateClips {
+        AnimationClip reference;
+        std::vector<AnimationClip> blend;
+        std::vector<AnimationClip> layers;
+    };
+
     State(AssetManager &manager, Guid graph_guid, Guid skeleton_guid, AnimationGraphAsset definition,
           AnimationGraphPlayer player, const Skeleton &rig)
         : assets(&manager), graph_asset(graph_guid), skeleton_asset(skeleton_guid), asset(std::move(definition)),
@@ -26,7 +32,7 @@ struct Animator::State {
     AnimationGraphAsset asset;
     AnimationGraphPlayer graph;
     SkeletalPlayer sampler;
-    std::vector<AnimationClip> clips;
+    std::vector<StateClips> clips;
     std::vector<bool> entered;
     math::Vec3 rest_root;
 #endif
@@ -147,20 +153,49 @@ std::expected<std::unique_ptr<State>, AnimatorStatus> loadState(AssetManager &as
     auto result =
         std::make_unique<State>(assets, graph_id, skeleton_id, std::move(*definition), std::move(*graph), *skeleton);
     result->clips.reserve(result->asset.states.size());
-    for (const auto &state : result->asset.states) {
-        const auto bytes = assets.load(state.clip);
+    const auto load_clip = [&](Guid id, bool allow_additive) -> std::expected<AnimationClip, AnimatorStatus> {
+        const auto bytes = assets.load(id);
         if (!bytes) {
             return std::unexpected(AnimatorStatus::MissingAsset);
         }
         auto clip = AnimationClip::load(bytes->getBytes());
-        if (!clip || clip->isAdditive() || (!state.events.empty() && state.events.back().time >= clip->duration())) {
+        if (!clip || (!allow_additive && clip->isAdditive())) {
             return std::unexpected(AnimatorStatus::InvalidAsset);
         }
         const SkeletalLayer probe{&*clip, 0.0F, 1.0F, {}};
         if (!result->sampler.sample(std::span(&probe, 1))) {
             return std::unexpected(AnimatorStatus::InvalidAsset);
         }
-        result->clips.push_back(std::move(*clip));
+        return std::move(*clip);
+    };
+    for (const auto &state : result->asset.states) {
+        auto reference = load_clip(state.clip, false);
+        if (!reference) {
+            return std::unexpected(reference.error());
+        }
+        if (!state.events.empty() && state.events.back().time >= reference->duration()) {
+            return std::unexpected(AnimatorStatus::InvalidAsset);
+        }
+        auto &clips = result->clips.emplace_back(typename State::StateClips{std::move(*reference), {}, {}});
+        if (state.blend_space) {
+            for (const auto id : state.blend_space->clips) {
+                auto clip = load_clip(id, false);
+                if (!clip) {
+                    return std::unexpected(clip.error());
+                }
+                clips.blend.push_back(std::move(*clip));
+            }
+        }
+        for (const auto &layer : state.layers) {
+            if (!layer.mask.empty() && layer.mask.size() != skeleton->jointCount()) {
+                return std::unexpected(AnimatorStatus::InvalidAsset);
+            }
+            auto clip = load_clip(layer.clip, true);
+            if (!clip) {
+                return std::unexpected(clip.error());
+            }
+            clips.layers.push_back(std::move(*clip));
+        }
     }
     if (const auto root = result->asset.root_motion_joint) {
         const auto rest = result->sampler.sample({});
@@ -170,6 +205,13 @@ std::expected<std::unique_ptr<State>, AnimatorStatus> loadState(AssetManager &as
         result->rest_root = translation((*rest)[*root]);
     }
     return result;
+}
+
+float numericParameter(std::span<const AnimationParameter> parameters, std::size_t index) {
+    if (const auto *real = std::get_if<float>(&parameters[index])) {
+        return *real;
+    }
+    return static_cast<float>(std::get<std::int64_t>(parameters[index]));
 }
 
 template <typename State> bool advance(State &runtime, float dt) {
@@ -190,17 +232,56 @@ template <typename State> bool advance(State &runtime, float dt) {
             continue;
         }
         const auto &state = runtime.asset.states[index];
-        const auto &clip = runtime.clips[index];
-        const double duration = clip.duration();
-        const auto time = state.loop ? std::fmod(sample.time, duration) : std::min(sample.time, duration);
-        layers[count++] = {&clip, static_cast<float>(time), sample.weight, {}};
-        if (root) {
-            const auto motion =
-                runtime.sampler.rootTranslation(clip, *root, sample.previous_time, sample.time, state.loop);
-            if (!motion) {
+        const auto &clips = runtime.clips[index];
+        const double duration = clips.reference.duration();
+        const auto parameters = runtime.graph.parameters();
+        const auto timeFor = [&](const AnimationClip &clip, double time) {
+            return time * (static_cast<double>(clip.duration()) / duration);
+        };
+        const auto currentTime = [&](const AnimationClip &clip) {
+            const auto time = timeFor(clip, sample.time);
+            const double length = clip.duration();
+            return static_cast<float>(state.loop ? std::fmod(time, length) : std::min(time, length));
+        };
+        const auto addBase = [&](const AnimationClip &clip, float factor) {
+            const auto weight = sample.weight * factor;
+            layers[count++] = {&clip, currentTime(clip), weight, {}};
+            if (root) {
+                const auto motion = runtime.sampler.rootTranslation(clip, *root, timeFor(clip, sample.previous_time),
+                                                                    timeFor(clip, sample.time), state.loop);
+                if (!motion) {
+                    return false;
+                }
+                root_delta = root_delta + *motion * weight;
+            }
+            return true;
+        };
+        if (const auto &blend = state.blend_space) {
+            const float x = numericParameter(parameters, blend->x_parameter);
+            const auto weights =
+                blend->y_parameter
+                    ? evaluateBlendSpace(blend->x, blend->y, {x, numericParameter(parameters, *blend->y_parameter)})
+                    : evaluateBlendSpace(blend->x, x);
+            if (!weights) {
                 return false;
             }
-            root_delta = root_delta + *motion * sample.weight;
+            for (const auto &candidate : weights->active()) {
+                if (!addBase(clips.blend[candidate.index], candidate.weight)) {
+                    return false;
+                }
+            }
+        } else if (!addBase(clips.reference, 1.0F)) {
+            return false;
+        }
+        for (std::size_t layer = 0; layer < state.layers.size(); ++layer) {
+            const auto &source = state.layers[layer];
+            const auto &clip = clips.layers[layer];
+            const float control =
+                source.parameter ? std::clamp(numericParameter(parameters, *source.parameter), 0.0F, 1.0F) : 1.0F;
+            const float weight = source.weight * sample.weight * control;
+            if (weight > 0.0F) {
+                layers[count++] = {&clip, currentTime(clip), weight, source.mask};
+            }
         }
         const auto emitted = collectAnimationEvents(
             state.events, duration, runtime.entered[index] ? sample.previous_time : -1.0, sample.time, state.loop);
