@@ -128,6 +128,7 @@ class MetalCommandList final : public PresentationCommandList {
 
 class MetalDevice final : public PresentationDevice {
   public:
+    using PresentationDevice::destroy;
     MetalDevice(NS::SharedPtr<MTL::Device> device, SDL_Window *window, bool validation);
 
     [[nodiscard]] bool initialize() noexcept;

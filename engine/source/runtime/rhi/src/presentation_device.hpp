@@ -8,6 +8,7 @@ namespace star::rhi {
 
 class PresentationDevice : public Device {
   public:
+    using Device::destroy;
     std::expected<BufferHandle, DeviceError> createBuffer(const BufferDesc &) override {
         return std::unexpected(DeviceError::Unsupported);
     }
