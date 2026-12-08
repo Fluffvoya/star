@@ -23,6 +23,7 @@ struct BindGroupLayoutTag;
 struct PipelineLayoutTag;
 struct BindGroupTag;
 struct PipelineTag;
+struct ComputePipelineTag;
 struct SwapchainTag;
 
 template <typename Tag> class Handle final {
@@ -53,6 +54,7 @@ using BindGroupLayoutHandle = Handle<BindGroupLayoutTag>;
 using PipelineLayoutHandle = Handle<PipelineLayoutTag>;
 using BindGroupHandle = Handle<BindGroupTag>;
 using GraphicsPipelineHandle = Handle<PipelineTag>;
+using ComputePipelineHandle = Handle<ComputePipelineTag>;
 using SwapchainHandle = Handle<SwapchainTag>;
 
 enum class QueueType : std::uint8_t { Graphics, Compute, Copy };
@@ -133,6 +135,8 @@ struct Capabilities {
     bool supportsValidation = false;
     // True when the device owns a window surface and can create swapchains.
     bool supportsPresentation = false;
+    bool supportsBindlessBuffers = false;
+    bool supportsIndirectDraw = false;
 };
 
 struct DeviceCreateInfo {
@@ -151,8 +155,20 @@ struct SyncPoint {
     SubmitToken token;
 };
 
+enum class BufferState : std::uint8_t {
+    Automatic,
+    Common,
+    ShaderRead,
+    ShaderWrite,
+    CopySource,
+    CopyDestination,
+    IndirectArgument
+};
+
 struct BufferBarrier {
     BufferHandle buffer;
+    BufferState before = BufferState::Automatic;
+    BufferState after = BufferState::Automatic;
 };
 
 enum class TextureState : std::uint8_t {
@@ -216,6 +232,22 @@ struct PipelineLayoutDesc {
     std::span<const BindGroupLayoutHandle> bind_groups;
     std::uint32_t push_constant_size = 0;
     std::string_view debugName;
+    bool bindless_buffers = false;
+};
+
+enum class BufferDescriptorAccess : std::uint8_t { ReadOnly, ReadWrite };
+
+struct ComputePipelineDesc {
+    PipelineLayoutHandle layout;
+    ShaderModuleHandle shader;
+    std::string_view debugName;
+};
+
+struct DrawIndirectArguments {
+    std::uint32_t vertex_count;
+    std::uint32_t instance_count;
+    std::uint32_t first_vertex;
+    std::uint32_t first_instance;
 };
 
 struct BindGroupEntry {
@@ -328,6 +360,18 @@ class STAR_RHI_API CommandList {
     virtual void drawIndexed(std::uint32_t index_count, std::uint32_t instance_count = 1, std::uint32_t first_index = 0,
                              std::int32_t vertex_offset = 0, std::uint32_t first_instance = 0) noexcept = 0;
 
+    [[nodiscard]] virtual std::expected<void, DeviceError> bindComputePipeline(ComputePipelineHandle) noexcept {
+        return std::unexpected(DeviceError::Unsupported);
+    }
+    [[nodiscard]] virtual std::expected<void, DeviceError> dispatch(std::uint32_t, std::uint32_t,
+                                                                    std::uint32_t) noexcept {
+        return std::unexpected(DeviceError::Unsupported);
+    }
+    [[nodiscard]] virtual std::expected<void, DeviceError> drawIndirect(BufferHandle, std::uint64_t,
+                                                                        std::uint32_t) noexcept {
+        return std::unexpected(DeviceError::Unsupported);
+    }
+
     // Copies mip 0 of an upload buffer into a texture and leaves the texture sampled.
     virtual void copyBufferToTexture(BufferHandle source, TextureHandle destination) noexcept = 0;
     // Copies mip 0 of a texture into a readback buffer with tightly packed texels.
@@ -372,6 +416,15 @@ class STAR_RHI_API Device {
     createBindGroup(const BindGroupDesc &description) = 0;
     [[nodiscard]] virtual std::expected<GraphicsPipelineHandle, DeviceError>
     createGraphicsPipeline(const GraphicsPipelineDesc &description) = 0;
+    [[nodiscard]] virtual std::expected<ComputePipelineHandle, DeviceError>
+    createComputePipeline(const ComputePipelineDesc &) {
+        return std::unexpected(DeviceError::Unsupported);
+    }
+    // Descriptor indices remain usable while their resource handle is alive.
+    [[nodiscard]] virtual std::expected<std::uint32_t, DeviceError>
+    getBufferDescriptorIndex(BufferHandle, BufferDescriptorAccess) const noexcept {
+        return std::unexpected(DeviceError::Unsupported);
+    }
 
     [[nodiscard]] virtual std::expected<void, DeviceError> destroy(BufferHandle buffer) noexcept = 0;
     [[nodiscard]] virtual std::expected<void, DeviceError> destroy(TextureHandle texture) noexcept = 0;
@@ -382,6 +435,9 @@ class STAR_RHI_API Device {
     [[nodiscard]] virtual std::expected<void, DeviceError> destroy(PipelineLayoutHandle layout) noexcept = 0;
     [[nodiscard]] virtual std::expected<void, DeviceError> destroy(BindGroupHandle group) noexcept = 0;
     [[nodiscard]] virtual std::expected<void, DeviceError> destroy(GraphicsPipelineHandle pipeline) noexcept = 0;
+    [[nodiscard]] virtual std::expected<void, DeviceError> destroy(ComputePipelineHandle) noexcept {
+        return std::unexpected(DeviceError::Unsupported);
+    }
     [[nodiscard]] virtual std::expected<void, DeviceError> destroy(SwapchainHandle swapchain) noexcept = 0;
     [[nodiscard]] virtual bool isAlive(BufferHandle buffer) const noexcept = 0;
     [[nodiscard]] virtual bool isAlive(TextureHandle texture) const noexcept = 0;

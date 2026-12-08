@@ -143,6 +143,7 @@ struct PendingDestroy {
 
 class NullDevice final : public Device {
   public:
+    using Device::destroy;
     explicit NullDevice(DeviceCreateInfo createInfo) noexcept : m_createInfo(createInfo) {
         m_capabilities.supportsComputeQueue = true;
         m_capabilities.supportsCopyQueue = true;

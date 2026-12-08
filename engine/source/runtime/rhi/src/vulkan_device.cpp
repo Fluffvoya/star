@@ -689,6 +689,7 @@ class VulkanCommandList final : public CommandList {
 
 class VulkanDevice final : public Device {
   public:
+    using Device::destroy;
     ~VulkanDevice() override {
         if (m_runtime.device != VK_NULL_HANDLE) {
             m_runtime.vk.vkDeviceWaitIdle(m_runtime.device);

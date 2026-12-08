@@ -1,3 +1,5 @@
+#include "gpu_culling.hpp"
+
 #include "core/core.hpp"
 #include "platform/platform.hpp"
 #include "rhi/d3d12.hpp"
@@ -12,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -129,6 +132,7 @@ int main(int argc, char **argv) {
     const std::uint64_t frame_limit = parse_frame_limit(argc, argv);
     const std::filesystem::path executable_dir = std::filesystem::path(argv[0]).parent_path();
     const bool gpu_validation = has_flag(argc, argv, "--gpu-validation");
+    const bool modern = has_flag(argc, argv, "--modern");
 #if defined(__APPLE__)
     constexpr Backend default_backend = Backend::Metal;
 #else
@@ -142,6 +146,10 @@ int main(int argc, char **argv) {
         backend = Backend::D3D12;
     }
     const auto backend_name = backendName(backend);
+    if (modern && backend != Backend::D3D12) {
+        star::log::error(k_log_category, "The Modern triangle path currently requires --d3d12");
+        return 2;
+    }
 
     auto platform = star::PlatformContext::initialize();
     if (!platform) {
@@ -220,6 +228,17 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    std::optional<star::sample::GpuCullingPass> culling;
+    if (modern) {
+        const auto bytecode = loadShaderBytes(executable_dir / "triangle-cull.dxil");
+        const auto pass = star::sample::GpuCullingPass::create(*device, std::as_bytes(std::span(bytecode)));
+        if (!pass) {
+            star::log::error(k_log_category, "Initialize GPU culling failed ({})", static_cast<int>(pass.error()));
+            return 1;
+        }
+        culling = *pass;
+    }
+
     const auto recreate_swapchain = [&]() {
         const auto [width, height] = (*window)->getPixelSize();
         if (width <= 0 || height <= 0) {
@@ -268,6 +287,13 @@ int main(int argc, char **argv) {
         }
         star::rhi::CommandList *commands = *commands_result;
         commands->beginDebugMarker("Present Triangle");
+        if (culling) {
+            const auto culled = culling->cull(*commands);
+            if (!culled) {
+                star::log::error(k_log_category, "Record GPU culling failed ({})", static_cast<int>(culled.error()));
+                return 1;
+            }
+        }
         commands->beginRenderPass(star::rhi::RenderPassBeginInfo{
             .color_target = *image_result,
             .present_after = true,
@@ -276,8 +302,20 @@ int main(int argc, char **argv) {
             .debugName = "Triangle Pass",
         });
         commands->bindGraphicsPipeline(*pipeline_result, {});
-        commands->draw(3);
+        if (culling) {
+            const auto indirect = culling->draw(*commands);
+            if (!indirect) {
+                star::log::error(k_log_category, "Record indirect draws failed ({})",
+                                 static_cast<int>(indirect.error()));
+                return 1;
+            }
+        } else {
+            commands->draw(3);
+        }
         commands->endRenderPass();
+        if (culling) {
+            culling->copyArguments(*commands);
+        }
         commands->endDebugMarker();
 
         const std::array<star::rhi::CommandList *, 1> lists{commands};
@@ -287,6 +325,16 @@ int main(int argc, char **argv) {
             running = false;
             device->endFrame();
             break;
+        }
+        if (culling) {
+            const auto visible = culling->verify(*device);
+            if (!visible) {
+                star::log::error(k_log_category, "GPU culling readback failed ({})", static_cast<int>(visible.error()));
+                return 1;
+            }
+            if (rendered == 0) {
+                star::log::info(k_log_category, "Verified {} visible GPU-generated indirect draws", *visible);
+            }
         }
         auto presented = device->present(swapchain);
         if (!presented && presented.error() == star::rhi::DeviceError::Outdated) {
