@@ -1,5 +1,6 @@
 #include "test_support.hpp"
 
+#include "rhi/metal.hpp"
 #include "rhi/render_graph.hpp"
 #include "rhi/rhi.hpp"
 #include "rhi/shader_compiler.hpp"
@@ -468,6 +469,40 @@ STAR_TEST(vulkanDeviceCreatesSampledTextureBindings) {
     }
     STAR_CHECK((*device)->destroy(*layout) && (*device)->destroy(*view) && (*device)->destroy(*sampler) &&
                (*device)->destroy(*texture));
+}
+
+STAR_TEST(metalDeviceCopiesThroughPrivateHeapBuffer) {
+    if (!std::getenv("STAR_TEST_REQUIRE_METAL")) {
+        return;
+    }
+    using namespace star::rhi;
+    const auto device = createMetalDevice();
+    STAR_CHECK(device);
+    constexpr std::array source{0x01020304U, 42U, 0xffffffffU, 0U};
+    const auto upload = (*device)->createBuffer({.size = sizeof(source),
+                                                 .usage = BufferUsage::CopySource,
+                                                 .memory = MemoryType::Upload,
+                                                 .debugName = "Metal smoke upload"});
+    const auto gpu = (*device)->createBuffer({.size = sizeof(source),
+                                              .usage = BufferUsage::CopySource | BufferUsage::CopyDestination,
+                                              .memory = MemoryType::GpuOnly,
+                                              .debugName = "Metal smoke heap buffer"});
+    const auto readback = (*device)->createBuffer({.size = sizeof(source),
+                                                   .usage = BufferUsage::CopyDestination,
+                                                   .memory = MemoryType::Readback,
+                                                   .debugName = "Metal smoke readback"});
+    STAR_CHECK(upload && gpu && readback);
+    STAR_CHECK((*device)->writeBuffer(*upload, std::as_bytes(std::span(source))));
+    const auto commands = (*device)->beginCommandList(QueueType::Graphics);
+    STAR_CHECK(commands);
+    (*commands)->copyBuffer(*upload, *gpu, sizeof(source));
+    (*commands)->copyBuffer(*gpu, *readback, sizeof(source));
+    const std::array list{*commands};
+    STAR_CHECK((*device)->submit(QueueType::Graphics, list, {}));
+    std::array<std::uint32_t, source.size()> result{};
+    STAR_CHECK((*device)->readBuffer(*readback, std::as_writable_bytes(std::span(result))));
+    STAR_CHECK(result == source);
+    STAR_CHECK((*device)->destroy(*upload) && (*device)->destroy(*gpu) && (*device)->destroy(*readback));
 }
 
 } // namespace

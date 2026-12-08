@@ -178,6 +178,8 @@ struct ShaderModuleDesc {
     std::span<const std::uint32_t> spirv;
     std::string_view debugName;
     std::span<const std::byte> dxil{};
+    std::string_view msl{};
+    std::string_view entry_point = "main";
 };
 
 enum class FilterMode : std::uint8_t { Nearest, Linear };
@@ -388,7 +390,7 @@ class STAR_RHI_API Device {
     createSwapchain(const SwapchainDesc &description) = 0;
     [[nodiscard]] virtual std::expected<SwapchainInfo, DeviceError>
     getSwapchainInfo(SwapchainHandle swapchain) const = 0;
-    // Returns the swapchain image to render into. Textures stay valid until the next resize.
+    // Returns the swapchain image to render into. Use the image only during its acquisition.
     [[nodiscard]] virtual std::expected<TextureHandle, DeviceError> acquireNextImage(SwapchainHandle swapchain) = 0;
     [[nodiscard]] virtual std::expected<void, DeviceError>
     resizeSwapchain(SwapchainHandle swapchain, std::uint32_t width, std::uint32_t height) = 0;
