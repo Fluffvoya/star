@@ -1,8 +1,12 @@
 #include "asset-pipeline/asset_database.hpp"
+#include "asset-pipeline/cook_plan.hpp"
 #include "test_support.hpp"
 
+#include <algorithm>
+#include <array>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <string_view>
 
 namespace {
@@ -36,6 +40,15 @@ struct ContentDirectory {
         output << contents;
         output.close();
         STAR_CHECK(output.good());
+    }
+
+    void writeAsset(const fs::path &name, const AssetMeta &meta) const {
+        const auto sidecar = writeAssetMeta(meta);
+        STAR_CHECK(sidecar);
+        auto meta_path = name;
+        meta_path += ".meta";
+        write(name, "asset");
+        write(meta_path, *sidecar);
     }
 };
 
@@ -119,4 +132,96 @@ STAR_TEST(asset_database_failed_scan_preserves_previous_snapshot) {
     STAR_CHECK(!invalid.has_value());
     STAR_CHECK(invalid.error().code == AssetDatabaseErrorCode::InvalidMeta);
     STAR_CHECK(database.findMeta("hero.glb") == indexed);
+}
+
+STAR_TEST(cook_plan_traverses_roots_and_sub_assets_once) {
+    using star::Guid;
+    ContentDirectory content;
+    const auto scene = Guid::generate();
+    const auto animation = Guid::generate();
+    const auto audio = Guid::generate();
+    const auto texture = Guid::generate();
+    const auto optional = Guid::generate();
+    const auto model = *readAssetMeta(meta_yaml);
+    const auto mesh = model.sub_assets.front().guid;
+    content.writeAsset("start.scene", {scene, "star::SceneImporter", 1, {}, {}, {}});
+    content.writeAsset("idle.san", {animation, "star::AnimationImporter", 1, {}, {}, {}});
+    content.writeAsset("menu.audio", {audio, "star::AudioImporter", 1, {}, {}, {}});
+    content.writeAsset("unused.texture", {texture, "star::TextureImporter", 1, {}, {}, {}});
+    content.writeAsset("hero.glb", model);
+
+    AssetDatabase database;
+    STAR_CHECK(database.scan(content.root));
+    std::map<Guid, unsigned> visits;
+    const std::array always_cook{audio, scene, audio};
+    const CookDependencyScanner scan = [&](Guid guid, const AssetLocation &location, const AssetMeta &meta) {
+        ++visits[guid];
+        if (guid == scene) {
+            return std::vector<CookReference>{
+                {mesh, {}, {}, "/Mesh"}, {mesh, {}, {}, "/InstancedMesh"}, {optional, {}, {}, "/Music", false}};
+        }
+        if (guid == mesh) {
+            STAR_CHECK(location.sub_asset_index == 0);
+            STAR_CHECK(meta.guid == model.guid);
+            return std::vector<CookReference>{{scene, {}, {}, "/PreviewScene"}, {animation, {}, {}, "/Idle"}};
+        }
+        return std::vector<CookReference>{};
+    };
+    const auto plan = planCook(database, "start.scene", always_cook, scan);
+    STAR_CHECK(plan);
+    STAR_CHECK(plan->reachable.size() == 4);
+    STAR_CHECK(plan->reachable.at(scene).dependencies == std::vector<Guid>{mesh});
+    const std::vector mesh_dependencies{std::min(scene, animation), std::max(scene, animation)};
+    STAR_CHECK(plan->reachable.at(mesh).dependencies == mesh_dependencies);
+    STAR_CHECK(plan->reachable.at(animation).dependencies.empty());
+    STAR_CHECK(plan->reachable.at(audio).dependencies.empty());
+    STAR_CHECK(visits.size() == 4);
+    for (const auto &[guid, asset] : plan->reachable) {
+        STAR_CHECK(visits.at(guid) == 1);
+    }
+    STAR_CHECK(plan->unreferenced.size() == 2);
+    STAR_CHECK(plan->unreferenced.front() == std::min(model.guid, texture));
+    STAR_CHECK(plan->unreferenced.back() == std::max(model.guid, texture));
+}
+
+STAR_TEST(cook_plan_propagates_required_reference_and_strict_scanner_diagnostics) {
+    using star::Guid;
+    ContentDirectory content;
+    const auto scene = Guid::generate();
+    const auto object = Guid::generate();
+    const auto target = Guid::generate();
+    constexpr std::string_view type = "game::ModelComponent";
+    content.writeAsset("start.scene", {scene, "star::SceneImporter", 1, {}, {}, {}});
+    AssetDatabase database;
+    STAR_CHECK(database.scan(content.root));
+
+    const CookDependencyScanner scan = [&](Guid, const AssetLocation &, const AssetMeta &) {
+        return std::vector<CookReference>{{target, object, std::string(type), "/model"}};
+    };
+    const auto missing_root = planCook(database, "missing.scene", {}, scan);
+    STAR_CHECK(!missing_root && missing_root.error().code == CookPlanErrorCode::MissingStartupScene);
+    STAR_CHECK(missing_root.error().source == fs::path("missing.scene"));
+
+    const auto missing_always = planCook(database, "start.scene", std::array{target}, scan);
+    STAR_CHECK(!missing_always && missing_always.error().field == "/AlwaysCook/0");
+    STAR_CHECK(missing_always.error().target == target);
+
+    const auto missing_dependency = planCook(database, "start.scene", {}, scan);
+    STAR_CHECK(!missing_dependency && missing_dependency.error().code == CookPlanErrorCode::MissingRequiredAsset);
+    STAR_CHECK(missing_dependency.error().source == fs::path("start.scene"));
+    STAR_CHECK(missing_dependency.error().asset == scene && missing_dependency.error().object == object);
+    STAR_CHECK(missing_dependency.error().type == type && missing_dependency.error().field == "/model");
+    STAR_CHECK(missing_dependency.error().target == target);
+
+    const auto invalid =
+        planCook(database, "start.scene", {},
+                 [&](Guid, const AssetLocation &,
+                     const AssetMeta &) -> std::expected<std::vector<CookReference>, CookPlanError> {
+                     return std::unexpected(
+                         CookPlanError{CookPlanErrorCode::InvalidRuntimeData, {}, {}, object, {}, "/futureField", {}});
+                 });
+    STAR_CHECK(!invalid && invalid.error().code == CookPlanErrorCode::InvalidRuntimeData);
+    STAR_CHECK(invalid.error().source == fs::path("start.scene") && invalid.error().asset == scene);
+    STAR_CHECK(invalid.error().object == object && invalid.error().type == "star::SceneImporter");
+    STAR_CHECK(invalid.error().field == "/futureField");
 }
