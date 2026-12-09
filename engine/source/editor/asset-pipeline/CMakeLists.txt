@@ -3,6 +3,7 @@ star_add_module(AssetPipeline asset-pipeline
     include/asset-pipeline/audio_importer.hpp
     include/asset-pipeline/cached_audio_import.hpp
     include/asset-pipeline/cached_sprite_atlas_import.hpp
+    include/asset-pipeline/cook_plan.hpp
     include/asset-pipeline/sprite_atlas_importer.hpp
     include/asset-pipeline/convex_decomposition.hpp
     include/asset-pipeline/derived_data_cache.hpp
@@ -15,6 +16,7 @@ star_add_module(AssetPipeline asset-pipeline
     src/audio_importer.cpp
     src/cached_audio_import.cpp
     src/cached_sprite_atlas_import.cpp
+    src/cook_plan.cpp
     src/sprite_atlas_importer.cpp
     src/convex_decomposition.cpp
     src/derived_data_cache.cpp
