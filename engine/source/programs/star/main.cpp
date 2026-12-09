@@ -1,3 +1,4 @@
+#include "asset/pak.hpp"
 #include "editor/file_io.hpp"
 #include "editor/project_cook.hpp"
 #include "serialization/archive.hpp"
@@ -70,6 +71,8 @@ std::expected<void, std::string> writeCookedProject(const CookedProject &cooked,
 
     const auto prepared = staging / "Cooked";
     ArchiveValue::Mapping registry;
+    std::vector<PakInputAsset> pak_assets;
+    pak_assets.reserve(cooked.assets.size());
     for (const auto &[guid, asset] : cooked.assets) {
         const auto id = guid.toString();
         const std::string filename = id + ".bin";
@@ -79,9 +82,11 @@ std::expected<void, std::string> writeCookedProject(const CookedProject &cooked,
             return std::unexpected(written.error().message);
         }
         ArchiveValue::Sequence dependencies;
-        for (const auto dependency : cooked.plan.reachable.at(guid).dependencies) {
+        const auto &asset_dependencies = cooked.plan.reachable.at(guid).dependencies;
+        for (const auto dependency : asset_dependencies) {
             dependencies.push_back({dependency.toString()});
         }
+        pak_assets.push_back({guid, asset.type, asset.bytes, asset_dependencies});
         registry.emplace(id,
                          ArchiveValue{ArchiveValue::Mapping{{"Type", {asset.type}},
                                                             {"File", {filename}},
@@ -100,6 +105,14 @@ std::expected<void, std::string> writeCookedProject(const CookedProject &cooked,
         return std::unexpected("Cannot serialize cooked asset registry");
     }
     if (const auto written = writeEditorFile(prepared / "asset-registry.yaml", *yaml); !written) {
+        return std::unexpected(written.error().message);
+    }
+    const auto pak = writePak(pak_assets);
+    if (!pak) {
+        return std::unexpected("Cannot build Game.pak, error " + std::to_string(static_cast<unsigned>(pak.error())));
+    }
+    const std::string_view pak_bytes{reinterpret_cast<const char *>(pak->data()), pak->size()};
+    if (const auto written = writeEditorFile(prepared / "Game.pak", pak_bytes); !written) {
         return std::unexpected(written.error().message);
     }
 

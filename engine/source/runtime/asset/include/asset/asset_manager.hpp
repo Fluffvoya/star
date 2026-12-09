@@ -3,6 +3,7 @@
 #include "asset/audio_clip_asset.hpp"
 #include "asset/export.hpp"
 #include "asset/model_asset.hpp"
+#include "asset/pak.hpp"
 #include "asset/skinned_model.hpp"
 #include "core/guid.hpp"
 
@@ -111,6 +112,8 @@ class STAR_ASSET_API AssetManager final {
     AssetManager &operator=(const AssetManager &) = delete;
 
     [[nodiscard]] std::expected<void, AssetLoadError> registerBlob(Guid guid, const std::filesystem::path &path);
+    // A later mount overrides a matching GUID. Handles previously returned retain their version.
+    [[nodiscard]] std::expected<void, PakError> mountPak(PakArchive archive);
     [[nodiscard]] std::expected<AssetBlobHandle, AssetLoadError> loadAsync(Guid guid);
     [[nodiscard]] std::expected<AssetBlobHandle, AssetLoadError> load(Guid guid);
 
@@ -149,6 +152,7 @@ class STAR_ASSET_API AssetManager final {
     std::uint32_t m_retention_frames;
     std::map<Guid, Source> m_sources;
     std::map<Guid, std::shared_ptr<detail::AssetLoadEntry>> m_loaded;
+    PakMounts m_paks;
 };
 
 // A GUID reference does not retain a loaded asset.

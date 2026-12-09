@@ -53,43 +53,60 @@ std::expected<std::vector<std::byte>, AssetLoadError> readBlob(const std::filesy
     return bytes;
 }
 
-std::expected<detail::AssetPayload, AssetLoadError> readAsset(const std::filesystem::path &path,
-                                                              detail::AssetKind kind) {
-    auto bytes = readBlob(path);
-    if (!bytes) {
-        return std::unexpected(bytes.error());
+detail::AssetKind pakKind(std::string_view type) {
+    using detail::AssetKind;
+    if (type == "Texture") {
+        return AssetKind::Texture;
     }
+    if (type == "StaticModel") {
+        return AssetKind::Model;
+    }
+    if (type == "SkinnedModel") {
+        return AssetKind::SkinnedModel;
+    }
+    if (type == "Material") {
+        return AssetKind::Material;
+    }
+    if (type == "AudioClip") {
+        return AssetKind::AudioClip;
+    }
+    return AssetKind::Blob;
+}
+
+std::expected<detail::AssetPayload, AssetLoadError> decodeAsset(std::vector<std::byte> bytes, detail::AssetKind kind,
+                                                               bool cooked) {
     switch (kind) {
     case detail::AssetKind::Blob:
-        return std::move(*bytes);
+        return bytes;
     case detail::AssetKind::Texture:
-        if (auto texture = readTextureAsset(*bytes)) {
+        if (auto texture = readTextureAsset(bytes)) {
             return std::move(*texture);
         }
         break;
     case detail::AssetKind::Model:
-        if (auto model = readModelAsset(*bytes)) {
+        if (auto model = readModelAsset(bytes)) {
             return std::move(*model);
         }
         break;
     case detail::AssetKind::Material: {
-        const std::string_view text{reinterpret_cast<const char *>(bytes->data()), bytes->size()};
-        const auto document = serialization::readYaml(text);
+        const std::string_view text{reinterpret_cast<const char *>(bytes.data()), bytes.size()};
+        const auto document = cooked ? serialization::readBinary(bytes) : serialization::readYaml(text);
         if (!document) {
             break;
         }
-        if (auto material = readMaterial(*document, serialization::LoadPolicy::Preserve)) {
+        if (auto material = readMaterial(*document, cooked ? serialization::LoadPolicy::Strict
+                                                           : serialization::LoadPolicy::Preserve)) {
             return std::move(*material);
         }
         break;
     }
     case detail::AssetKind::AudioClip:
-        if (auto clip = readAudioClipAsset(*bytes)) {
+        if (auto clip = readAudioClipAsset(bytes)) {
             return std::move(*clip);
         }
         break;
     case detail::AssetKind::SkinnedModel:
-        if (auto model = readSkinnedModel(*bytes)) {
+        if (auto model = readSkinnedModel(bytes)) {
             return std::move(*model);
         }
         break;
@@ -156,6 +173,26 @@ std::expected<void, AssetLoadError> AssetManager::registerBlob(Guid guid, const 
     return registerSource(guid, path, detail::AssetKind::Blob);
 }
 
+std::expected<void, PakError> AssetManager::mountPak(PakArchive archive) {
+    auto mounted = m_paks.mount(archive);
+    if (!mounted) {
+        return mounted;
+    }
+    for (auto it = m_loaded.begin(); it != m_loaded.end();) {
+        if (archive.find(it->first) == nullptr) {
+            ++it;
+            continue;
+        }
+        const auto &entry = it->second;
+        if (entry->state.load(std::memory_order_relaxed) == AssetState::Loading) {
+            entry->job.wait();
+            entry->publish();
+        }
+        it = m_loaded.erase(it);
+    }
+    return {};
+}
+
 std::expected<void, AssetLoadError> AssetManager::registerSource(Guid guid, const std::filesystem::path &path,
                                                                  detail::AssetKind kind) {
     std::error_code error;
@@ -174,11 +211,12 @@ std::expected<AssetBlobHandle, AssetLoadError> AssetManager::loadAsync(Guid guid
 }
 
 std::expected<AssetBlobHandle, AssetLoadError> AssetManager::loadSourceAsync(Guid guid, detail::AssetKind kind) {
+    const auto *archive = m_paks.findArchive(guid);
     const auto source = m_sources.find(guid);
-    if (source == m_sources.end()) {
+    if (archive == nullptr && source == m_sources.end()) {
         return std::unexpected(AssetLoadError::NotRegistered);
     }
-    if (source->second.kind != kind) {
+    if ((archive != nullptr ? pakKind(archive->find(guid)->type) : source->second.kind) != kind) {
         return std::unexpected(AssetLoadError::TypeMismatch);
     }
     if (const auto loaded = m_loaded.find(guid); loaded != m_loaded.end()) {
@@ -190,9 +228,13 @@ std::expected<AssetBlobHandle, AssetLoadError> AssetManager::loadSourceAsync(Gui
     try {
         // The manager retains loading entries through completion, including at shutdown.
         entry->job = Jobs::run(
-            [pending = entry.get(), path = source->second.path, kind]() noexcept {
+            [pending = entry.get(), guid, kind, pak = archive != nullptr ? std::optional(*archive) : std::nullopt,
+             path = archive == nullptr ? source->second.path : std::filesystem::path{}]() noexcept {
                 try {
-                    pending->result = readAsset(path, kind);
+                    auto bytes = pak ? pak->read(guid).transform_error([](PakError) { return AssetLoadError::ReadFailed; })
+                                     : readBlob(path);
+                    pending->result = std::move(bytes).and_then(
+                        [kind, cooked = pak.has_value()](auto data) { return decodeAsset(std::move(data), kind, cooked); });
                 } catch (...) {
                     pending->result = std::unexpected(AssetLoadError::ReadFailed);
                 }

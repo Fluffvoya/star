@@ -22,6 +22,7 @@ class STAR_CORE_API Guid final {
     constexpr Guid() = default;
 
     [[nodiscard]] static Guid generate();
+    [[nodiscard]] static constexpr Guid fromBytes(std::array<std::uint8_t, 16> bytes) { return Guid(bytes); }
     [[nodiscard]] static std::expected<Guid, GuidParseError> parse(std::string_view text);
 
     [[nodiscard]] constexpr bool isValid() const {

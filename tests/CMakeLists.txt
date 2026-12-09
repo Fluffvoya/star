@@ -78,6 +78,7 @@ if(TARGET StarHeaderTool)
 endif()
 
 target_sources(StarAssetTests PRIVATE "${PROJECT_SOURCE_DIR}/engine/source/runtime/asset/tests/material_tests.cpp")
+target_sources(StarAssetTests PRIVATE "${PROJECT_SOURCE_DIR}/engine/source/runtime/asset/tests/pak_tests.cpp")
 if(STAR_BUILD_SKELETAL_ANIMATION AND TARGET StarAssetPipeline)
     target_sources(StarAnimationTests PRIVATE
         "${PROJECT_SOURCE_DIR}/engine/source/runtime/animation/tests/skeletal_animation_tests.cpp")
