@@ -3,6 +3,7 @@
 #include "editor/command.hpp"
 #include "editor/document.hpp"
 #include "editor/project.hpp"
+#include "editor/project_cook.hpp"
 #include "editor/sprite_atlas_editor.hpp"
 #include "editor/texture_preview.hpp"
 #include "scene/components.hpp"
@@ -253,6 +254,7 @@ Name: Example
 EngineVersion: "0.1.0"
 Modules: ["Build/Game.so"]
 StartupScene: "Content/Start.scene"
+AlwaysCook: ["00000000000000000000000000000002"]
 FutureSetting: {Mode: retained}
 )yaml";
         file.close();
@@ -262,6 +264,8 @@ FutureSetting: {Mode: retained}
     STAR_CHECK(project);
     STAR_CHECK((*project)->getSettings().name == "Example");
     STAR_CHECK((*project)->getSettings().modules.size() == 1);
+    STAR_CHECK((*project)->getSettings().always_cook ==
+               std::vector{*star::Guid::parse("00000000000000000000000000000002")});
     STAR_CHECK((*project)->resolve((*project)->getSettings().modules.front()) == path.parent_path() / "Build/Game.so");
     auto edited = (*project)->getSettings();
     edited.startup_scene = "invalid.txt";
@@ -272,6 +276,7 @@ FutureSetting: {Mode: retained}
     STAR_CHECK((*project)->save(edited));
     auto reopened = EditorProject::open(path);
     STAR_CHECK(reopened && (*reopened)->getSettings().name == "Renamed");
+    STAR_CHECK((*reopened)->getSettings().always_cook == edited.always_cook);
     STAR_CHECK((*reopened)->resolve((*reopened)->getSettings().startup_scene) ==
                path.parent_path() / "Content/Next.scene");
     std::ifstream saved(path);
@@ -280,6 +285,60 @@ FutureSetting: {Mode: retained}
     saved.close();
     std::filesystem::remove(path);
 }
+
+#if defined(STAR_WITH_PROJECT_COOK)
+STAR_TEST(projectCookPlansContentRootsAndRejectsMissingReferences) {
+    using namespace star;
+    using namespace star::asset_pipeline;
+    using namespace star::editor;
+    const auto root = temp_scene_path(Guid::generate().toString()).replace_extension();
+    struct Cleanup {
+        std::filesystem::path root;
+        ~Cleanup() {
+            std::error_code ignored;
+            std::filesystem::remove_all(root, ignored);
+        }
+    } cleanup{root};
+    const auto content = root / "Content";
+    std::filesystem::create_directories(content);
+    const auto path = root / "game.starproject";
+    const Guid scene = Guid::generate();
+    const Guid extra = Guid::generate();
+    const auto write_asset = [&](std::string_view filename, Guid guid, std::string importer) {
+        const auto source = content / filename;
+        std::ofstream(source) << "source";
+        const auto meta = writeAssetMeta({guid, std::move(importer), 1, {}, {}, {}});
+        STAR_CHECK(meta);
+        auto sidecar = source;
+        sidecar += ".meta";
+        std::ofstream(sidecar) << *meta;
+    };
+    write_asset("start.scene", scene, "Scene");
+    write_asset("extra.mat", extra, "Material");
+    std::ofstream(path)
+        << "StarFile: Project\nVersion: 1\nName: Test\nStartupScene: Content/start.scene\nAlwaysCook: [\""
+        << extra.toString() << "\"]\n";
+    const auto project = EditorProject::open(path);
+    STAR_CHECK(project);
+    const CookDependencyScanner scanner = [](Guid, const AssetLocation &, const AssetMeta &) {
+        return std::vector<CookReference>{};
+    };
+    const auto planned = planProjectCook(**project, scanner);
+    STAR_CHECK(planned && planned->reachable.size() == 2 && planned->reachable.contains(scene) &&
+               planned->reachable.contains(extra));
+    auto settings = (*project)->getSettings();
+    settings.always_cook = {Guid::generate()};
+    STAR_CHECK((*project)->save(settings));
+    const auto missing = planProjectCook(**project, scanner);
+    STAR_CHECK(!missing && missing.error().code == CookPlanErrorCode::MissingRequiredAsset &&
+               missing.error().source == path && missing.error().field == "/AlwaysCook/0");
+    settings.startup_scene = "../start.scene";
+    STAR_CHECK((*project)->save(settings));
+    const auto outside = planProjectCook(**project, scanner);
+    STAR_CHECK(!outside && outside.error().code == CookPlanErrorCode::MissingStartupScene &&
+               outside.error().source == path);
+}
+#endif
 
 #ifdef STAR_GAME_MODULE_PATH
 namespace {

@@ -12,6 +12,7 @@ struct ProjectSettings {
     std::filesystem::path startup_scene;
     std::filesystem::path build_directory;
     std::string build_configuration;
+    std::vector<Guid> always_cook;
 };
 
 [[nodiscard]] STAR_EDITORCORE_API const reflect::TypeInfo &projectSettingsType();

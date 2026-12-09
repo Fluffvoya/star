@@ -27,6 +27,7 @@ enum class CookPlanErrorCode : std::uint8_t {
     InvalidRuntimeData,
     MissingScanner,
     AllocationFailed,
+    InvalidContentDatabase,
 };
 
 struct CookPlanError {

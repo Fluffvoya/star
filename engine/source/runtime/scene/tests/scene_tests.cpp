@@ -1184,6 +1184,10 @@ STAR_TEST(prefabInstantiatesFreshGuidsAndAppliesOverrides) {
     STAR_CHECK(prefab);
     const auto source_root = scene.findObject(*parent)->getGuid();
     const auto prefab_asset = Guid::generate();
+    const auto unsupported =
+        instantiatePrefabYaml(scene, *prefab + "Future: ignored\n", prefab_asset, {}, LoadPolicy::Strict);
+    STAR_CHECK(!unsupported && unsupported.error().code == ArchiveErrorCode::UnknownField &&
+               unsupported.error().path == "/Future");
     const std::array overrides{
         PrefabOverride{source_root, "Name", ArchiveValue{std::string("Instance")}},
         PrefabOverride{
@@ -1202,6 +1206,25 @@ STAR_TEST(prefabInstantiatesFreshGuidsAndAppliesOverrides) {
     STAR_CHECK(!savePrefabYaml(scene, first->root));
     const auto saved = saveSceneYaml(scene);
     STAR_CHECK(saved && saved->contains("PrefabInstance") && saved->contains("RootGuidInPrefab"));
+}
+
+STAR_TEST(strictSceneArchiveValidatesRootFieldsInYamlAndBinary) {
+    using namespace star;
+    using namespace star::serialization;
+    World world;
+    const std::string known = "StarFile: Scene\nVersion: 1\nScene: {Name: Forest}\nGameObjects: []\n";
+    STAR_CHECK(loadSceneYaml(world, known, LoadPolicy::Strict));
+    const auto source = known + "Future: retained\n";
+    const auto rejected = loadSceneYaml(world, source, LoadPolicy::Strict);
+    STAR_CHECK(!rejected && rejected.error().code == ArchiveErrorCode::UnknownField &&
+               rejected.error().path == "/Future");
+    const auto loaded = loadSceneYaml(world, source);
+    STAR_CHECK(loaded);
+    const auto bytes = saveSceneBinary(*loaded->scene);
+    STAR_CHECK(bytes);
+    const auto strict_binary = loadSceneBinary(world, *bytes, LoadPolicy::Strict);
+    STAR_CHECK(!strict_binary && strict_binary.error().path == "/Future");
+    STAR_CHECK(loadSceneBinary(world, *bytes));
 }
 
 STAR_TEST(sceneYamlRejectsMalformedReferencesWithoutChangingExistingScenes) {
