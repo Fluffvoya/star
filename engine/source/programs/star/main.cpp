@@ -72,7 +72,7 @@ std::expected<void, std::string> writeCookedProject(const CookedProject &cooked,
     const auto prepared = staging / "Cooked";
     ArchiveValue::Mapping registry;
     std::vector<PakInputAsset> pak_assets;
-    pak_assets.reserve(cooked.assets.size());
+    pak_assets.reserve(cooked.assets.size() + 1);
     for (const auto &[guid, asset] : cooked.assets) {
         const auto id = guid.toString();
         const std::string filename = id + ".bin";
@@ -107,6 +107,11 @@ std::expected<void, std::string> writeCookedProject(const CookedProject &cooked,
     if (const auto written = writeEditorFile(prepared / "asset-registry.yaml", *yaml); !written) {
         return std::unexpected(written.error().message);
     }
+    const auto variants = writeShaderVariants(cooked.shader_variants);
+    if (!variants) {
+        return std::unexpected("Cannot serialize the shader variant manifest");
+    }
+    pak_assets.push_back({shader_variant_manifest_guid, "ShaderVariants", *variants, {}});
     const auto pak = writePak(pak_assets);
     if (!pak) {
         return std::unexpected("Cannot build Game.pak, error " + std::to_string(static_cast<unsigned>(pak.error())));

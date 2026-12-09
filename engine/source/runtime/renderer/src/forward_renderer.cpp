@@ -1,5 +1,7 @@
 #include "renderer/forward_renderer.hpp"
 
+#include "asset/shader_variants.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <exception>
@@ -357,6 +359,7 @@ class VulkanForwardPasses {
             vk.vkDestroyImageView(device, layer, nullptr);
         }
         vk.vkDestroyPipeline(device, m_cluster_pipeline, nullptr);
+        vk.vkDestroyPipelineCache(device, m_pipeline_cache, nullptr);
         vk.vkDestroyPipelineLayout(device, m_layout, nullptr);
         vk.vkDestroyDescriptorPool(device, m_descriptor_pool, nullptr);
         vk.vkDestroyDescriptorPool(device, m_material_pool, nullptr);
@@ -429,6 +432,7 @@ class VulkanForwardPasses {
     VkDescriptorSetLayout m_descriptor_layout = VK_NULL_HANDLE;
     VkDescriptorSet m_descriptors = VK_NULL_HANDLE;
     VkPipeline m_cluster_pipeline = VK_NULL_HANDLE;
+    VkPipelineCache m_pipeline_cache = VK_NULL_HANDLE;
     // Indexed by single/double sided.
     std::array<VkPipeline, 2> m_depth_pipelines{};
     std::array<VkPipeline, 2> m_shadow_pipelines{};
@@ -553,20 +557,46 @@ void VulkanForwardPasses::initialize(const StaticModelAsset &model, const Forwar
     layout.pushConstantRangeCount = 1;
     layout.pPushConstantRanges = &constants;
     check(vk.vkCreatePipelineLayout(device, &layout, nullptr, &m_layout), "Create pipeline layout");
+    const auto cache = vkInfo<VkPipelineCacheCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO);
+    check(vk.vkCreatePipelineCache(device, &cache, nullptr, &m_pipeline_cache), "Create forward pipeline cache");
 
     const auto destroy_shader = [&](VkShaderModule shader) { vk.vkDestroyShaderModule(device, shader, nullptr); };
     using Shader = std::unique_ptr<std::remove_pointer_t<VkShaderModule>, decltype(destroy_shader)>;
     const Shader vertex(loadShader(options.shader_directory / "forward-vertex.spv"), destroy_shader);
-    const auto &state = material.variant.state;
     const Shader lit_fragment(loadShader(options.shader_directory / "forward-fragment.spv"), destroy_shader);
     const Shader unlit_fragment(loadShader(options.shader_directory / "forward-unlit.spv"), destroy_shader);
     const std::array<VkShaderModule, 2> fragments{lit_fragment.get(), unlit_fragment.get()};
     constexpr std::array color_passes{DrawPass::ColorOpaque, DrawPass::ColorMasked, DrawPass::ColorTransparent};
+    std::array<std::array<std::array<bool, 3>, 2>, 2> needed{};
+    const bool has_manifest = options.shader_variant_pak != nullptr;
+    if (has_manifest) {
+        const auto bytes = options.shader_variant_pak->read(shader_variant_manifest_guid);
+        if (!bytes) {
+            throw std::runtime_error("Cannot read the forward shader variant manifest");
+        }
+        const auto variants = readShaderVariants(*bytes);
+        if (!variants) {
+            throw std::runtime_error("Invalid forward shader variant manifest");
+        }
+        for (const auto &[shader, state] : *variants) {
+            if (shader == builtin_forward_shader && state.depth_test) {
+                needed[static_cast<std::size_t>(state.shading)][state.double_sided ? 1 : 0]
+                      [static_cast<std::size_t>(state.blend)] = true;
+            }
+        }
+        // Embedded defaults and mesh overrides can produce an effective state outside the authored manifest.
+        for (const auto &part : m_parts) {
+            needed[static_cast<std::size_t>(part.shading)][part.double_sided ? 1 : 0]
+                  [static_cast<std::size_t>(part.blend)] = true;
+        }
+    }
     for (std::size_t shading = 0; shading < fragments.size(); ++shading) {
         for (std::size_t sided = 0; sided < m_depth_pipelines.size(); ++sided) {
             for (std::size_t pass = 0; pass < color_passes.size(); ++pass) {
-                m_color_pipelines[shading][sided][pass] =
-                    createPipeline(vertex.get(), fragments[shading], resolution, sided != 0, color_passes[pass]);
+                if (!has_manifest || needed[shading][sided][pass]) {
+                    m_color_pipelines[shading][sided][pass] =
+                        createPipeline(vertex.get(), fragments[shading], resolution, sided != 0, color_passes[pass]);
+                }
             }
         }
     }
@@ -583,7 +613,7 @@ void VulkanForwardPasses::initialize(const StaticModelAsset &model, const Forwar
     compute.stage.module = cluster.get();
     compute.stage.pName = "main";
     compute.layout = m_layout;
-    check(vk.vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &compute, nullptr, &m_cluster_pipeline),
+    check(vk.vkCreateComputePipelines(device, m_pipeline_cache, 1, &compute, nullptr, &m_cluster_pipeline),
           "Create cluster compute pipeline");
 
     check(vk.vkEndCommandBuffer(m_upload_commands), "End static resource upload");
@@ -1082,7 +1112,7 @@ VkPipeline VulkanForwardPasses::createPipeline(VkShaderModule vertex, VkShaderMo
     info.pColorBlendState = &blend;
     info.layout = m_layout;
     VkPipeline pipeline = VK_NULL_HANDLE;
-    check(m_gpu.vk.vkCreateGraphicsPipelines(m_gpu.device, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline),
+    check(m_gpu.vk.vkCreateGraphicsPipelines(m_gpu.device, m_pipeline_cache, 1, &info, nullptr, &pipeline),
           "Create graphics pipeline");
     return pipeline;
 }
@@ -1224,6 +1254,9 @@ void VulkanForwardPasses::drawParts(const DrawConstants &frame, DrawPass pass) c
             const auto pipeline = pass == DrawPass::Depth    ? m_depth_pipelines[sided]
                                   : pass == DrawPass::Shadow ? m_shadow_pipelines[sided]
                                                              : m_color_pipelines[shading][sided][pass_index];
+            if (pipeline == VK_NULL_HANDLE) {
+                continue;
+            }
             vk.vkCmdBindPipeline(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
             for (const auto &part : m_parts) {
                 if (!matches(part) || is_sided(part.double_sided) != sided ||
@@ -1343,6 +1376,9 @@ bool validGeometry(const StaticModelAsset &model) {
             return false;
         }
         if (part.material) {
+            if (part.material->blend > MaterialBlendMode::Transparent || part.material->shading > MaterialShadingModel::Unlit) {
+                return false;
+            }
             for (const auto index : {part.material->base_color_texture, part.material->metallic_roughness_texture}) {
                 if (index && *index >= model.textures.size()) {
                     return false;
@@ -1377,7 +1413,7 @@ bool validTexture(const TextureAsset &texture) {
 
 ForwardMaterial defaultForwardMaterial() {
     ForwardMaterial material{};
-    material.variant.shader = Guid::parse("6cab949113d24a3db5bb89eadb57769b").value();
+    material.variant.shader = builtin_forward_shader;
     material.variant.state.double_sided = true;
     return material;
 }

@@ -2,6 +2,7 @@
 
 #include "asset/material.hpp"
 #include "asset/model_asset.hpp"
+#include "asset/pak.hpp"
 #include "renderer/export.hpp"
 #include "renderer/render_scene.hpp"
 
@@ -40,6 +41,8 @@ struct ForwardRenderOptions {
     std::uint32_t camera_index = 0;
     // Optional per-part flags consumed during create().
     std::span<const std::uint8_t> shadow_casters{};
+    // Optional archive containing the cooked shader variant manifest. Used only during create().
+    const PakArchive *shader_variant_pak = nullptr;
 };
 
 struct ForwardImage {

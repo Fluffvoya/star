@@ -2,6 +2,7 @@
 
 #if defined(STAR_WITH_PROJECT_COOK)
 #include "asset-pipeline/cook_plan.hpp"
+#include "asset/shader_variants.hpp"
 #include "editor/project.hpp"
 
 namespace star::editor {
@@ -20,6 +21,7 @@ struct CookedAsset {
 struct CookedProject {
     asset_pipeline::CookPlan plan;
     std::map<Guid, CookedAsset> assets;
+    std::vector<MaterialVariantKey> shader_variants;
 };
 
 // Returns payloads only after the complete reachable graph has passed validation.

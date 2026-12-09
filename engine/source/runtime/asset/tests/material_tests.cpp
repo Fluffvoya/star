@@ -1,10 +1,27 @@
 #include "asset/material.hpp"
+#include "asset/shader_variants.hpp"
 #include "test_support.hpp"
 
 namespace {
 
 using namespace star;
 using namespace star::serialization;
+
+STAR_TEST(shaderManifestCoalescesDuplicateVariantsAndRejectsInvalidStates) {
+    const MaterialVariantKey lit{builtin_forward_shader, {}};
+    auto unlit = lit;
+    unlit.state.shading = MaterialShadingModel::Unlit;
+    const auto bytes = writeShaderVariants(std::array{unlit, lit, unlit});
+    STAR_CHECK(bytes);
+    const auto decoded = readShaderVariants(*bytes);
+    const std::vector expected{lit, unlit};
+    STAR_CHECK(decoded && *decoded == expected);
+    auto invalid = *bytes;
+    invalid.back() = std::byte{2};
+    STAR_CHECK(!readShaderVariants(invalid));
+    invalid.pop_back();
+    STAR_CHECK(!readShaderVariants(invalid));
+}
 
 constexpr std::string_view material_yaml = R"(
 Type: star::Material
