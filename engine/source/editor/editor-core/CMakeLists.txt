@@ -16,7 +16,8 @@ star_add_module(EditorCore editor
 target_link_libraries(StarEditorCore PUBLIC Star::Core Star::Scene Star::Serialization Star::Asset)
 
 if(STAR_BUILD_ASSET_PIPELINE)
-    target_sources(StarEditorCore PRIVATE include/editor/project_cook.hpp src/project_cook.cpp)
+    target_sources(StarEditorCore PRIVATE include/editor/project_cook.hpp src/project_cook.cpp src/cook_assets.cpp)
     target_compile_definitions(StarEditorCore PUBLIC STAR_WITH_PROJECT_COOK=1)
     target_link_libraries(StarEditorCore PUBLIC Star::AssetPipeline)
+    target_link_libraries(StarEditorCore PRIVATE Star::Platform)
 endif()
