@@ -52,6 +52,27 @@ struct SceneDocument {
     std::vector<ArchivedObject> objects;
 };
 
+std::expected<void, ArchiveError> validateSceneFields(const Mapping &fields) {
+    for (const auto &[key, value] : fields) {
+        if (key != "Scene") {
+            return std::unexpected(ArchiveError{ArchiveErrorCode::UnknownField, "/" + key});
+        }
+        const auto *settings = std::get_if<Mapping>(&value.value);
+        if (settings == nullptr) {
+            return invalid("/Scene");
+        }
+        for (const auto &[name, setting] : *settings) {
+            if (name != "Name") {
+                return std::unexpected(ArchiveError{ArchiveErrorCode::UnsupportedProperty, "/Scene/" + name});
+            }
+            if (!std::holds_alternative<std::string>(setting.value)) {
+                return invalid("/Scene/Name");
+            }
+        }
+    }
+    return {};
+}
+
 void normalizeVector(Mapping &fields, std::string_view name, std::string_view axes) {
     const auto found = fields.find(name);
     if (found == fields.end()) {
@@ -284,6 +305,11 @@ bool applyOverride(ArchivedObject &object, const PrefabOverride &change) {
 std::expected<LoadedScene, ArchiveError> restoreScene(World &world, SceneDocument document, LoadPolicy policy,
                                                       std::span<const reflect::TypeInfo *const> component_types,
                                                       SceneSnapshotRestore mode = SceneSnapshotRestore::Play) {
+    if (policy == LoadPolicy::Strict) {
+        if (auto valid = validateSceneFields(document.fields); !valid) {
+            return std::unexpected(std::move(valid.error()));
+        }
+    }
     const auto created = world.createScene();
     if (!created) {
         return failed();
@@ -407,6 +433,10 @@ std::expected<PrefabInstance, ArchiveError> instantiatePrefabYaml(Scene &scene, 
         auto document = readDocument(source, "Prefab");
         if (!document) {
             return std::unexpected(std::move(document.error()));
+        }
+        if (policy == LoadPolicy::Strict && !document->fields.empty()) {
+            return std::unexpected(
+                ArchiveError{ArchiveErrorCode::UnknownField, "/" + document->fields.begin()->first});
         }
         auto root =
             std::ranges::find_if(document->objects, [](const auto &object) { return !object.parent.isValid(); });

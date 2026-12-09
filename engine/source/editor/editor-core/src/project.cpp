@@ -28,6 +28,9 @@ std::expected<void, EditorError> validateSettings(const std::filesystem::path &p
     if (std::ranges::any_of(settings.modules, [](const auto &module) { return module.empty(); })) {
         return std::unexpected(invalidProject(path, "Modules cannot contain an empty path"));
     }
+    if (std::ranges::any_of(settings.always_cook, [](Guid asset) { return !asset.isValid(); })) {
+        return std::unexpected(invalidProject(path, "AlwaysCook cannot contain a null GUID"));
+    }
     return {};
 }
 
@@ -42,6 +45,7 @@ const reflect::TypeInfo &projectSettingsType() {
         makeProperty<ProjectSettings, std::filesystem::path, &ProjectSettings::startup_scene>("StartupScene"),
         makeProperty<ProjectSettings, std::filesystem::path, &ProjectSettings::build_directory>("BuildDirectory"),
         makeProperty<ProjectSettings, std::string, &ProjectSettings::build_configuration>("BuildConfiguration"),
+        makeProperty<ProjectSettings, std::vector<Guid>, &ProjectSettings::always_cook>("AlwaysCook"),
     };
     static const reflect::TypeInfo type{reflect::makeTypeId(k_type_name),
                                         k_type_name,

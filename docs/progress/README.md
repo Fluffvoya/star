@@ -10,6 +10,7 @@
 | M5 | [编辑器第一版](m5/README.md) | [Linux Vulkan 阶段记录](m5/README.md) | [Windows Vulkan 实机验收](m5/18-windows-acceptance.md) |
 | M6 | [物理、音频、输入、2D](m6/README.md) | 待验收 | [M6 收尾与 Windows 复验](m6/24-m6-completion.md) |
 | M8 | [动画与游戏 UI](m8/README.md) | 待验收 | [混合节点与 Windows 总验收](m8/09-authored-blends-and-acceptance.md) |
+| M9 | [打包与发布](m9/README.md) | 待验收 | 待验收 |
 
 各报告记录对应阶段的交付范围和实测结果。Windows 上复验时参照 [构建与测试指南](../windows-build.md)。
 
