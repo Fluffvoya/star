@@ -3,9 +3,14 @@ set(root "${work}/${suffix}")
 set(project "${root}/game.starproject")
 set(scene "${root}/Content/start.scene")
 set(baseline "StarFile: Scene\nVersion: 1\nGameObjects: []\n")
-file(WRITE "${project}" "StarFile: Project\nVersion: 1\nName: Fixture\nStartupScene: Content/start.scene\n")
+file(WRITE "${project}"
+    "StarFile: Project\nVersion: 1\nName: Fixture\nStartupScene: Content/start.scene\nAlwaysCook: [\"00000000000000000000000000000002\"]\n")
 file(WRITE "${scene}" "${baseline}")
 file(WRITE "${scene}.meta" "StarFile: Meta\nGuid: 00000000000000000000000000000001\nImporter: Scene\nImporterVersion: 1\n")
+file(WRITE "${root}/Content/sign.mat"
+    "Type: star::Material\nProperties:\n  Shader: 6cab949113d24a3db5bb89eadb57769b\n  RenderState: {Shading: Unlit}\n")
+file(WRITE "${root}/Content/sign.mat.meta"
+    "StarFile: Meta\nGuid: 00000000000000000000000000000002\nImporter: Material\nImporterVersion: 1\n")
 
 set(cook "${tool}" cook --project "${project}" --platform windows --config shipping)
 execute_process(COMMAND ${cook} RESULT_VARIABLE result ERROR_VARIABLE diagnostic)
@@ -38,4 +43,11 @@ endif()
 file(SHA256 "${output}/00000000000000000000000000000001.bin" updated_scene_hash)
 if(updated_scene_hash STREQUAL scene_hash)
     message(FATAL_ERROR "A successful recook did not update the scene")
+endif()
+
+if(DEFINED forward)
+    execute_process(COMMAND "${forward}" "${root}/cooked-scene.ppm" 2 "${output}/Game.pak" RESULT_VARIABLE result)
+    if(NOT result EQUAL 0)
+        message(FATAL_ERROR "Vulkan forward rendering from the cooked manifest failed: ${result}")
+    endif()
 endif()

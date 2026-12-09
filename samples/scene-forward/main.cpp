@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -279,7 +280,18 @@ int main(int argc, char **argv) {
             throw std::runtime_error("Cannot extract the render snapshot");
         }
 
-        auto created = renderer::ForwardRenderer::create(*snapshot, {assets, false, true});
+        std::optional<PakArchive> variants;
+        if (argc > 3) {
+            auto archive = PakArchive::open(argv[3]);
+            if (!archive) {
+                throw std::runtime_error("Cannot open the cooked shader variant Pak");
+            }
+            variants = std::move(*archive);
+        }
+        auto created = renderer::ForwardRenderer::create(
+            *snapshot, {.shader_directory = assets,
+                        .enable_validation = true,
+                        .shader_variant_pak = variants ? &*variants : nullptr});
         if (!created) {
             if (created.error().code == renderer::ForwardRenderErrorCode::BackendFailure) {
                 std::fprintf(stderr, "Skipping the scene smoke test: %s\n", created.error().message.c_str());

@@ -5,6 +5,7 @@ star_add_module(Asset asset
     include/asset/texture_asset.hpp
     include/asset/model_asset.hpp
     include/asset/pak.hpp
+    include/asset/shader_variants.hpp
     include/asset/skinned_model.hpp
     include/asset/sprite_atlas_asset.hpp
     include/asset/tilemap_asset.hpp
@@ -15,6 +16,7 @@ star_add_module(Asset asset
     src/texture_asset.cpp
     src/model_asset.cpp
     src/pak.cpp
+    src/shader_variants.cpp
     src/skinned_model.cpp
     src/sprite_atlas_asset.cpp
     src/tilemap_asset.cpp

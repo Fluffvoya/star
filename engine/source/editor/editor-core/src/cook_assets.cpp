@@ -24,6 +24,7 @@ using namespace serialization;
 struct ConvertedAsset {
     CookedAsset payload;
     std::vector<CookReference> references;
+    std::vector<MaterialVariantKey> shader_variants{};
 };
 
 auto invalidAsset(std::string type, std::string field, Guid object = {}) {
@@ -142,7 +143,10 @@ std::expected<ConvertedAsset, CookPlanError> convertMaterial(std::string_view so
         return invalidAsset("Material", binary.error().path);
     }
     ConvertedAsset converted{{"Material", std::move(*binary)}, {}};
-    addReference(converted.references, resolved->shader, "Material", "/Shader");
+    converted.shader_variants.push_back(material->getVariantKey());
+    if (resolved->shader != builtin_forward_shader) {
+        addReference(converted.references, resolved->shader, "Material", "/Shader");
+    }
     if (resolved->base_color_texture) {
         addReference(converted.references, *resolved->base_color_texture, "Material", "/Parameters/BaseColorTexture");
     }
@@ -187,7 +191,17 @@ std::expected<ConvertedAsset, CookPlanError> convertAsset(const std::filesystem:
             parts.clear();
             parts.push_back(std::move(selected));
         }
-        return encodeAsset("StaticModel", writeModelAsset(imported->model));
+        auto converted = encodeAsset("StaticModel", writeModelAsset(imported->model));
+        if (converted) {
+            for (const auto &part : imported->model.parts) {
+                MaterialRenderState state{.double_sided = true};
+                if (part.material) {
+                    state = {part.material->blend, part.material->shading, part.material->double_sided, true};
+                }
+                converted->shader_variants.push_back({builtin_forward_shader, state});
+            }
+        }
+        return converted;
     }
     if (location.sub_asset_index) {
         return invalidAsset(meta.importer, "/SubAssets");
@@ -253,6 +267,8 @@ std::expected<CookedProject, asset_pipeline::CookPlanError> cookProjectAssets(co
                                         return std::unexpected(std::move(converted.error()));
                                     }
                                     cooked.assets.emplace(guid, std::move(converted->payload));
+        cooked.shader_variants.insert(cooked.shader_variants.end(), converted->shader_variants.begin(),
+                                      converted->shader_variants.end());
                                     return std::move(converted->references);
                                 });
     if (!plan) {

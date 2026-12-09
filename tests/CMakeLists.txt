@@ -230,6 +230,13 @@ if(STAR_TEST_VULKAN)
         TIMEOUT 180
         ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
         FAIL_REGULAR_EXPRESSION "[[]error[]] Vulkan:;Validation Error:")
+    if(TARGET StarTool)
+        add_test(NAME vulkan-cooked-forward COMMAND "${CMAKE_COMMAND}" "-Dtool=$<TARGET_FILE:StarTool>"
+            "-Dforward=$<TARGET_FILE:StarSceneForward>" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/cook-cli"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cook_project_cli.cmake")
+        set_tests_properties(vulkan-cooked-forward PROPERTIES LABELS "vulkan" TIMEOUT 180
+            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1" FAIL_REGULAR_EXPRESSION "[[]error[]] Vulkan:;Validation Error:")
+    endif()
 
     if(TARGET StarPresentTriangle)
         add_test(NAME vulkan-present-triangle COMMAND StarPresentTriangle --vulkan --frames=3)
