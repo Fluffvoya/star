@@ -3,14 +3,10 @@
 - 日期 2026-12-09
 - 实现分支 `feat/m9-cook-graph`
 
-`planCook` 从 `AssetDatabase` 中定位启动场景和始终烘焙的 GUID，逐个扫描可达资产。扫描器提供直接引用，可标记可选字段；规划器记录已解析依赖、去重循环和重复引用，并列出未被引用的主资产及子资产。可达条目及其依赖统一按 GUID 排序。
+AssetPipeline 从 `AssetDatabase` 定位启动场景和始终烘焙项，再沿扫描器提供的直接引用收集传递依赖。每个可达 GUID 只扫描一次，引用循环可以保留，重复依赖会合并。可达资产、依赖和未引用项均按 GUID 排序，主资产和子资产分别记录。
 
-缺失的必需引用会使规划失败。返回的诊断包含已知的来源路径、资产及对象 GUID、类型、字段路径和目标 GUID。扫描器可返回严格校验错误，规划器补充源资产定位。规划过程只读，不写入烘焙目录。
+缺失的必需引用会终止规划，缺失的可选引用会跳过。引用诊断保留来源路径、资产及对象 GUID、类型、字段路径和目标 GUID。扫描器返回校验错误时，规划器补充源资产定位。整个规划过程只读。
 
-阶段 02 将接入项目配置、各资产类型的依赖扫描、严格校验和实际转换。阶段 03 将接入 Pak 写入及运行时加载。
+Windows x64 MinGW Development 下，资产管线、运行时资产及序列化测试目标构建通过，AssetPipeline 公共头独立编译通过。CTest 的 `asset-pipeline-tests`、`asset-tests` 和 `serialization-tests` 通过 3/3。新增测试覆盖传递依赖、子资产、重复根、引用循环、未引用项、缺失引用和扫描器诊断。
 
-## 验证
-
-Windows x64 MinGW Development 配置下，`StarAssetPipelineTests`、`StarAssetPipelinePublicHeadersCheck`、`StarAssetTests` 和 `StarSerializationTests` 构建通过。CTest 的 `asset-pipeline-tests`、`asset-tests` 和 `serialization-tests` 通过 3/3。资产管线测试覆盖跨层依赖、子资产、重复根、引用循环、未引用项、缺失可选项、缺失必需项和扫描器诊断。
-
-Linux x64、macOS arm64 和三平台 Shipping 包启动留待后续阶段验证。
+项目配置、各资产类型的扫描和严格校验、平台转换及 Pak 读写由后续阶段接入。Linux x64 和 macOS arm64 尚未验证，三平台 Shipping 包启动留待发布验收。

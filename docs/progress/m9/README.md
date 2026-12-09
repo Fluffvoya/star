@@ -1,10 +1,10 @@
 # M9 打包与发布
 
-依据[实现方案 §20](../../architecture/implementation-plan.md#m9-打包与发布)、[资产格式 ADR](../../adr/0011-asset-formats.md)和[构建产物 ADR](../../adr/0017-build-artifacts.md)。各阶段分别验证并提交报告。
+验收依据为[实现方案 §20](../../architecture/implementation-plan.md#m9-打包与发布)、[资产格式 ADR](../../adr/0011-asset-formats.md)及[构建产物 ADR](../../adr/0017-build-artifacts.md)。
 
 | 阶段 | 交付 | 状态 |
 | --- | --- | --- |
-| 01 | [Cook 可达资产规划](01-cook-plan.md) | Windows x64 本地验证 |
+| 01 | [Cook 可达资产规划](01-cook-plan.md) | Windows x64 MinGW 公共头独立编译通过，相关 CTest 3/3 |
 | 02 | 项目和资产类型接入、严格校验、目标平台转换与增量 Cook | 待实现 |
 | 03 | Pak 写入、分块压缩、运行时读取与补丁挂载 | 待实现 |
 | 04 | 着色器变体清单与对应后端的 PSO 预热 | 待实现 |
