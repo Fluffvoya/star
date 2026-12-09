@@ -10,7 +10,9 @@
     { "name": "volk", "platform": "linux | windows" },
     { "name": "vulkan-headers", "platform": "linux | windows" },
     { "name": "vulkan-memory-allocator", "platform": "linux | windows" },
-    "xxhash"
+    "xxhash",
+    "zstd",
+    "lz4"
   ],
   "features": {
     "game-ui": {

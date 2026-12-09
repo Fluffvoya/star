@@ -19,6 +19,7 @@ asynchronous runs, priority queues, parallel-for helpers, and nested-safe job wa
 - SDL3 3.2 or newer
 - xxHash 0.8 or newer
 - fastgltf for source asset tools (from the vcpkg manifest)
+- zstd, LZ4 and xxHash for Pak archives (from the vcpkg manifest)
 
 Reflection generation uses libclang 18 or newer and its matching Clang driver. CMake skips
 StarHeaderTool when libclang is unavailable. The `generated-reflection` and

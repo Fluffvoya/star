@@ -15,6 +15,7 @@ endif()
 set(output "${root}/Build/windows/Cooked")
 file(SHA256 "${output}/asset-registry.yaml" registry_hash)
 file(SHA256 "${output}/00000000000000000000000000000001.bin" scene_hash)
+file(SHA256 "${output}/Game.pak" pak_hash)
 
 file(WRITE "${scene}" "${baseline}UnknownField: unsupported\n")
 execute_process(COMMAND ${cook} RESULT_VARIABLE result ERROR_VARIABLE diagnostic)
@@ -23,7 +24,9 @@ if(NOT result EQUAL 1 OR NOT diagnostic MATCHES "UnknownField")
 endif()
 file(SHA256 "${output}/asset-registry.yaml" preserved_registry_hash)
 file(SHA256 "${output}/00000000000000000000000000000001.bin" preserved_scene_hash)
-if(NOT preserved_registry_hash STREQUAL registry_hash OR NOT preserved_scene_hash STREQUAL scene_hash)
+file(SHA256 "${output}/Game.pak" preserved_pak_hash)
+if(NOT preserved_registry_hash STREQUAL registry_hash OR NOT preserved_scene_hash STREQUAL scene_hash
+   OR NOT preserved_pak_hash STREQUAL pak_hash)
     message(FATAL_ERROR "A failed Cook changed the previous output")
 endif()
 
