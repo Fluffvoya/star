@@ -1,5 +1,6 @@
 #include "test_support.hpp"
 
+#include "asset/texture_asset.hpp"
 #include "editor/command.hpp"
 #include "editor/document.hpp"
 #include "editor/project.hpp"
@@ -304,9 +305,10 @@ STAR_TEST(projectCookPlansContentRootsAndRejectsMissingReferences) {
     const auto path = root / "game.starproject";
     const Guid scene = Guid::generate();
     const Guid extra = Guid::generate();
-    const auto write_asset = [&](std::string_view filename, Guid guid, std::string importer) {
+    const auto write_asset = [&](std::string_view filename, Guid guid, std::string importer,
+                                 std::string_view bytes = "source") {
         const auto source = content / filename;
-        std::ofstream(source) << "source";
+        std::ofstream(source, std::ios::binary) << bytes;
         const auto meta = writeAssetMeta({guid, std::move(importer), 1, {}, {}, {}});
         STAR_CHECK(meta);
         auto sidecar = source;
@@ -337,6 +339,34 @@ STAR_TEST(projectCookPlansContentRootsAndRejectsMissingReferences) {
     const auto outside = planProjectCook(**project, scanner);
     STAR_CHECK(!outside && outside.error().code == CookPlanErrorCode::MissingStartupScene &&
                outside.error().source == path);
+
+    const Guid object = Guid::generate();
+    const auto scene_text =
+        "StarFile: Scene\nVersion: 1\nGameObjects:\n  - Guid: \"" + object.toString() +
+        "\"\n    Name: Sprite\n    Components:\n      - Type: star::SpriteRenderer2D\n        atlas: \"" +
+        extra.toString() + "\"\n";
+    write_asset("start.scene", scene, "Scene", scene_text);
+    std::filesystem::remove(content / "extra.mat.meta");
+    settings.startup_scene = "Content/start.scene";
+    settings.always_cook.clear();
+    STAR_CHECK((*project)->save(settings));
+    const auto absent = cookProjectAssets(**project, CookPlatform::Windows);
+    STAR_CHECK(!absent && absent.error().code == CookPlanErrorCode::MissingRequiredAsset &&
+               absent.error().asset == scene && absent.error().object == object && absent.error().target == extra);
+
+    const std::array<unsigned char, 21> pixel{0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 24, 32, 1, 2, 3};
+    write_asset("extra.tga", extra, "star::TextureImporter",
+                {reinterpret_cast<const char *>(pixel.data()), pixel.size()});
+    write_asset("unused.custom", Guid::generate(), "UnimplementedImporter");
+    const auto cooked = cookProjectAssets(**project, CookPlatform::Windows);
+    STAR_CHECK(cooked && cooked->assets.size() == 2 && cooked->plan.unreferenced.size() == 1);
+    STAR_CHECK(cooked->plan.reachable.at(scene).dependencies == std::vector{extra});
+    World world;
+    STAR_CHECK(loadSceneBinary(world, cooked->assets.at(scene).bytes, serialization::LoadPolicy::Strict));
+    const auto texture = readTextureAsset(cooked->assets.at(extra).bytes);
+    STAR_CHECK(texture && texture->mips.size() == 1);
+    const auto repeated = cookProjectAssets(**project, CookPlatform::Windows);
+    STAR_CHECK(repeated && repeated->assets.at(extra).bytes == cooked->assets.at(extra).bytes);
 }
 #endif
 

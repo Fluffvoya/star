@@ -103,6 +103,11 @@ if(TARGET StarPlatformer)
     add_test(NAME platformer-verify COMMAND StarPlatformer --verify)
     set_tests_properties(platformer-verify PROPERTIES TIMEOUT 30)
 endif()
+if(TARGET StarTool)
+    add_test(NAME cook-project-cli COMMAND "${CMAKE_COMMAND}"
+        "-Dtool=$<TARGET_FILE:StarTool>" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/cook-cli"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cook_project_cli.cmake")
+endif()
 if(TARGET StarM8Showcase)
     add_test(NAME m8-showcase-verify COMMAND StarM8Showcase --verify)
     set_tests_properties(m8-showcase-verify PROPERTIES TIMEOUT 30)

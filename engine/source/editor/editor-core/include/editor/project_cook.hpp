@@ -10,5 +10,21 @@ namespace star::editor {
 [[nodiscard]] STAR_EDITORCORE_API std::expected<asset_pipeline::CookPlan, asset_pipeline::CookPlanError>
 planProjectCook(const EditorProject &project, const asset_pipeline::CookDependencyScanner &scan_dependencies);
 
+enum class CookPlatform : std::uint8_t { Windows, Linux, MacOS };
+
+struct CookedAsset {
+    std::string type;
+    std::vector<std::byte> bytes;
+};
+
+struct CookedProject {
+    asset_pipeline::CookPlan plan;
+    std::map<Guid, CookedAsset> assets;
+};
+
+// Returns payloads only after the complete reachable graph has passed validation.
+[[nodiscard]] STAR_EDITORCORE_API std::expected<CookedProject, asset_pipeline::CookPlanError>
+cookProjectAssets(const EditorProject &project, CookPlatform platform);
+
 } // namespace star::editor
 #endif

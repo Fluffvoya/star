@@ -1,0 +1,267 @@
+#include "editor/project_cook.hpp"
+
+#include "asset-pipeline/cached_audio_import.hpp"
+#include "asset-pipeline/cached_model_import.hpp"
+#include "asset-pipeline/cached_sprite_atlas_import.hpp"
+#include "asset-pipeline/cached_texture_import.hpp"
+#include "asset/material.hpp"
+#include "platform/mapped_file.hpp"
+#include "scene/components.hpp"
+#include "scene/scene_archive.hpp"
+#include "scene/world.hpp"
+
+#include <algorithm>
+#include <array>
+#include <new>
+#include <utility>
+
+namespace star::editor {
+namespace {
+
+using namespace asset_pipeline;
+using namespace serialization;
+
+struct ConvertedAsset {
+    CookedAsset payload;
+    std::vector<CookReference> references;
+};
+
+auto invalidAsset(std::string type, std::string field, Guid object = {}) {
+    return std::unexpected(
+        CookPlanError{CookPlanErrorCode::InvalidRuntimeData, {}, {}, object, std::move(type), std::move(field), {}});
+}
+
+void addReference(std::vector<CookReference> &references, Guid target, std::string type, std::string field,
+                  Guid object = {}) {
+    if (target.isValid()) {
+        references.push_back({target, object, std::move(type), std::move(field)});
+    }
+}
+
+template <class T, class Visitor>
+void scanComponent(const Scene &scene, ObjectHandle handle, std::vector<CookReference> &references, Visitor scan) {
+    const auto *component = scene.findComponent<T>(handle);
+    if (component == nullptr) {
+        return;
+    }
+    const auto add = [&](Guid target, std::string field) {
+        addReference(references, target, std::string(ComponentTraits<T>::name), std::move(field),
+                     scene.findObject(handle)->getGuid());
+    };
+    scan(*component, add);
+}
+
+void scanSceneReferences(const Scene &scene, std::vector<CookReference> &references) {
+    for (const auto handle : scene.getObjects()) {
+        scanComponent<MeshRenderer>(scene, handle, references, [](const auto &value, const auto &add) {
+            add(value.mesh, "/mesh");
+            for (std::size_t i = 0; i < value.materials.size(); ++i) {
+                add(value.materials[i], "/materials/" + std::to_string(i));
+            }
+        });
+        scanComponent<ConvexCollider3D>(scene, handle, references,
+                                        [](const auto &value, const auto &add) { add(value.model, "/model"); });
+        scanComponent<MeshCollider3D>(scene, handle, references,
+                                      [](const auto &value, const auto &add) { add(value.model, "/model"); });
+        scanComponent<AudioSource>(scene, handle, references,
+                                   [](const auto &value, const auto &add) { add(value.clip, "/clip"); });
+        scanComponent<SpriteRenderer2D>(scene, handle, references,
+                                        [](const auto &value, const auto &add) { add(value.atlas, "/atlas"); });
+        scanComponent<TilemapRenderer2D>(scene, handle, references,
+                                         [](const auto &value, const auto &add) { add(value.tilemap, "/tilemap"); });
+        scanComponent<TilemapCollider2D>(scene, handle, references,
+                                         [](const auto &value, const auto &add) { add(value.tilemap, "/tilemap"); });
+        scanComponent<SkeletalMeshRenderer>(scene, handle, references,
+                                            [](const auto &value, const auto &add) { add(value.mesh, "/mesh"); });
+        scanComponent<Animator>(scene, handle, references, [](const auto &value, const auto &add) {
+            add(value.graph, "/graph");
+            add(value.skeleton, "/skeleton");
+        });
+    }
+}
+
+std::expected<ConvertedAsset, CookPlanError> convertScene(std::string_view source) {
+    World world;
+    auto loaded = loadSceneYaml(world, source, LoadPolicy::Strict);
+    if (!loaded) {
+        const std::string &path = loaded.error().path;
+        Guid object;
+        constexpr std::string_view prefix = "/GameObjects/";
+        if (path.starts_with(prefix)) {
+            const auto separator = path.find('/', prefix.size());
+            object =
+                Guid::parse(std::string_view(path).substr(prefix.size(), separator - prefix.size())).value_or(Guid{});
+        }
+        return invalidAsset("Scene", path, object);
+    }
+
+    // Instances retain a separate authored prefab identity. Reject them until that edge can be baked.
+    const auto yaml = readYamlValue(source);
+    if (!yaml) {
+        return invalidAsset("Scene", yaml.error().path);
+    }
+    const auto &root = std::get<ArchiveValue::Mapping>(yaml->value);
+    for (const auto &item : std::get<ArchiveValue::Sequence>(root.at("GameObjects").value)) {
+        const auto &object = std::get<ArchiveValue::Mapping>(item.value);
+        if (object.contains("PrefabInstance")) {
+            return invalidAsset("Scene", "/GameObjects/PrefabInstance");
+        }
+    }
+
+    auto binary = saveSceneBinary(*loaded->scene);
+    if (!binary) {
+        return invalidAsset("Scene", binary.error().path);
+    }
+    ConvertedAsset converted{{"Scene", std::move(*binary)}, {}};
+    scanSceneReferences(*loaded->scene, converted.references);
+    return converted;
+}
+
+std::expected<ConvertedAsset, CookPlanError> convertMaterial(std::string_view source) {
+    auto document = readYaml(source);
+    if (!document) {
+        return invalidAsset("Material", document.error().path);
+    }
+    auto material = readMaterial(*document, LoadPolicy::Strict);
+    if (!material) {
+        return invalidAsset("Material", material.error().path);
+    }
+    for (const auto &parameter : material->parameters) {
+        const auto &name = parameter.first;
+        if (name != "BaseColor" && name != "Metallic" && name != "Roughness" && name != "BaseColorTexture" &&
+            name != "MetallicRoughnessTexture") {
+            return invalidAsset("Material", "/Parameters/" + name);
+        }
+    }
+    const auto resolved = resolveMaterial(*material);
+    if (!resolved) {
+        return invalidAsset("Material", resolved.error().path);
+    }
+    auto binary = writeBinary(*document);
+    if (!binary) {
+        return invalidAsset("Material", binary.error().path);
+    }
+    ConvertedAsset converted{{"Material", std::move(*binary)}, {}};
+    addReference(converted.references, resolved->shader, "Material", "/Shader");
+    if (resolved->base_color_texture) {
+        addReference(converted.references, *resolved->base_color_texture, "Material", "/Parameters/BaseColorTexture");
+    }
+    if (resolved->metallic_roughness_texture) {
+        addReference(converted.references, *resolved->metallic_roughness_texture, "Material",
+                     "/Parameters/MetallicRoughnessTexture");
+    }
+    return converted;
+}
+
+template <class T, class Error>
+std::expected<ConvertedAsset, CookPlanError> encodeAsset(std::string type, std::expected<T, Error> payload) {
+    if (!payload) {
+        return invalidAsset(std::move(type), "/Payload");
+    }
+    return ConvertedAsset{{std::move(type), std::move(*payload)}, {}};
+}
+
+std::expected<ConvertedAsset, CookPlanError> convertAsset(const std::filesystem::path &content,
+                                                          const AssetLocation &location, const AssetMeta &meta,
+                                                          std::string_view platform, const DerivedDataCache &cache) {
+    const auto mapped = MappedFile::open(content / location.source);
+    if (!mapped) {
+        return invalidAsset(meta.importer, "/Source");
+    }
+    const auto bytes = mapped->getBytes();
+    const std::string_view source{reinterpret_cast<const char *>(bytes.data()), bytes.size()};
+    if (meta.importer == "star::GltfImporter" || meta.importer == "star::FbxImporter" ||
+        meta.importer == "star::ObjImporter") {
+        auto imported = importCachedModel(bytes, meta, platform, cache);
+        if (!imported) {
+            return invalidAsset("StaticModel", imported.error().message);
+        }
+        if (location.sub_asset_index) {
+            const auto &sub_asset = meta.sub_assets[*location.sub_asset_index];
+            auto &parts = imported->model.parts;
+            const auto part = std::ranges::find(parts, sub_asset.name, &StaticMeshPart::name);
+            if (part == parts.end()) {
+                return invalidAsset("StaticModel", "/SubAssets/" + sub_asset.name);
+            }
+            auto selected = std::move(*part);
+            parts.clear();
+            parts.push_back(std::move(selected));
+        }
+        return encodeAsset("StaticModel", writeModelAsset(imported->model));
+    }
+    if (location.sub_asset_index) {
+        return invalidAsset(meta.importer, "/SubAssets");
+    }
+    if (location.source.extension() == ".scene") {
+        return convertScene(source);
+    }
+    if (location.source.extension() == ".mat") {
+        return convertMaterial(source);
+    }
+    if (meta.importer == "star::TextureImporter") {
+        auto imported = importCachedTexture(bytes, meta, platform, cache);
+        if (!imported) {
+            return invalidAsset("Texture", imported.error().detail);
+        }
+        return encodeAsset("Texture", writeTextureAsset(imported->texture));
+    }
+    if (meta.importer == audio_importer_name) {
+        auto imported = importCachedAudioClip(bytes, meta, platform, cache);
+        if (!imported) {
+            return invalidAsset("AudioClip", imported.error().detail);
+        }
+        return encodeAsset("AudioClip", writeAudioClipAsset(imported->clip));
+    }
+    if (meta.importer == sprite_atlas_importer_name) {
+        auto imported = importCachedSpriteAtlas(bytes, meta, platform, cache);
+        if (!imported) {
+            return invalidAsset("SpriteAtlas", imported.error().detail);
+        }
+        auto document = writeSpriteAtlas(imported->atlas);
+        if (!document) {
+            return invalidAsset("SpriteAtlas", document.error().path);
+        }
+        auto converted = encodeAsset("SpriteAtlas", writeBinary(*document));
+        if (converted) {
+            for (const auto &page : imported->atlas.pages) {
+                addReference(converted->references, page.texture, "SpriteAtlas", "/Pages/" + page.name + "/Texture");
+            }
+        }
+        return converted;
+    }
+    return invalidAsset(meta.importer, "/Importer");
+}
+
+} // namespace
+
+std::expected<CookedProject, asset_pipeline::CookPlanError> cookProjectAssets(const EditorProject &project,
+                                                                              CookPlatform platform) try {
+    constexpr std::array platforms{"windows", "linux", "macos"};
+    const auto index = static_cast<std::size_t>(platform);
+    if (index >= platforms.size()) {
+        return invalidAsset("ProjectSettings", "/Platform");
+    }
+    const auto content = project.getRoot() / "Content";
+    const std::string cache_scope = std::string(platforms[index]) + "-cook-1";
+    const DerivedDataCache cache(project.getRoot() / "Intermediate" / "DDC" / cache_scope);
+    CookedProject cooked;
+    auto plan = planProjectCook(project,
+                                [&](Guid guid, const AssetLocation &location,
+                                    const AssetMeta &meta) -> std::expected<std::vector<CookReference>, CookPlanError> {
+                                    auto converted = convertAsset(content, location, meta, cache_scope, cache);
+                                    if (!converted) {
+                                        return std::unexpected(std::move(converted.error()));
+                                    }
+                                    cooked.assets.emplace(guid, std::move(converted->payload));
+                                    return std::move(converted->references);
+                                });
+    if (!plan) {
+        return std::unexpected(std::move(plan.error()));
+    }
+    cooked.plan = std::move(*plan);
+    return cooked;
+} catch (const std::bad_alloc &) {
+    return std::unexpected(CookPlanError{CookPlanErrorCode::AllocationFailed, {}, {}, {}, {}, {}, {}});
+}
+
+} // namespace star::editor
