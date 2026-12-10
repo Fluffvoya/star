@@ -2,7 +2,7 @@
 
 - 日期为 2026-12-08，收尾分支为 `fix/m6-completion`。
 - 复验基线为 `94160a3` 加本次修复，包含阶段 21–23 的全部提交。
-- [实现方案 §20](../../architecture/implementation-plan.md#m6-物理音频输入2d) 的 M6 交付与两个示例均通过 Windows x64 MinGW 验收。Linux x64、macOS arm64、Windows MSVC 和实体手柄仍待复验。
+- [实现方案 §20](../../architecture/implementation-plan.md#m6-物理音频输入2d) 的 M6 交付与两个示例均通过 Windows x64 MinGW 验收。Linux x64 结果见 [Linux 验收](../m8/10-linux-acceptance.md#m6-物理音频与-2d)。macOS arm64、Windows MSVC 和实体手柄仍待复验。
 
 ## 交付核对
 

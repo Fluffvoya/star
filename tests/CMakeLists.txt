@@ -105,8 +105,16 @@ if(TARGET StarPlatformer)
     set_tests_properties(platformer-verify PROPERTIES TIMEOUT 30)
 endif()
 if(TARGET StarTool)
+    if(WIN32)
+        set(star_cook_test_platform windows)
+    elseif(APPLE)
+        set(star_cook_test_platform macos)
+    else()
+        set(star_cook_test_platform linux)
+    endif()
     add_test(NAME cook-project-cli COMMAND "${CMAKE_COMMAND}"
         "-Dtool=$<TARGET_FILE:StarTool>" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/cook-cli"
+        "-Dplatform=${star_cook_test_platform}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cook_project_cli.cmake")
 endif()
 if(TARGET StarM8Showcase)
@@ -233,22 +241,22 @@ if(STAR_TEST_VULKAN)
     if(TARGET StarTool)
         add_test(NAME vulkan-cooked-forward COMMAND "${CMAKE_COMMAND}" "-Dtool=$<TARGET_FILE:StarTool>"
             "-Dforward=$<TARGET_FILE:StarSceneForward>" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/cook-cli"
+            "-Dplatform=${star_cook_test_platform}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cook_project_cli.cmake")
         set_tests_properties(vulkan-cooked-forward PROPERTIES LABELS "vulkan" TIMEOUT 180
             ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1" FAIL_REGULAR_EXPRESSION "[[]error[]] Vulkan:;Validation Error:")
     endif()
 
     if(TARGET StarPresentTriangle)
-        add_test(NAME vulkan-present-triangle COMMAND StarPresentTriangle --vulkan --frames=3)
-        add_test(NAME vulkan-modern-triangle COMMAND StarPresentTriangle --vulkan --modern --frames=12)
-        set_tests_properties(vulkan-present-triangle PROPERTIES
+        add_test(NAME vulkan-present-triangle COMMAND StarPresentTriangle --vulkan --frames=3 --validation)
+        add_test(NAME vulkan-modern-triangle COMMAND StarPresentTriangle --vulkan --modern --frames=12 --validation)
+        set_tests_properties(vulkan-present-triangle vulkan-modern-triangle PROPERTIES
             LABELS "vulkan"
-            SKIP_RETURN_CODE 77
             TIMEOUT 60
             ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
             FAIL_REGULAR_EXPRESSION "[[]error[]] Vulkan:;Validation Error:")
-        set_tests_properties(vulkan-modern-triangle PROPERTIES LABELS "vulkan" TIMEOUT 60
-            FAIL_REGULAR_EXPRESSION "\\[error\\]")
+        set_tests_properties(vulkan-present-triangle PROPERTIES SKIP_RETURN_CODE 77)
+        set_property(TEST vulkan-modern-triangle APPEND PROPERTY FAIL_REGULAR_EXPRESSION "\\[error\\]")
     endif()
 endif()
 

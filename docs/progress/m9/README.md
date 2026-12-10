@@ -8,7 +8,7 @@
 | 02 | [项目 Cook 根与场景文档校验](02-project-cook.md) | Windows x64 MinGW 验证 |
 | 02 后续 | [Cook 命令与首批资产转换](03-cook-assets.md) | Windows x64 MinGW 验证，仍有资产类型待接入 |
 | 03 | [Pak 写入、分块压缩、运行时读取与补丁挂载](04-pak-archive.md) | Windows x64 MinGW 验证 |
-| 04 | [材质变体清单与 Vulkan 前向 PSO 预热](05-forward-variants.md) | Windows Vulkan 通过；D3D12、Metal 预热待接入 |
+| 04 | [材质变体清单与 Vulkan 前向 PSO 预热](05-forward-variants.md) | Windows 和 [Linux Vulkan](06-linux-acceptance.md) 通过；D3D12、Metal 预热待接入 |
 | 05 | Shipping 启动、用户目录、配置和本地崩溃报告 | 待实现 |
 | 06 | 三平台包体布局、依赖和许可证收集、签名及公证流程 | 待实现 |
 | 07 | 两个示例在三平台的干净机器验收 | 待验收 |

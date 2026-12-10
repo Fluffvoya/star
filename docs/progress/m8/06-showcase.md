@@ -16,4 +16,4 @@ ctest --test-dir build/m6-win-dev -R '^m8-showcase-verify$' --output-on-failure
 & build/m6-win-dev/bin/star-m8-showcase.exe --demo --frames=360 --validation
 ```
 
-构建前需配置带 Slang 的 Vulkan 样例路径，运行时 DLL 和 Vulkan 验证层参见 [Windows 构建指南](../../windows-build.md)。Windows 默认尝试系统微软雅黑，也可用 `--cjk-font=<字体文件>`。可用 `--font=<字体文件>` 指定首选字体。Linux x64 和 macOS arm64 尚未验证。
+构建前需配置带 Slang 的 Vulkan 样例路径，运行时 DLL 和 Vulkan 验证层参见 [Windows 构建指南](../../windows-build.md)。Windows 默认尝试系统微软雅黑，也可用 `--cjk-font=<字体文件>`。可用 `--font=<字体文件>` 指定首选字体。Linux x64 复验见 [Linux 验收](10-linux-acceptance.md#m8-动画与游戏-ui)，macOS arm64 仍待验收。

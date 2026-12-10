@@ -2,7 +2,7 @@
 
 M6 的交付要求见[实现方案 §20](../../architecture/implementation-plan.md#m6-物理音频输入2d)。最终验收包括角色行走、推箱与音效的 3D 示例，以及带瓦片地图关卡的平台跳跃 2D 示例。
 
-Windows x64 MinGW 已通过验收，其他平台的复验状态见[收尾报告](24-m6-completion.md)。
+Windows x64 MinGW 已通过验收，见[收尾报告](24-m6-completion.md)。Linux x64 已通过物理、音频、输入和两个示例复验，见 [Linux 验收](../m8/10-linux-acceptance.md#m6-物理音频与-2d)。
 
 | 阶段 | 报告 |
 | --- | --- |

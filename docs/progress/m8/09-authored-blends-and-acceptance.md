@@ -13,6 +13,6 @@
 | 完整回归 | CTest 32/32，包括公共头、独立游戏模块和既有 Vulkan、D3D12 测试。关闭骨骼动画及游戏 UI 选项时，Scene 亦构建通过 |
 | Vulkan 实机 | RTX 5060 Laptop GPU 上同步验证通过，Signal Run 呈现 360 帧，使用 `zh-CN` 并收集四个信标 |
 
-场景提供 CPU 蒙皮与根关节平移提取。Signal Run 支持文件式 UI 重载。可视化动画图和 UI 编辑器、BiDi 按规划属于后续阶段。Linux x64 和 macOS arm64 的构建及实机验收尚未执行。
+场景提供 CPU 蒙皮与根关节平移提取。Signal Run 支持文件式 UI 重载。可视化动画图和 UI 编辑器、BiDi 按规划属于后续阶段。Linux x64 复验见 [Linux 验收](10-linux-acceptance.md#m8-动画与游戏-ui)，macOS arm64 仍待验收。
 
 示例命令见 [Signal Run Vulkan 验收报告](06-showcase.md)。
