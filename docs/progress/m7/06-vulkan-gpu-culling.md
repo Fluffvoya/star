@@ -20,4 +20,11 @@ cmake --build build/m6-win-dev --target StarPresentTriangle StarRHITests StarRHI
 ctest --test-dir build/m6-win-dev -R '^(d3d12-.*|rhi-tests|vulkan-(present|modern)-triangle)$' --output-on-failure
 ```
 
-Linux Vulkan 实机验收暂缓。当前 bindless 表覆盖存储缓冲区，前向渲染器的材质绑定和场景剔除仍待接入。
+## Linux x64 验证
+
+在 Arch Linux x64、GCC 16.2.1、Development、NVIDIA GeForce RTX 5060 Laptop GPU（620.73.04）上，
+Wayland 和 X11 各呈现 3 帧普通三角形和 12 帧 Modern 三角形。Modern 测试在两种窗口系统上均回读确认
+67 条间接命令中有 29 条可见。两项呈现测试均启用 Khronos 验证层和同步验证，运行输出无验证错误。
+
+完整配置与回归结果见 [Linux Vulkan 与 Cook 验收](../m9/06-linux-acceptance.md)。当前 bindless 表覆盖存储缓冲区，
+前向渲染器的材质绑定和场景剔除仍待接入。

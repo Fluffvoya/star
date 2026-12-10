@@ -12,12 +12,12 @@ file(WRITE "${root}/Content/sign.mat"
 file(WRITE "${root}/Content/sign.mat.meta"
     "StarFile: Meta\nGuid: 00000000000000000000000000000002\nImporter: Material\nImporterVersion: 1\n")
 
-set(cook "${tool}" cook --project "${project}" --platform windows --config shipping)
+set(cook "${tool}" cook --project "${project}" --platform "${platform}" --config shipping)
 execute_process(COMMAND ${cook} RESULT_VARIABLE result ERROR_VARIABLE diagnostic)
 if(NOT result EQUAL 0)
     message(FATAL_ERROR "Cook failed: ${diagnostic}")
 endif()
-set(output "${root}/Build/windows/Cooked")
+set(output "${root}/Build/${platform}/Cooked")
 file(SHA256 "${output}/asset-registry.yaml" registry_hash)
 file(SHA256 "${output}/00000000000000000000000000000001.bin" scene_hash)
 file(SHA256 "${output}/Game.pak" pak_hash)
