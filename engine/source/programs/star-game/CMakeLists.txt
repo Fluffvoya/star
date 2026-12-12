@@ -1,0 +1,7 @@
+find_package(SDL3 3.2 REQUIRED CONFIG)
+add_executable(StarGame main.cpp)
+target_link_libraries(StarGame PRIVATE Star::Scene Star::Asset Star::Platform SDL3::SDL3)
+set_target_properties(StarGame PROPERTIES OUTPUT_NAME star-game)
+if(WIN32)
+    target_link_libraries(StarGame PRIVATE dbghelp)
+endif()

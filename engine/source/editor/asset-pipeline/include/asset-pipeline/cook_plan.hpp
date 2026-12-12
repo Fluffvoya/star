@@ -46,6 +46,7 @@ struct CookAsset {
 };
 
 struct CookPlan {
+    Guid startup_scene;
     std::map<Guid, CookAsset> reachable;
     std::vector<Guid> unreferenced;
 };

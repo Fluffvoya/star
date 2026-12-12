@@ -1,0 +1,168 @@
+#include "asset/asset_manager.hpp"
+#include "asset/game_manifest.hpp"
+#include "core/config.hpp"
+#include "core/log.hpp"
+#include "platform/platform.hpp"
+#include "scene/scene_archive.hpp"
+#include "scene/world.hpp"
+
+#include <SDL3/SDL_filesystem.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <stdexcept>
+#include <thread>
+
+#if defined(_WIN32)
+// clang-format off
+#include <windows.h>
+#include <dbghelp.h>
+// clang-format on
+#endif
+
+namespace {
+
+using namespace star;
+namespace fs = std::filesystem;
+const LogCategory game_log("Game");
+
+#if defined(_WIN32)
+fs::path dump_path;
+
+LONG WINAPI writeCrashDump(EXCEPTION_POINTERS *exception) {
+    const HANDLE file =
+        CreateFileW(dump_path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file != INVALID_HANDLE_VALUE) {
+        MINIDUMP_EXCEPTION_INFORMATION info{GetCurrentThreadId(), exception, FALSE};
+        MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file, MiniDumpNormal, &info, nullptr, nullptr);
+        CloseHandle(file);
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+#endif
+
+fs::path userDirectory(std::string game) {
+    for (auto &ch : game) {
+        if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9'))) {
+            ch = '_';
+        }
+    }
+    const auto folder = "star-" + game;
+#if defined(_WIN32)
+    if (const auto root = _wgetenv(L"LOCALAPPDATA"); root && fs::path(root).is_absolute()) {
+        return fs::path(root) / "Star" / folder;
+    }
+#else
+#if !defined(__APPLE__)
+    if (const auto root = std::getenv("XDG_DATA_HOME"); root && fs::path(root).is_absolute()) {
+        return fs::path(root) / folder;
+    }
+#endif
+    if (const auto root = std::getenv("HOME"); root && fs::path(root).is_absolute()) {
+#if defined(__APPLE__)
+        return fs::path(root) / "Library" / "Application Support" / folder;
+#else
+        return fs::path(root) / ".local" / "share" / folder;
+#endif
+    }
+#endif
+    throw std::runtime_error("Cannot locate the user data directory");
+}
+
+int runGame(bool verify) {
+    const auto *base = SDL_GetBasePath();
+    if (!base) {
+        throw std::runtime_error("Cannot locate the game directory");
+    }
+    const fs::path directory(std::u8string(reinterpret_cast<const char8_t *>(base)));
+#if defined(__APPLE__)
+    auto archive = PakArchive::open(directory / "Game.pak");
+#else
+    auto archive = PakArchive::open(directory / "Content" / "Game.pak");
+#endif
+    if (!archive) {
+        throw std::runtime_error("Cannot open Game.pak");
+    }
+    const auto manifest_bytes = archive->read(game_manifest_guid);
+    if (!manifest_bytes) {
+        throw std::runtime_error("Game.pak has no game manifest");
+    }
+    const auto manifest = serialization::readBinary(*manifest_bytes);
+    if (!manifest || manifest->type_name != "star::GameManifest" || manifest->version != 1) {
+        throw std::runtime_error("Invalid game manifest");
+    }
+    const auto &name = std::get<std::string>(manifest->fields.at("Name").value);
+    const auto &guid = std::get<std::string>(manifest->fields.at("StartupScene").value);
+    const auto startup = Guid::parse(guid);
+    const auto *scene = startup ? archive->find(*startup) : nullptr;
+    if (name.empty() || !scene || scene->type != "Scene") {
+        throw std::runtime_error("Invalid startup scene in game manifest");
+    }
+    const auto user = userDirectory(name);
+    fs::create_directories(user / "Logs");
+    if (!log::setFileSink(user / "Logs" / "game.log")) {
+        throw std::runtime_error("Cannot open the user log");
+    }
+#if defined(_WIN32)
+    dump_path = user / "Logs" / ("crash-" + Guid::generate().toString() + ".dmp");
+    SetUnhandledExceptionFilter(writeCrashDump);
+#endif
+    ConfigFiles config_files;
+    if (const auto settings = user / "settings.yaml"; fs::exists(settings)) {
+        config_files.user = settings;
+    }
+    const auto config = Config::load(config_files, {});
+    if (!config || !config->applyCVars()) {
+        throw std::runtime_error("Cannot apply user settings");
+    }
+
+    AssetManager assets;
+    if (!assets.mountPak(std::move(*archive))) {
+        throw std::runtime_error("Cannot mount Game.pak");
+    }
+    World world;
+    world.setAssetManager(&assets);
+    const auto bytes = assets.load(*startup);
+    if (!bytes || !loadSceneBinary(world, bytes->getBytes(), serialization::LoadPolicy::Strict) || !world.beginPlay()) {
+        throw std::runtime_error("Cannot start the cooked scene");
+    }
+    log::info(game_log, "Started {}", name);
+    if (verify) {
+        if (!world.tick(1.0F / 60.0F)) {
+            throw std::runtime_error("Cooked scene tick failed");
+        }
+    } else {
+        auto platform = PlatformContext::initialize();
+        auto window = platform ? createWindow({.title = name}) : nullptr;
+        if (!window || !*window) {
+            throw std::runtime_error("Cannot create the game window");
+        }
+        auto previous = std::chrono::steady_clock::now();
+        while (!(*window)->shouldClose()) {
+            static_cast<void>((*window)->pollEvents());
+            const auto now = std::chrono::steady_clock::now();
+            if (!world.tick(std::min(std::chrono::duration<float>(now - previous).count(), 0.25F))) {
+                throw std::runtime_error("Cooked scene tick failed");
+            }
+            previous = now;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+    return world.endPlay() ? 0 : 1;
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+    if (argc > 2 || (argc == 2 && std::string_view(argv[1]) != "--verify")) {
+        return 2;
+    }
+    try {
+        return runGame(argc == 2);
+    } catch (const std::exception &error) {
+        log::error(game_log, "{}", error.what());
+        return 1;
+    }
+}
