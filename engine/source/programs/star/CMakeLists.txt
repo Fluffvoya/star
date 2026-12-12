@@ -23,7 +23,6 @@ if(TARGET StarForwardShaders)
 endif()
 
 include("${PROJECT_SOURCE_DIR}/cmake/StarSlang.cmake")
-option(STAR_COOK_D3D12 "Package native DXIL shaders with Windows games" ${STAR_BUILD_D3D12})
 if(STAR_SLANGC)
     set(scene_shader "${PROJECT_SOURCE_DIR}/engine/source/runtime/renderer/shaders/native_scene.slang")
     set(native_shaders)

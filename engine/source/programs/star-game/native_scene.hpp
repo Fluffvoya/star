@@ -35,24 +35,29 @@ class NativeScene final {
         return std::move(*result);
     }
 
-    rhi::GraphicsPipelineHandle pipeline(MaterialRenderState state) {
+    rhi::GraphicsPipelineHandle pipeline(MaterialRenderState state, Guid shader) {
+        if (!shader.isValid() || !m_custom.contains(shader)) {
+            shader = builtin_forward_shader;
+        }
         // Lighting is evaluated per vertex and depth ordering on the CPU.
         state.shading = MaterialShadingModel::Lit;
         state.depth_test = false;
-        if (const auto found = m_pipelines.find(state); found != m_pipelines.end()) {
+        if (const auto found = m_pipelines.find({shader, state}); found != m_pipelines.end()) {
             return found->second;
         }
         const std::array formats{m_info.format};
         auto handle = checked(m_device->createGraphicsPipeline(
             {.layout = m_layout,
              .vertex_shader = m_shaders[0],
-             .fragment_shader = m_shaders[state.blend == MaterialBlendMode::Masked ? 2 : 1],
+             .fragment_shader = shader != builtin_forward_shader
+                                    ? m_custom.at(shader)
+                                    : m_shaders[state.blend == MaterialBlendMode::Masked ? 2 : 1],
              .vertex_buffers = {},
              .cull = state.double_sided ? rhi::CullMode::None : rhi::CullMode::Back,
              .blend = state.blend == MaterialBlendMode::Transparent ? rhi::BlendMode::Alpha : rhi::BlendMode::None,
              .color_formats = formats,
              .debugName = "Game scene"}));
-        return m_pipelines.emplace(state, handle).first->second;
+        return m_pipelines.emplace(MaterialVariantKey{shader, state}, handle).first->second;
     }
 
     static MaterialRenderState stateOf(const StaticMeshPart &part) {
@@ -105,12 +110,30 @@ class NativeScene final {
             throw std::runtime_error("Invalid variant manifest");
         }
         for (const auto &[shader, state] : *variants) {
-            if (shader == builtin_forward_shader) {
-                pipeline(state);
+            if (shader != builtin_forward_shader && !m_custom.contains(shader)) {
+                const auto source = mounts.read(shader);
+                const auto code = source ? fragmentCode(*source, true) : std::span<const std::byte>{};
+                if (code.empty()) {
+                    throw std::runtime_error("Missing custom native fragment");
+                }
+                m_custom.emplace(
+                    shader,
+                    checked(m_device->createShaderModule(
+                        {.stage = rhi::ShaderStage::Fragment,
+                         .spirv = {},
+                         .debugName = "Custom fragment",
+                         .dxil = metal ? std::span<const std::byte>{} : code,
+                         .msl = metal ? std::string_view(reinterpret_cast<const char *>(code.data()), code.size())
+                                      : std::string_view{},
+                         .entry_point = "fragmentMain"})));
             }
+            pipeline(state, shader);
         }
-        for (const auto &part : scene.model.parts) {
-            pipeline(stateOf(part));
+        for (std::size_t index = 0; index < scene.model.parts.size(); ++index) {
+            const auto &part = scene.model.parts[index];
+            const auto shader =
+                index < scene.fragment_shaders.size() ? scene.fragment_shaders[index] : builtin_forward_shader;
+            pipeline(stateOf(part), shader);
         }
     }
 
@@ -120,6 +143,9 @@ class NativeScene final {
             static_cast<void>(m_device->destroy(handle));
         }
         static_cast<void>(m_device->destroy(m_layout));
+        for (auto [id, shader] : m_custom) {
+            static_cast<void>(m_device->destroy(shader));
+        }
         for (auto shader : m_shaders) {
             static_cast<void>(m_device->destroy(shader));
         }
@@ -157,8 +183,11 @@ class NativeScene final {
         const float aspect = static_cast<float>(w) / static_cast<float>(h);
         const float z = camera.far_plane / (camera.far_plane - camera.near_plane);
         std::vector<Draw> draws;
-        for (const auto &part : scene.model.parts) {
-            const auto handle = pipeline(stateOf(part));
+        for (std::size_t index = 0; index < scene.model.parts.size(); ++index) {
+            const auto &part = scene.model.parts[index];
+            const auto shader =
+                index < scene.fragment_shaders.size() ? scene.fragment_shaders[index] : builtin_forward_shader;
+            const auto handle = pipeline(stateOf(part), shader);
             const auto material = part.material.value_or(StaticPbrMaterial{});
             for (std::size_t i = 0; i + 2 < part.indices.size(); i += 3) {
                 Draw draw{{}, handle};
@@ -215,7 +244,8 @@ class NativeScene final {
     rhi::SwapchainInfo m_info;
     rhi::PipelineLayoutHandle m_layout;
     std::array<rhi::ShaderModuleHandle, 3> m_shaders;
-    std::map<MaterialRenderState, rhi::GraphicsPipelineHandle> m_pipelines;
+    std::map<Guid, rhi::ShaderModuleHandle> m_custom;
+    std::map<MaterialVariantKey, rhi::GraphicsPipelineHandle> m_pipelines;
 };
 
 } // namespace star::game

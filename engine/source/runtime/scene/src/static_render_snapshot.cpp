@@ -218,8 +218,10 @@ std::expected<StaticRenderSnapshot, StaticRenderError> extractStaticRenderSnapsh
                     StaticRenderError{StaticRenderErrorCode::InvalidMaterial, instance.object, instance.mesh});
             }
             if (!overrides.empty()) {
+                snapshot.fragment_shaders.resize(snapshot.model.parts.size());
                 for (std::size_t index = 0; index < part_count; ++index) {
                     const auto &resolved = overrides[overrides.size() == 1 ? 0 : index];
+                    snapshot.fragment_shaders[first_part + index] = resolved.shader;
                     auto &material = snapshot.model.parts[first_part + index].material;
                     auto pbr = material.value_or(StaticPbrMaterial{});
                     pbr.base_color = resolved.base_color;

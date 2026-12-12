@@ -45,6 +45,21 @@ inline constexpr Guid builtin_forward_shader =
 inline constexpr Guid shader_variant_manifest_guid =
     Guid::fromBytes({0x67, 0x9b, 0xee, 0x47, 0x60, 0xbc, 0x48, 0x5b, 0xb7, 0x3e, 0xcf, 0x8f, 0xe5, 0x38, 0x8b, 0x0f});
 
+// A project fragment stores the SPIR-V length in little endian, then SPIR-V and native code.
+[[nodiscard]] inline std::span<const std::byte> fragmentCode(std::span<const std::byte> bytes, bool native) {
+    if (bytes.size() < 8 || std::string_view(reinterpret_cast<const char *>(bytes.data()), 4) != "SFS1") {
+        return {};
+    }
+    std::uint32_t size = 0;
+    for (unsigned i = 0; i < 4; ++i) {
+        size |= std::to_integer<std::uint32_t>(bytes[4 + i]) << (8 * i);
+    }
+    if (size > bytes.size() - 8 || size % 4 != 0) {
+        return {};
+    }
+    return native ? bytes.subspan(8 + static_cast<std::size_t>(size)) : bytes.subspan(8, size);
+}
+
 [[nodiscard]] STAR_ASSET_API std::expected<std::vector<std::byte>, serialization::ArchiveError>
 writeShaderVariants(std::span<const MaterialVariantKey> variants);
 
