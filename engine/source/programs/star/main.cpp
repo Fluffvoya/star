@@ -4,10 +4,15 @@
 #include "editor/project_cook.hpp"
 #include "serialization/archive.hpp"
 
+#include <SDL3/SDL_filesystem.h>
+#include <SDL3/SDL_process.h>
+
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -73,6 +78,7 @@ std::expected<void, std::string> writeCookedProject(const CookedProject &cooked,
 
     const auto prepared = staging / "Cooked";
     ArchiveValue::Mapping registry;
+    std::map<std::string, std::size_t> type_sizes;
     std::vector<PakInputAsset> pak_assets;
     pak_assets.reserve(cooked.assets.size() + 2);
     for (const auto &[guid, asset] : cooked.assets) {
@@ -89,6 +95,7 @@ std::expected<void, std::string> writeCookedProject(const CookedProject &cooked,
             dependencies.push_back({dependency.toString()});
         }
         pak_assets.push_back({guid, asset.type, asset.bytes, asset_dependencies});
+        type_sizes[asset.type] += asset.bytes.size();
         registry.emplace(id,
                          ArchiveValue{ArchiveValue::Mapping{{"Type", {asset.type}},
                                                             {"File", {filename}},
@@ -99,9 +106,14 @@ std::expected<void, std::string> writeCookedProject(const CookedProject &cooked,
     for (const auto guid : cooked.plan.unreferenced) {
         unreferenced.push_back({guid.toString()});
     }
+    ArchiveValue::Mapping size_report;
+    for (const auto &[type, size] : type_sizes) {
+        size_report.emplace(type, ArchiveValue{PlainScalar{std::to_string(size)}});
+    }
     const auto yaml =
         serialization::writeYamlValue({ArchiveValue::Mapping{{"Version", {PlainScalar{"1"}}},
                                                              {"Assets", {std::move(registry)}},
+                                                             {"UncompressedBytesByType", {std::move(size_report)}},
                                                              {"Unreferenced", {std::move(unreferenced)}}}});
     if (!yaml) {
         return std::unexpected("Cannot serialize cooked asset registry");
@@ -186,9 +198,153 @@ int patchPak(const std::filesystem::path &base, const std::filesystem::path &upd
     return 0;
 }
 
+bool runProcess(std::span<const std::string> arguments) {
+    std::vector<const char *> argv;
+    for (const auto &argument : arguments) {
+        argv.push_back(argument.c_str());
+    }
+    argv.push_back(nullptr);
+    auto *process = SDL_CreateProcess(argv.data(), false);
+    if (!process) {
+        std::cerr << SDL_GetError() << '\n';
+        return false;
+    }
+    int status = -1;
+    const bool finished = SDL_WaitProcess(process, true, &status);
+    SDL_DestroyProcess(process);
+    return finished && status == 0;
+}
+
+std::string utf8Path(const std::filesystem::path &path) {
+    const auto utf8 = path.u8string();
+    return {reinterpret_cast<const char *>(utf8.data()), utf8.size()};
+}
+
+std::filesystem::path pathFromUtf8(std::string_view bytes) {
+    return std::filesystem::path(std::u8string_view(reinterpret_cast<const char8_t *>(bytes.data()), bytes.size()));
+}
+
+int packageGame(std::span<char *> args) try {
+#if defined(_WIN32)
+    constexpr auto platform = "windows";
+    constexpr auto preset = "win-shipping";
+    constexpr auto launcher_name = "star-game.exe";
+    constexpr auto script_name = "PackageWindowsGame.cmake";
+#elif defined(__APPLE__)
+    constexpr auto platform = "macos";
+    constexpr auto preset = "mac-shipping";
+    constexpr auto launcher_name = "star-game";
+    constexpr auto script_name = "PackageUnixGame.cmake";
+#else
+    constexpr auto platform = "linux";
+    constexpr auto preset = "linux-shipping";
+    constexpr auto launcher_name = "star-game";
+    constexpr auto script_name = "PackageUnixGame.cmake";
+#endif
+    using namespace std::string_view_literals;
+    constexpr std::array passthrough{"runtime-dirs"sv,       "license-files"sv,     "objdump"sv,
+                                     "agility-core"sv,       "vc-redist"sv,         "signtool"sv,
+                                     "signing-thumbprint"sv, "timestamp-url"sv,     "signing-identity"sv,
+                                     "notary-profile"sv,     "bundle-identifier"sv, "game-version"sv};
+    std::map<std::string_view, std::string_view> options;
+    if (args.size() % 2 != 0) {
+        throw std::runtime_error("Each package option needs a value");
+    }
+    for (std::size_t index = 0; index < args.size(); index += 2) {
+        const std::string_view flag(args[index]);
+        const std::string_view value(args[index + 1]);
+        if (!flag.starts_with("--") || value.empty() || !options.emplace(flag.substr(2), value).second) {
+            throw std::runtime_error("Invalid or duplicate package option");
+        }
+    }
+    std::vector<std::string> extra;
+    for (const auto &[option, value] : options) {
+        if (option == "project" || option == "platform" || option == "config" || option == "output" ||
+            option == "build-dir") {
+            continue;
+        }
+        if (std::ranges::find(passthrough, option) == passthrough.end()) {
+            throw std::runtime_error("Unknown package option: " + std::string(option));
+        }
+        std::string variable(option);
+        std::ranges::replace(variable, '-', '_');
+        extra.push_back("-D" + variable + "=" + std::string(value));
+    }
+    if (options["project"].empty() || options["output"].empty() || options["platform"] != platform ||
+        options["config"] != "shipping") {
+        std::cerr << "Usage: star package --project <file> --platform " << platform
+                  << " --config shipping --output <directory> [--build-dir <configured Shipping build>]\n";
+        return 2;
+    }
+    const auto project = EditorProject::open(pathFromUtf8(options["project"]));
+    if (!project) {
+        throw std::runtime_error(project.error().message);
+    }
+    const auto build = std::filesystem::absolute(options["build-dir"].empty() ? std::filesystem::path("build") / preset
+                                                                              : pathFromUtf8(options["build-dir"]));
+    std::ifstream cache(build / "CMakeCache.txt");
+    const std::string configuration{std::istreambuf_iterator<char>(cache), {}};
+    if (!configuration.contains("STAR_MONOLITHIC:BOOL=ON\n") &&
+        !configuration.contains("STAR_MONOLITHIC:BOOL=TRUE\n")) {
+        throw std::runtime_error("A configured monolithic Shipping build is required: " + utf8Path(build));
+    }
+    if (!configuration.contains("CMAKE_BUILD_TYPE:STRING=Shipping\n") &&
+        !configuration.contains("CMAKE_CONFIGURATION_TYPES:STRING=")) {
+        throw std::runtime_error("The configured build does not provide Shipping");
+    }
+    if (!runProcess(std::array<std::string, 7>{"cmake", "--build", utf8Path(build), "--config", "Shipping", "--target",
+                                               "StarGame"})) {
+        throw std::runtime_error("Shipping launcher build failed");
+    }
+    auto launcher = build / "bin" / "Shipping" / launcher_name;
+    if (!std::filesystem::exists(launcher)) {
+        launcher = build / "bin" / launcher_name;
+    }
+    const auto target = std::ranges::find(platform_names, platform);
+    const auto cooked = cookProjectAssets(**project, static_cast<CookPlatform>(target - platform_names.begin()));
+    if (!cooked) {
+        throw std::runtime_error("Cook failed for " + cooked.error().source.string() + " " + cooked.error().field);
+    }
+    const auto &display_name = (*project)->getSettings().name;
+    const auto cooked_dir = (*project)->getRoot() / "Build" / platform / "Cooked";
+    if (const auto published = writeCookedProject(*cooked, display_name, cooked_dir); !published) {
+        throw std::runtime_error(published.error());
+    }
+    std::string game;
+    for (const char ch : display_name) {
+        if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')) {
+            game += ch;
+        } else if (!game.empty() && game.back() != '-') {
+            game += '-';
+        }
+    }
+    const auto *base = SDL_GetBasePath();
+    if (!base || game.empty()) {
+        throw std::runtime_error("Cannot determine the package scripts or output name");
+    }
+    const auto scripts = pathFromUtf8(base) / "star-package";
+    std::vector<std::string> command{"cmake",
+                                     "-Dlauncher=" + utf8Path(launcher),
+                                     "-Dpak=" + utf8Path(std::filesystem::absolute(cooked_dir / "Game.pak")),
+                                     "-Dbuild_report=" +
+                                         utf8Path(std::filesystem::absolute(cooked_dir / "asset-registry.yaml")),
+                                     "-Dstar_license=" + utf8Path(scripts / "LICENSE"),
+                                     "-Dgame_name=" + game,
+                                     "-Doutput_dir=" + std::string(options["output"])};
+    command.insert(command.end(), extra.begin(), extra.end());
+    command.insert(command.end(), {"-P", utf8Path(scripts / script_name)});
+    return runProcess(command) ? 0 : 1;
+} catch (const std::exception &error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
+    if (argc >= 2 && std::string_view(argv[1]) == "package") {
+        return packageGame(std::span(argv + 2, static_cast<std::size_t>(argc - 2)));
+    }
     if (argc >= 2 && std::string_view(argv[1]) == "patch") {
         if (argc != 5) {
             std::cerr << "Usage: star patch <base.pak> <updated.pak> <output.pak>\n";
