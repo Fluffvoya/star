@@ -16,10 +16,16 @@ class ProjectBuild final {
     ~ProjectBuild();
     [[nodiscard]] std::expected<void, std::string> start(const std::filesystem::path &directory,
                                                          std::string_view configuration);
+    [[nodiscard]] std::expected<void, std::string> startPackage(const std::filesystem::path &project,
+                                                                const std::filesystem::path &directory,
+                                                                const std::filesystem::path &output,
+                                                                const std::string &runtime_dirs,
+                                                                const std::string &license_files);
     [[nodiscard]] std::optional<int> poll();
     [[nodiscard]] bool isRunning() const noexcept { return m_process != nullptr; }
 
   private:
+    [[nodiscard]] std::expected<void, std::string> startProcess(const char **args);
     void readOutput();
 
     std::unique_ptr<SDL_Process, decltype(&SDL_DestroyProcess)> m_process{nullptr, &SDL_DestroyProcess};

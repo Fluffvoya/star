@@ -109,6 +109,15 @@ struct EditorShell::Impl {
     std::string reload_status;
     ProjectBuild project_build;
     bool quit_after_build = false;
+#if defined(STAR_EDITOR_PACKAGE)
+    bool show_package = false;
+    bool package_running = false;
+    std::string package_build_directory;
+    std::string package_output = "Build/Release";
+    std::string package_runtime_dirs;
+    std::string package_license_files;
+    std::string package_status;
+#endif
     std::unique_ptr<SceneViewport> scene_viewport;
     std::filesystem::path project_root;
     std::shared_ptr<EditorProject> project;
@@ -228,6 +237,20 @@ struct EditorShell::Impl {
         if (!status) {
             return;
         }
+#if defined(STAR_EDITOR_PACKAGE)
+        if (std::exchange(package_running, false)) {
+            package_status = *status == 0 ? "Package created" : std::format("Packaging failed with exit code {}", *status);
+            if (*status == 0) {
+                log::info(k_log_category, "{}", package_status);
+            } else {
+                log::error(k_log_category, "{}", package_status);
+            }
+            if (std::exchange(quit_after_build, false)) {
+                requestTransition({}, true);
+            }
+            return;
+        }
+#endif
         if (*status != 0) {
             reload_status = std::format("Build failed with exit code {}", *status);
             log::error(k_log_category, "{}", reload_status);
@@ -477,6 +500,11 @@ struct EditorShell::Impl {
                                 can_reload && project && !project->getSettings().build_directory.empty())) {
                 startBuild();
             }
+#if defined(STAR_EDITOR_PACKAGE)
+            if (ImGui::MenuItem("Build and Package...", nullptr, false, static_cast<bool>(project))) {
+                show_package = true;
+            }
+#endif
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("View")) {
@@ -1039,6 +1067,39 @@ struct EditorShell::Impl {
         ImGui::End();
     }
 
+#if defined(STAR_EDITOR_PACKAGE)
+    void drawPackage() {
+        if (!show_package || !project) {
+            return;
+        }
+        ImGui::SetNextWindowSize({640.0F, 230.0F}, ImGuiCond_FirstUseEver);
+        if (ImGui::Begin("Build and Package", &show_package)) {
+            ImGui::BeginDisabled(project_build.isRunning());
+            ImGui::InputText("Shipping build directory", &package_build_directory);
+            ImGui::InputText("Output directory", &package_output);
+            ImGui::InputText("Runtime search paths", &package_runtime_dirs);
+            ImGui::InputText("License files (Name=path)", &package_license_files);
+            ImGui::BeginDisabled(package_build_directory.empty() || package_output.empty());
+            if (ImGui::Button("Package Shipping")) {
+                const auto resolve = [&](std::string_view text) {
+                    return project->resolve(std::filesystem::path(
+                        std::u8string_view(reinterpret_cast<const char8_t *>(text.data()), text.size())));
+                };
+                const auto started = project_build.startPackage(project->getPath(), resolve(package_build_directory),
+                    resolve(package_output), package_runtime_dirs, package_license_files);
+                package_running = started.has_value();
+                package_status = started ? "Packaging..." : started.error();
+            }
+            ImGui::EndDisabled();
+            ImGui::EndDisabled();
+            if (!package_status.empty()) {
+                ImGui::TextWrapped("%s", package_status.c_str());
+            }
+        }
+        ImGui::End();
+    }
+#endif
+
     void drawProjectSettings() {
         if (!show_project_settings || !project || !project_draft) {
             return;
@@ -1242,6 +1303,9 @@ struct EditorShell::Impl {
         tilemap_editor.draw();
         atlas_editor.draw();
         drawProjectSettings();
+#if defined(STAR_EDITOR_PACKAGE)
+        drawPackage();
+#endif
         draw_console();
         draw_statistics(status);
         drawUnsavedChanges();

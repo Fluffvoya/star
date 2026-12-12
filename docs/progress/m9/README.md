@@ -10,7 +10,7 @@
 | 03 | [Pak 写入、分块压缩、运行时读取与补丁挂载](04-pak-archive.md) | Windows x64 MinGW 验证，[增量补丁](12-pak-patches.md)和[发布版本记录](16-release-version.md)通过 |
 | 04 | [材质变体清单与 Vulkan 前向 PSO 预热](05-forward-variants.md) | Windows 和 [Linux Vulkan](06-linux-acceptance.md) 通过；D3D12、Metal 预热待接入 |
 | 05 | [Shipping 场景启动与用户目录](07-shipping-startup.md) | Windows Shipping 启动、[本地崩溃转储](10-windows-crash-dump.md)和[静态游戏模块](15-static-game-modules.md)通过 |
-| 06 | [统一打包命令](13-package-command.md)及 [Windows ZIP 包体](08-windows-package.md) | Windows 本机通过，签名未实测，Linux 与 macOS 已接入包体流程 |
+| 06 | [统一打包命令](13-package-command.md)、[编辑器面板](17-editor-package.md)及 [Windows ZIP 包体](08-windows-package.md) | Windows 本机通过，签名未实测，Linux 与 macOS 已接入包体流程 |
 | 07 | [Windows Shipping 示例发布验证](09-windows-shipping-samples.md) | 两个示例的 [Pak 包体](11-shipping-sample-paks.md)通过本机独立目录验收 |
 
 本轮按维护者确认在当前 Windows 机器验收。Linux 和 macOS 实机验收另行执行，相关图形后端记录见 [M7 实机检查](../m7/README.md)。
