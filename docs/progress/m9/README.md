@@ -11,6 +11,6 @@
 | 04 | [材质变体清单与 Vulkan 前向 PSO 预热](05-forward-variants.md) | Windows 和 [Linux Vulkan](06-linux-acceptance.md) 通过；D3D12、Metal 预热待接入 |
 | 05 | [Shipping 场景启动与用户目录](07-shipping-startup.md) | Windows Shipping 启动通过，崩溃转储待实测 |
 | 06 | [Windows ZIP 包体与依赖收集](08-windows-package.md) | Windows 本机解压启动通过，签名待实测，Linux 与 macOS 包体待实现 |
-| 07 | 两个示例在三平台的干净机器验收 | 待验收 |
+| 07 | [Windows Shipping 示例发布验证](09-windows-shipping-samples.md) | 两个独立目录的示例通过玩法和 Vulkan 启动检查，干净机器与 Pak 接入待验收 |
 
-三平台验收依赖 [M7 对应图形后端的实机检查](../m7/README.md)。阶段 07 记录实际运行的后端，以及各平台的构建、签名和启动结果。
+本轮验收以 Windows 为范围。后续各平台的实机验收依赖 [M7 对应图形后端的实机检查](../m7/README.md)。
