@@ -2,6 +2,9 @@
 
 #include "../sample_input.hpp"
 #include "../sample_render.hpp"
+#if defined(STAR_PORTABLE_SAMPLES)
+#include "../portable_surface.hpp"
+#endif
 #include "audio/audio_engine.hpp"
 #include "core/guid.hpp"
 #include "physics/physics_scene_3d.hpp"
@@ -201,6 +204,11 @@ void verify(const ImpactSound &sound, const SampleContent &assets) {
 
 void run(const Options &options, const SampleContent &assets, const ImpactSound &sound) {
     auto platform = require(PlatformContext::initialize(), "Platform initialization failed");
+#if defined(STAR_PORTABLE_SAMPLES)
+    PortableSurface surface(
+        {.title = "Star Push Boxes | WASD Move, Space Jump, R Reset", .width = 1280, .height = 720, .gamepads = true},
+        options.validation);
+#else
     SampleSurface surface({.title = "Star Push Boxes | WASD Move, Space Jump, R Reset",
                            .width = 1280,
                            .height = 720,
@@ -208,6 +216,7 @@ void run(const Options &options, const SampleContent &assets, const ImpactSound 
                            .gamepads = true},
                           options.validation);
     BoxPainter painter(surface.device(), surface.colorFormat(), assets);
+#endif
     auto output = audio::AudioEngine::create();
     const bool offline = !output && output.error() == audio::AudioError::DeviceUnavailable;
     if (offline) {
@@ -269,19 +278,30 @@ void run(const Options &options, const SampleContent &assets, const ImpactSound 
         boxes.push_back({crate.position, {0.5F, 0.5F, 0.5F}, crate.rotation, {0.93F, 0.50F, 0.20F}});
         boxes.push_back({player + math::Vec3{0, 0.63F, 0}, {0.30F, 0.60F, 0.25F}, {}, {0.21F, 0.76F, 0.79F}});
         boxes.push_back({player + math::Vec3{0, 1.41F, 0}, {0.24F, 0.24F, 0.24F}, {}, {0.69F, 0.93F, 0.90F}});
+#if defined(STAR_PORTABLE_SAMPLES)
+        const bool rendered = surface.render([&](SDL_Renderer *renderer, float width, float height) {
+            renderBoxes(renderer, width, height, {player.x + 1.3F, 0.4F, player.z}, boxes);
+        });
+#else
         const bool rendered = surface.render(
             [&](rhi::CommandList &commands, rhi::TextureHandle target, std::uint32_t width, std::uint32_t height) {
                 painter.render(commands, target, width, height, {player.x + 1.3F, 0.4F, player.z}, boxes);
             });
+#endif
         if (rendered) {
             ++presented;
         } else {
             std::this_thread::sleep_for(std::chrono::milliseconds(16));
         }
     }
+#if defined(STAR_PORTABLE_SAMPLES)
+    const auto backend = surface.name();
+#else
     require(surface.device().waitIdle(), "Cannot finish level graphics work");
-    std::cout << "Presented " << presented << " frames on " << surface.device().getDeviceName() << ", played "
-              << game.effects << " effects, crate x=" << game.crateState().position.x << '\n';
+    const auto backend = surface.device().getDeviceName();
+#endif
+    std::cout << "Presented " << presented << " frames on " << backend << ", played " << game.effects
+              << " effects, crate x=" << game.crateState().position.x << '\n';
     if (options.demo && (!won || game.effects == 0)) {
         throw std::runtime_error("The presentation run did not finish the crate delivery");
     }

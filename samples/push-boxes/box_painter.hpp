@@ -5,6 +5,7 @@
 #include "rhi/rhi.hpp"
 
 #include <filesystem>
+struct SDL_Renderer;
 
 namespace star::sample::push_boxes {
 
@@ -15,6 +16,9 @@ struct Box {
     math::Vec3 color;
 };
 
+#if defined(STAR_PORTABLE_SAMPLES)
+void renderBoxes(SDL_Renderer *renderer, float width, float height, math::Vec3 center, std::span<const Box> boxes);
+#else
 class BoxPainter {
   public:
     BoxPainter(rhi::Device &device, rhi::TextureFormat format, const SampleContent &assets);
@@ -38,4 +42,5 @@ class BoxPainter {
     std::uint32_t m_height = 0;
 };
 
+#endif
 } // namespace star::sample::push_boxes

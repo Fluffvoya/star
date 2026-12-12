@@ -33,6 +33,7 @@ if(STAR_BUILD_D3D12 AND NOT WIN32)
 endif()
 
 option(STAR_BUILD_SAMPLES "Build sample programs" ON)
+option(STAR_PORTABLE_SAMPLES "Present the two release samples with SDL instead of Vulkan" ${APPLE})
 option(STAR_BUILD_TESTS "Build local tests" ON)
 option(STAR_TEST_WINDOWS_VULKAN "Enable Windows Vulkan acceptance tests requiring a GPU and desktop" OFF)
 option(STAR_TEST_D3D12 "Enable D3D12 acceptance tests requiring a Windows GPU and desktop" OFF)

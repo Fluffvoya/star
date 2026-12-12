@@ -6,6 +6,8 @@
 #include <glm/ext/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <SDL3/SDL.h>
+#include <algorithm>
 #include <array>
 #include <cstddef>
 
@@ -49,8 +51,53 @@ template <class Handle> void release(rhi::Device &device, Handle handle) {
 
 } // namespace
 
-BoxPainter::BoxPainter(rhi::Device &device, rhi::TextureFormat format, const SampleContent &assets)
-    : m_device(device) {
+#if defined(STAR_PORTABLE_SAMPLES)
+void renderBoxes(SDL_Renderer *renderer, float width, float height, math::Vec3 center, std::span<const Box> boxes) {
+    struct Quad {
+        std::array<SDL_Vertex, 4> vertices;
+        float depth = 0;
+    };
+    std::vector<Quad> quads;
+    const auto focus = toGlm(center);
+    const glm::vec3 direction = glm::normalize(glm::vec3(-4.5F, 5.8F, 7.2F));
+    const auto view = glm::lookAtRH(focus + direction * 20.0F, focus, {0, 1, 0});
+    const float scale = std::min(width / 15.0F, height / 8.0F);
+    for (const auto &box : boxes) {
+        const auto &q = box.rotation;
+        const auto rotation = glm::mat4_cast(glm::quat(q.w, q.x, q.y, q.z));
+        const auto transform =
+            view * glm::scale(glm::translate(glm::mat4(1.0F), toGlm(box.position)) * rotation, toGlm(box.half_size));
+        for (const auto &face : faces) {
+            const auto normal = glm::mat3(rotation) * toGlm(face.normal);
+            if (glm::dot(normal, direction) <= 0.0F) {
+                continue;
+            }
+            const auto tint =
+                toGlm(box.color) *
+                (0.55F + 0.45F * std::max(0.0F, glm::dot(normal, glm::normalize(glm::vec3(-0.4F, 1.0F, 0.3F)))));
+            Quad quad{};
+            for (std::size_t i = 0; i < 4; ++i) {
+                const auto point = transform * glm::vec4(toGlm(face.corners[i]), 1);
+                quad.vertices[i] = {
+                    {width * 0.5F + point.x * scale, height * 0.5F - point.y * scale}, {tint.x, tint.y, tint.z, 1}, {}};
+                quad.depth += point.z;
+            }
+            if (box.position.y < 0.0F) {
+                quad.depth -= 100;
+            }
+            quads.push_back(quad);
+        }
+    }
+    std::ranges::stable_sort(quads, {}, &Quad::depth);
+    constexpr int indices[] = {0, 1, 2, 0, 2, 3};
+    for (const auto &quad : quads) {
+        if (!SDL_RenderGeometry(renderer, nullptr, quad.vertices.data(), 4, indices, 6)) {
+            throw std::runtime_error(SDL_GetError());
+        }
+    }
+}
+#else
+BoxPainter::BoxPainter(rhi::Device &device, rhi::TextureFormat format, const SampleContent &assets) : m_device(device) {
     const auto vert = assets.shader("push-boxes-vertex.spv");
     const auto frag = assets.shader("push-boxes-fragment.spv");
     m_vertex = require(device.createShaderModule({rhi::ShaderStage::Vertex, vert, "Push Boxes Vertex"}),
@@ -146,4 +193,5 @@ void BoxPainter::render(rhi::CommandList &commands, rhi::TextureHandle target, s
     commands.endRenderPass();
 }
 
+#endif
 } // namespace star::sample::push_boxes

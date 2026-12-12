@@ -1,4 +1,7 @@
 function(star_sample_pak target)
+    if(STAR_PORTABLE_SAMPLES)
+        target_compile_definitions(${target} PRIVATE STAR_PORTABLE_SAMPLES=1)
+    endif()
     if(NOT TARGET StarSamplePack)
         add_executable(StarSamplePack "${PROJECT_SOURCE_DIR}/samples/sample_pack.cpp")
         target_link_libraries(StarSamplePack PRIVATE Star::Asset Star::Platform)
@@ -24,4 +27,29 @@ function(star_sample_pak target)
         COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:${target}>/Content"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${pak}" "$<TARGET_FILE_DIR:${target}>/Content"
         VERBATIM)
+    if(APPLE)
+        set_target_properties(${target} PROPERTIES INSTALL_RPATH "@executable_path/../Frameworks"
+            BUILD_WITH_INSTALL_RPATH "${STAR_MONOLITHIC}")
+    elseif(UNIX)
+        set_target_properties(${target} PROPERTIES INSTALL_RPATH "$ORIGIN/lib"
+            BUILD_WITH_INSTALL_RPATH "${STAR_MONOLITHIC}")
+    endif()
+    if(STAR_MONOLITHIC)
+        if(WIN32)
+            set(packager PackageWindowsGame.cmake)
+        else()
+            set(packager PackageUnixGame.cmake)
+        endif()
+        set(STAR_SAMPLE_RUNTIME_DIRS "" CACHE STRING "Extra runtime search directories for release samples")
+        set(STAR_SAMPLE_LICENSE_FILES "" CACHE STRING "Third-party sample licenses as Name=path entries")
+        set(STAR_SAMPLE_PACKAGE_DIR "${CMAKE_BINARY_DIR}/packages" CACHE PATH "Sample release directory")
+        add_custom_target(${target}Package
+            COMMAND "${CMAKE_COMMAND}" "-Dlauncher=$<TARGET_FILE:${target}>" "-Dpak=${pak}"
+                "-Doutput_dir=${STAR_SAMPLE_PACKAGE_DIR}" "-Dgame_name=${package_name}"
+                "-Dgame_version=${PROJECT_VERSION}" "-Dstar_license=${PROJECT_SOURCE_DIR}/LICENSE"
+                "-Druntime_dirs=${STAR_SAMPLE_RUNTIME_DIRS}" "-Dlicense_files=${STAR_SAMPLE_LICENSE_FILES}"
+                "-Dsample_config=$<CONFIG>" -P "${PROJECT_SOURCE_DIR}/cmake/${packager}"
+            DEPENDS ${target} ${target}Pak
+            VERBATIM)
+    endif()
 endfunction()

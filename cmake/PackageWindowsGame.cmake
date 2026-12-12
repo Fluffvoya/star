@@ -1,4 +1,7 @@
 cmake_minimum_required(VERSION 3.28)
+if(DEFINED sample_config AND NOT sample_config STREQUAL "Shipping")
+    message(FATAL_ERROR "Release samples require the Shipping configuration")
+endif()
 if(POLICY CMP0207)
     cmake_policy(SET CMP0207 NEW)
 endif()

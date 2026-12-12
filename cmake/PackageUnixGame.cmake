@@ -1,4 +1,7 @@
 cmake_minimum_required(VERSION 3.28)
+if(DEFINED sample_config AND NOT sample_config STREQUAL "Shipping")
+    message(FATAL_ERROR "Release samples require the Shipping configuration")
+endif()
 
 foreach(input IN ITEMS launcher pak output_dir game_name star_license)
     if(NOT DEFINED ${input} OR "${${input}}" STREQUAL "")
