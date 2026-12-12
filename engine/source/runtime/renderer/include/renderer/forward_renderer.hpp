@@ -19,7 +19,7 @@
 
 namespace star::renderer {
 
-enum class ForwardRenderErrorCode : std::uint8_t { Unsupported, InvalidInput, BackendFailure };
+enum class ForwardRenderErrorCode : std::uint8_t { Unsupported, InvalidInput, BackendFailure, DeviceUnavailable };
 
 struct ForwardRenderError {
     ForwardRenderErrorCode code;

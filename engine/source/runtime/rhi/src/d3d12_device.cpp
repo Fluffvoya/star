@@ -515,7 +515,7 @@ std::expected<PipelineLayoutHandle, DeviceError> D3D12Device::createPipelineLayo
 std::expected<GraphicsPipelineHandle, DeviceError>
 D3D12Device::createGraphicsPipeline(const GraphicsPipelineDesc &desc) {
     if (desc.color_formats.size() != 1 || !desc.vertex_buffers.empty() || desc.has_depth || desc.depth_test ||
-        desc.depth_write || desc.blend != BlendMode::None) {
+        desc.depth_write) {
         return std::unexpected(DeviceError::Unsupported);
     }
     const auto color = desc.color_formats.front();
@@ -537,6 +537,13 @@ D3D12Device::createGraphicsPipeline(const GraphicsPipelineDesc &desc) {
     native.VS = {vertex->bytecode.data(), vertex->bytecode.size()};
     native.PS = {pixel->bytecode.data(), pixel->bytecode.size()};
     native.BlendState = CD3DX12_BLEND_DESC(D3D12_DEFAULT);
+    if (desc.blend == BlendMode::Alpha) {
+        auto &target = native.BlendState.RenderTarget[0];
+        target.BlendEnable = TRUE;
+        target.SrcBlend = D3D12_BLEND_SRC_ALPHA;
+        target.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+        target.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
+    }
     native.SampleMask = UINT_MAX;
     native.RasterizerState = CD3DX12_RASTERIZER_DESC(D3D12_DEFAULT);
     switch (desc.cull) {

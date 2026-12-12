@@ -1491,7 +1491,7 @@ ForwardRenderer::createImpl(const StaticModelAsset &model, const ForwardRenderOp
         auto implementation = std::make_unique<Impl>();
         if (const auto initialized = implementation->gpu.initialize(options.enable_validation);
             !initialized || (options.enable_validation && !implementation->gpu.validationEnabled)) {
-            return std::unexpected(ForwardRenderError{ForwardRenderErrorCode::BackendFailure,
+            return std::unexpected(ForwardRenderError{ForwardRenderErrorCode::DeviceUnavailable,
                                                       "Cannot initialize the requested Vulkan device"});
         }
         implementation->passes.initialize(model, options, material, shadow_casters);

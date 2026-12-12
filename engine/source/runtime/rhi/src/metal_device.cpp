@@ -47,6 +47,7 @@ struct Pipeline {
     MTL::PrimitiveType topology;
     MTL::CullMode cull;
     TextureFormat format;
+    std::uint32_t constants_size;
 };
 
 struct PipelineLayout {
@@ -451,7 +452,7 @@ std::expected<PipelineLayoutHandle, DeviceError> MetalDevice::createPipelineLayo
 std::expected<GraphicsPipelineHandle, DeviceError>
 MetalDevice::createGraphicsPipeline(const GraphicsPipelineDesc &desc) {
     if (desc.color_formats.size() != 1 || !desc.vertex_buffers.empty() || desc.has_depth || desc.depth_test ||
-        desc.depth_write || desc.blend != BlendMode::None) {
+        desc.depth_write) {
         return std::unexpected(DeviceError::Unsupported);
     }
     const auto format = desc.color_formats.front();
@@ -465,7 +466,7 @@ MetalDevice::createGraphicsPipeline(const GraphicsPipelineDesc &desc) {
     if (!layout || !vertex || !fragment) {
         return std::unexpected(DeviceError::InvalidHandle);
     }
-    if (layout->bindless || layout->constants_size != 0) {
+    if (layout->bindless) {
         return std::unexpected(DeviceError::Unsupported);
     }
     if (vertex->stage != ShaderStage::Vertex || fragment->stage != ShaderStage::Fragment) {
@@ -476,6 +477,13 @@ MetalDevice::createGraphicsPipeline(const GraphicsPipelineDesc &desc) {
     const auto descriptor = NS::TransferPtr(MTL::RenderPipelineDescriptor::alloc()->init());
     descriptor->setVertexFunction(vertex->function.get());
     descriptor->setFragmentFunction(fragment->function.get());
+    if (desc.blend == BlendMode::Alpha) {
+        auto *target = descriptor->colorAttachments()->object(0);
+        target->setBlendingEnabled(true);
+        target->setSourceRGBBlendFactor(MTL::BlendFactorSourceAlpha);
+        target->setDestinationRGBBlendFactor(MTL::BlendFactorOneMinusSourceAlpha);
+        target->setDestinationAlphaBlendFactor(MTL::BlendFactorOneMinusSourceAlpha);
+    }
     descriptor->colorAttachments()->object(0)->setPixelFormat(
         format == TextureFormat::Bgra8Unorm ? MTL::PixelFormatBGRA8Unorm : MTL::PixelFormatRGBA8Unorm);
     descriptor->setInputPrimitiveTopology(desc.topology == PrimitiveTopology::LineList
@@ -497,7 +505,7 @@ MetalDevice::createGraphicsPipeline(const GraphicsPipelineDesc &desc) {
         return std::unexpected(DeviceError::BackendFailure);
     }
     return m_pipelines.emplace(
-        Pipeline{std::move(pipeline), toMetalPrimitive(desc.topology), toMetalCull(desc.cull), format});
+        Pipeline{std::move(pipeline), toMetalPrimitive(desc.topology), toMetalCull(desc.cull), format, layout->constants_size});
 }
 
 std::expected<ComputePipelineHandle, DeviceError> MetalDevice::createComputePipeline(const ComputePipelineDesc &desc) {
@@ -901,6 +909,7 @@ void MetalCommandList::bindGraphicsPipeline(GraphicsPipelineHandle handle,
     }
     m_encoder->setRenderPipelineState(pipeline->state.get());
     m_encoder->setCullMode(pipeline->cull);
+    m_constants_size = pipeline->constants_size;
     m_topology = pipeline->topology;
     m_bound_pipeline = true;
 }
@@ -918,11 +927,16 @@ void MetalCommandList::pushConstants(const void *data, std::uint32_t size) noexc
     if (size == 0) {
         return;
     }
-    if (!m_compute_encoder || !data || size > m_constants_size || size % sizeof(std::uint32_t) != 0) {
+    if ((!m_compute_encoder && !m_encoder) || !data || size > m_constants_size || size % sizeof(std::uint32_t) != 0) {
         m_error = DeviceError::InvalidState;
         return;
     }
-    m_compute_encoder->setBytes(data, size, k_constants_slot);
+    if (m_encoder) {
+        m_encoder->setVertexBytes(data, size, k_constants_slot);
+        m_encoder->setFragmentBytes(data, size, k_constants_slot);
+    } else {
+        m_compute_encoder->setBytes(data, size, k_constants_slot);
+    }
 }
 
 std::expected<void, DeviceError> MetalCommandList::bindComputePipeline(ComputePipelineHandle handle) noexcept {
