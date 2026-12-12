@@ -10,7 +10,7 @@
 | 03 | [Pak 写入、分块压缩、运行时读取与补丁挂载](04-pak-archive.md) | Windows x64 MinGW 验证 |
 | 04 | [材质变体清单与 Vulkan 前向 PSO 预热](05-forward-variants.md) | Windows 和 [Linux Vulkan](06-linux-acceptance.md) 通过；D3D12、Metal 预热待接入 |
 | 05 | [Shipping 场景启动与用户目录](07-shipping-startup.md) | Windows Shipping 启动通过，崩溃转储待实测 |
-| 06 | 三平台包体布局、依赖和许可证收集、签名及公证流程 | 待实现 |
+| 06 | [Windows ZIP 包体与依赖收集](08-windows-package.md) | Windows 本机解压启动通过，签名待实测，Linux 与 macOS 包体待实现 |
 | 07 | 两个示例在三平台的干净机器验收 | 待验收 |
 
 三平台验收依赖 [M7 对应图形后端的实机检查](../m7/README.md)。阶段 07 记录实际运行的后端，以及各平台的构建、签名和启动结果。
