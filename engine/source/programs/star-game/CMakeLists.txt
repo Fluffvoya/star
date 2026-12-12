@@ -2,6 +2,13 @@ find_package(SDL3 3.2 REQUIRED CONFIG)
 add_executable(StarGame main.cpp)
 target_link_libraries(StarGame PRIVATE Star::Scene Star::Asset Star::Platform SDL3::SDL3)
 set_target_properties(StarGame PROPERTIES OUTPUT_NAME star-game)
+if(APPLE)
+    set_target_properties(StarGame PROPERTIES INSTALL_RPATH "@executable_path/../Frameworks"
+        BUILD_WITH_INSTALL_RPATH "${STAR_MONOLITHIC}")
+elseif(UNIX)
+    set_target_properties(StarGame PROPERTIES INSTALL_RPATH "$ORIGIN/lib"
+        BUILD_WITH_INSTALL_RPATH "${STAR_MONOLITHIC}")
+endif()
 if(WIN32)
     target_link_libraries(StarGame PRIVATE dbghelp)
     if(STAR_BUILD_TESTS AND BUILD_TESTING)
