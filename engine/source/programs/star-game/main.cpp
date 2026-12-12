@@ -2,6 +2,7 @@
 #include "asset/game_manifest.hpp"
 #include "core/config.hpp"
 #include "core/log.hpp"
+#include "native_scene.hpp"
 #include "platform/platform.hpp"
 #include "renderer/forward_renderer.hpp"
 #include "scene/scene_archive.hpp"
@@ -242,7 +243,7 @@ void presentForward(Window &window, renderer::ForwardRenderer &renderer) {
     }
 }
 
-int runGame(bool verify, [[maybe_unused]] bool console, bool verify_render) {
+int runGame(bool verify, [[maybe_unused]] bool console, bool verify_render, bool native) {
     const auto *base = SDL_GetBasePath();
     if (!base) {
         throw std::runtime_error("Cannot locate the game directory");
@@ -367,6 +368,7 @@ int runGame(bool verify, [[maybe_unused]] bool console, bool verify_render) {
         }
         auto previous = std::chrono::steady_clock::now();
         std::unique_ptr<renderer::ForwardRenderer> forward;
+        std::unique_ptr<game::NativeScene> native_scene;
         while (!(*window)->shouldClose()) {
             static_cast<void>((*window)->pollEvents());
             const auto now = std::chrono::steady_clock::now();
@@ -379,24 +381,39 @@ int runGame(bool verify, [[maybe_unused]] bool console, bool verify_render) {
                 throw std::runtime_error("Cannot extract the packaged scene");
             }
             if (!snapshot->model.parts.empty()) {
-                if (!forward) {
+                if (!forward && !native) {
                     auto initialized = renderer::ForwardRenderer::create(
                         *snapshot, {.shader_directory = {}, .shader_mounts = &mounts});
                     if (!initialized) {
-                        throw std::runtime_error(initialized.error().message);
+                        if ((initialized.error().code != renderer::ForwardRenderErrorCode::Unsupported &&
+                             initialized.error().code != renderer::ForwardRenderErrorCode::DeviceUnavailable) ||
+                            !mounts.find(native_scene_shaders.front().guid)) {
+                            throw std::runtime_error(initialized.error().message);
+                        }
+                        native = true;
+                    } else {
+                        forward = std::move(*initialized);
+                        log::info(game_log, "Prewarmed packaged forward pipelines on {}", forward->getDeviceName());
                     }
-                    forward = std::move(*initialized);
-                    log::info(game_log, "Prewarmed packaged forward pipelines on {}", forward->getDeviceName());
                 }
-                if ((!snapshot->cameras.empty() && !forward->setCamera(snapshot->cameras.front())) ||
-                    !forward->setLights(snapshot->point_lights,
-                                        snapshot->directional_light ? &*snapshot->directional_light : nullptr)) {
-                    throw std::runtime_error("Cannot update the packaged camera or lights");
+                if (native) {
+                    if (!native_scene) {
+                        native_scene = std::make_unique<game::NativeScene>(**window, mounts, *snapshot);
+                        log::info(game_log, "Prewarmed {} native pipelines on {}", native_scene->pipelineCount(),
+                                  native_scene->deviceName());
+                    }
+                    native_scene->present(**window, *snapshot);
+                } else {
+                    if ((!snapshot->cameras.empty() && !forward->setCamera(snapshot->cameras.front())) ||
+                        !forward->setLights(snapshot->point_lights,
+                                            snapshot->directional_light ? &*snapshot->directional_light : nullptr)) {
+                        throw std::runtime_error("Cannot update the packaged camera or lights");
+                    }
+                    presentForward(**window, *forward);
                 }
-                presentForward(**window, *forward);
             }
             if (verify_render) {
-                if (!forward) {
+                if (!forward && !native_scene) {
                     throw std::runtime_error("Render verification requires a mesh");
                 }
                 break;
@@ -419,10 +436,19 @@ int main(int argc, char **argv) {
     bool verify = false;
     bool verify_render = false;
     bool console = false;
+#if defined(__APPLE__)
+    bool native = true;
+#else
+    bool native = false;
+#endif
     for (int i = 1; i < argc; ++i) {
         const std::string_view option(argv[i]);
         if (option == "--verify-render" && !verify_render && !verify) {
             verify_render = true;
+#if defined(_WIN32)
+        } else if (option == "--d3d12" && !native) {
+            native = true;
+#endif
         } else if (option == "--verify" && !verify && !verify_render) {
             verify = true;
 #if defined(STAR_GAME_CONSOLE)
@@ -434,7 +460,7 @@ int main(int argc, char **argv) {
         }
     }
     try {
-        return runGame(verify, console, verify_render);
+        return runGame(verify, console, verify_render, native);
     } catch (const std::exception &error) {
         log::error(game_log, "{}", error.what());
         return 1;

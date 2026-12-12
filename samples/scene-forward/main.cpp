@@ -292,7 +292,7 @@ int main(int argc, char **argv) {
                         .enable_validation = true,
                         .shader_mounts = argc > 3 ? &variants : nullptr});
         if (!created) {
-            if (created.error().code == renderer::ForwardRenderErrorCode::BackendFailure) {
+            if (created.error().code == renderer::ForwardRenderErrorCode::DeviceUnavailable) {
                 std::fprintf(stderr, "Skipping the scene smoke test: %s\n", created.error().message.c_str());
                 return 77;
             }

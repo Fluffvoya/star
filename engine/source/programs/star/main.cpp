@@ -102,40 +102,58 @@ std::expected<void, std::string> writeCookedProject(const CookedProject &cooked,
                                                             {"Size", {PlainScalar{std::to_string(asset.bytes.size())}}},
                                                             {"Dependencies", {std::move(dependencies)}}}});
     }
-    std::array<std::string, forward_spirv.size()> binaries;
-    if (!cooked.shader_variants.empty() && platform != "macos") {
+    std::map<Guid, std::string> binaries;
+    if (!cooked.shader_variants.empty()) {
+        std::vector<ShaderBinary> modules;
 #if defined(STAR_PACKAGE_SPIRV)
+        if (platform != "macos") {
+            modules.assign(forward_spirv.begin(), forward_spirv.end());
+        }
+#endif
+#if defined(STAR_PACKAGE_DXIL)
+        if (platform == "windows") {
+            modules.insert(modules.end(), native_scene_shaders.begin(), native_scene_shaders.end());
+        }
+#endif
+#if defined(STAR_PACKAGE_MSL)
+        if (platform == "macos") {
+            modules.assign(native_scene_shaders.begin(), native_scene_shaders.end());
+        }
+#endif
+        if (modules.empty() && type_sizes.contains("StaticModel")) {
+            return std::unexpected("No scene shaders configured for the requested platform");
+        }
         const auto *base = SDL_GetBasePath();
         if (!base) {
             return std::unexpected("Cannot locate compiled shaders");
         }
         const auto directory =
             std::filesystem::path(std::u8string_view(reinterpret_cast<const char8_t *>(base))) / "star-package";
-        for (std::size_t i = 0; i < forward_spirv.size(); ++i) {
-            const auto &[guid, name] = forward_spirv[i];
+        for (const auto &[guid, stem] : modules) {
+            const bool spirv = stem.ends_with(".spv");
+            const bool metal = platform == "macos";
+            const std::string_view type = spirv ? "SPIRV" : metal ? "MSL" : "DXIL";
+            const auto name = std::string(stem) + (spirv ? "" : metal ? ".metal" : ".dxil");
             std::ifstream input(directory / name, std::ios::binary);
-            auto &data = binaries[i];
+            auto &data = binaries[guid];
             data.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
-            if (input.bad() || data.size() < 20 || data.size() % 4 != 0 || !data.starts_with("\x03\x02\x23\x07")) {
+            if (input.bad() || data.size() < 20 ||
+                (spirv && (data.size() % 4 != 0 || !data.starts_with("\x03\x02\x23\x07"))) ||
+                (type == "DXIL" && !data.starts_with("DXBC")) || (metal && !data.contains("metal_stdlib"))) {
                 return std::unexpected("Missing or invalid compiled shader " + std::string(name));
             }
             const auto filename = guid.toString() + ".bin";
             if (cooked.assets.contains(guid) || !writeEditorFile(prepared / filename, data)) {
                 return std::unexpected("Cannot register compiled shader " + std::string(name));
             }
-            pak_assets.push_back({guid, "SPIRV", std::as_bytes(std::span(data)), {}});
-            type_sizes["SPIRV"] += data.size();
+            pak_assets.push_back({guid, type, std::as_bytes(std::span(data)), {}});
+            type_sizes[std::string(type)] += data.size();
             registry.emplace(guid.toString(),
-                             ArchiveValue{ArchiveValue::Mapping{{"Type", {std::string("SPIRV")}},
+                             ArchiveValue{ArchiveValue::Mapping{{"Type", {std::string(type)}},
                                                                 {"File", {filename}},
                                                                 {"Size", {PlainScalar{std::to_string(data.size())}}},
                                                                 {"Dependencies", {ArchiveValue::Sequence{}}}}});
         }
-#else
-        if (type_sizes.contains("StaticModel")) {
-            return std::unexpected("Static scenes require a Cook tool built with forward shaders");
-        }
-#endif
     }
     ArchiveValue::Sequence unreferenced;
     for (const auto guid : cooked.plan.unreferenced) {
@@ -380,6 +398,10 @@ int packageGame(std::span<char *> args) try {
                                      "-Dgame_name=" + game,
                                      "-Doutput_dir=" + std::string(options["output"]),
                                      "-Dgame_version=" + settings.game_version};
+    const auto core = launcher.parent_path() / "D3D12" / "D3D12Core.dll";
+    if (platform == "windows" && std::filesystem::is_regular_file(core)) {
+        command.push_back("-Dagility_core=" + utf8Path(core));
+    }
     command.insert(command.end(), extra.begin(), extra.end());
     command.insert(command.end(), {"-P", utf8Path(scripts / script_name)});
     return runProcess(command) ? 0 : 1;
