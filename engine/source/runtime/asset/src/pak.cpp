@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <limits>
 #include <map>
 #include <new>
@@ -27,8 +28,10 @@ using asset_binary::takeUInt32;
 constexpr std::array magic{std::byte{'S'}, std::byte{'T'}, std::byte{'A'}, std::byte{'R'},
                            std::byte{'P'}, std::byte{'A'}, std::byte{'K'}, std::byte{0}};
 constexpr std::size_t header_size = 32;
+constexpr std::size_t versioned_header_size = header_size + 12;
 constexpr std::size_t block_size = 256 * 1024;
 constexpr std::uint32_t version = 1;
+constexpr std::uint32_t version_with_game_version = 2;
 
 struct Block {
     std::uint64_t offset;
@@ -203,7 +206,26 @@ std::optional<Entry> takeEntry(Bytes &toc, std::uint64_t &data_cursor, std::uint
 
 } // namespace
 
-std::expected<Buffer, PakError> writePak(std::span<const PakInputAsset> assets) try {
+std::optional<PakGameVersion> parsePakGameVersion(std::string_view text) noexcept {
+    PakGameVersion parsed{};
+    for (auto *part : {&parsed.major, &parsed.minor, &parsed.patch}) {
+        const auto separator = text.find('.');
+        const auto token = text.substr(0, separator);
+        if (token.empty() || (token.size() > 1 && token.front() == '0') ||
+            ((separator == std::string_view::npos) != (part == &parsed.patch))) {
+            return std::nullopt;
+        }
+        const auto [end, error] = std::from_chars(token.data(), token.data() + token.size(), *part);
+        if (error != std::errc{} || end != token.data() + token.size()) {
+            return std::nullopt;
+        }
+        text.remove_prefix(token.size() + (separator != std::string_view::npos ? 1 : 0));
+    }
+    return parsed;
+}
+
+std::expected<Buffer, PakError> writePak(std::span<const PakInputAsset> assets,
+                                         std::optional<PakGameVersion> game_version) try {
     if (assets.size() > UINT32_MAX) {
         return std::unexpected(PakError::InvalidInput);
     }
@@ -217,7 +239,7 @@ std::expected<Buffer, PakError> writePak(std::span<const PakInputAsset> assets) 
         sorted.push_back(&asset);
     }
     std::ranges::sort(sorted, {}, [](const auto *asset) { return asset->guid; });
-    Buffer output(header_size);
+    Buffer output(game_version ? versioned_header_size : header_size);
     Buffer toc;
     appendUInt32(toc, static_cast<std::uint32_t>(sorted.size()));
     Guid previous;
@@ -260,10 +282,15 @@ std::expected<Buffer, PakError> writePak(std::span<const PakInputAsset> assets) 
         }
     }
     Buffer header(magic.begin(), magic.end());
-    appendUInt32(header, version);
+    appendUInt32(header, game_version ? version_with_game_version : version);
     appendUInt32(header, 0);
     appendUInt64(header, output.size());
     appendUInt64(header, toc.size());
+    if (game_version) {
+        appendUInt32(header, game_version->major);
+        appendUInt32(header, game_version->minor);
+        appendUInt32(header, game_version->patch);
+    }
     std::ranges::copy(header, output.begin());
     output.insert(output.end(), toc.begin(), toc.end());
     return output;
@@ -276,6 +303,7 @@ std::expected<Buffer, PakError> writePak(std::span<const PakInputAsset> assets) 
 struct PakArchive::Impl {
     MappedFile file;
     std::map<Guid, Entry> entries;
+    std::optional<PakGameVersion> game_version;
 };
 
 PakArchive::PakArchive(std::shared_ptr<const Impl> impl) noexcept : m_impl(std::move(impl)) {}
@@ -290,7 +318,8 @@ std::expected<PakArchive, PakError> PakArchive::open(const std::filesystem::path
         return std::unexpected(PakError::InvalidArchive);
     }
     auto header = file.subspan(magic.size(), header_size - magic.size());
-    if (takeUInt32(header) != version) {
+    const auto format_version = *takeUInt32(header);
+    if (format_version != version && format_version != version_with_game_version) {
         return std::unexpected(PakError::UnsupportedVersion);
     }
     if (takeUInt32(header) != 0) {
@@ -298,7 +327,8 @@ std::expected<PakArchive, PakError> PakArchive::open(const std::filesystem::path
     }
     const auto toc_offset = *takeUInt64(header);
     const auto toc_size = *takeUInt64(header);
-    if (toc_offset < header_size || toc_offset > file.size() || toc_size != file.size() - toc_offset) {
+    const auto data_start = format_version == version ? header_size : versioned_header_size;
+    if (toc_offset < data_start || toc_offset > file.size() || toc_size != file.size() - toc_offset) {
         return std::unexpected(PakError::InvalidArchive);
     }
     auto toc = file.subspan(static_cast<std::size_t>(toc_offset));
@@ -306,8 +336,20 @@ std::expected<PakArchive, PakError> PakArchive::open(const std::filesystem::path
     if (!count || *count > toc.size() / 45) {
         return std::unexpected(PakError::InvalidArchive);
     }
-    auto impl = std::make_shared<Impl>(Impl{std::move(*mapped), {}});
-    std::uint64_t data_cursor = header_size;
+    std::optional<PakGameVersion> game_version;
+    if (format_version == version_with_game_version) {
+        auto fields = file.subspan(header_size, versioned_header_size - header_size);
+        const auto major = *takeUInt32(fields);
+        const auto minor = *takeUInt32(fields);
+        const auto patch = *takeUInt32(fields);
+        if (major > UINT16_MAX || minor > UINT16_MAX || patch > UINT16_MAX) {
+            return std::unexpected(PakError::InvalidArchive);
+        }
+        game_version = PakGameVersion{static_cast<std::uint16_t>(major), static_cast<std::uint16_t>(minor),
+                                      static_cast<std::uint16_t>(patch)};
+    }
+    auto impl = std::make_shared<Impl>(Impl{std::move(*mapped), {}, game_version});
+    std::uint64_t data_cursor = data_start;
     Guid previous;
     for (std::uint32_t i = 0; i < *count; ++i) {
         auto entry = takeEntry(toc, data_cursor, toc_offset);
@@ -325,6 +367,10 @@ std::expected<PakArchive, PakError> PakArchive::open(const std::filesystem::path
     return std::unexpected(PakError::AllocationFailed);
 } catch (const std::length_error &) {
     return std::unexpected(PakError::AllocationFailed);
+}
+
+std::optional<PakGameVersion> PakArchive::getGameVersion() const noexcept {
+    return m_impl ? m_impl->game_version : std::nullopt;
 }
 
 const PakAssetInfo *PakArchive::find(Guid guid) const noexcept {
@@ -403,7 +449,7 @@ std::expected<Buffer, PakError> PakArchive::buildPatchFrom(const PakArchive &bas
         payloads.push_back(std::move(*bytes));
         changed.push_back({guid, info.type, payloads.back(), info.dependencies});
     }
-    return writePak(changed);
+    return writePak(changed, m_impl->game_version);
 } catch (const std::bad_alloc &) {
     return std::unexpected(PakError::AllocationFailed);
 }
