@@ -2,10 +2,13 @@
 
 #include "core/log.hpp"
 
+#include <SDL3/SDL_filesystem.h>
+
 #include <array>
 #include <chrono>
 #include <fstream>
 #include <thread>
+#include <vector>
 
 namespace star::editor {
 namespace {
@@ -50,6 +53,66 @@ std::expected<void, std::string> ProjectBuild::start(const std::filesystem::path
                           configuration.empty() ? nullptr : "--config",
                           config.c_str(),
                           nullptr};
+    const auto started = startProcess(args);
+    if (started) {
+        log::info(k_log_category, "Building {}", directory.string());
+    }
+    return started;
+}
+
+std::expected<void, std::string> ProjectBuild::startPackage(const std::filesystem::path &project,
+                                                            const std::filesystem::path &directory,
+                                                            const std::filesystem::path &output,
+                                                            const std::string &runtime_dirs,
+                                                            const std::string &license_files) {
+    if (isRunning()) {
+        return std::unexpected("A build is already in progress");
+    }
+    const char *base = SDL_GetBasePath();
+    if (!base) {
+        return std::unexpected(SDL_GetError());
+    }
+    const auto folder = std::filesystem::path(std::u8string_view(reinterpret_cast<const char8_t *>(base)));
+#if defined(_WIN32)
+    const auto tool = (folder / "star.exe").u8string();
+    constexpr auto platform = "windows";
+#elif defined(__APPLE__)
+    const auto tool = (folder / "star").u8string();
+    constexpr auto platform = "macos";
+#else
+    const auto tool = (folder / "star").u8string();
+    constexpr auto platform = "linux";
+#endif
+    const auto project_path = project.u8string();
+    const auto build_path = directory.u8string();
+    const auto output_path = output.u8string();
+    std::vector<const char *> args{reinterpret_cast<const char *>(tool.c_str()),
+                                   "package",
+                                   "--project",
+                                   reinterpret_cast<const char *>(project_path.c_str()),
+                                   "--platform",
+                                   platform,
+                                   "--config",
+                                   "shipping",
+                                   "--output",
+                                   reinterpret_cast<const char *>(output_path.c_str()),
+                                   "--build-dir",
+                                   reinterpret_cast<const char *>(build_path.c_str())};
+    if (!runtime_dirs.empty()) {
+        args.insert(args.end(), {"--runtime-dirs", runtime_dirs.c_str()});
+    }
+    if (!license_files.empty()) {
+        args.insert(args.end(), {"--license-files", license_files.c_str()});
+    }
+    args.push_back(nullptr);
+    const auto started = startProcess(args.data());
+    if (started) {
+        log::info(k_log_category, "Packaging {}", project.string());
+    }
+    return started;
+}
+
+std::expected<void, std::string> ProjectBuild::startProcess(const char **args) {
     const auto properties = SDL_CreateProperties();
     if (!properties) {
         return std::unexpected(SDL_GetError());
@@ -69,7 +132,6 @@ std::expected<void, std::string> ProjectBuild::start(const std::filesystem::path
     }
 
     m_pending_line.clear();
-    log::info(k_log_category, "Building {}", directory.string());
     return {};
 }
 
