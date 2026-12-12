@@ -1,7 +1,7 @@
 #include "scene_physics_2d.hpp"
 
-#include "platform/mapped_file.hpp"
 #include "renderer/tile_map.hpp"
+#include "scene_tilemap.hpp"
 #include "serialization/archive.hpp"
 
 #include <algorithm>
@@ -32,44 +32,18 @@ bool ScenePhysics2D::setTilemapDirectory(const std::filesystem::path &directory)
 }
 
 std::expected<ScenePhysics2D::Contours, SceneError>
-ScenePhysics2D::readTilemapContours(const TilemapCollider2D &collider) {
-    if (!collider.tilemap.isValid() || m_tilemap_directory.empty()) {
+ScenePhysics2D::readTilemapContours(const Scene &scene, const TilemapCollider2D &collider) {
+    if (!collider.tilemap.isValid()) {
         return std::unexpected(SceneError::InvalidComponent);
     }
     if (const auto cached = m_contours.find(collider.tilemap); cached != m_contours.end()) {
         return cached->second;
     }
-    const auto map_file = MappedFile::open(m_tilemap_directory / (collider.tilemap.toString() + ".tilemap"));
-    if (!map_file) {
-        return std::unexpected(SceneError::InvalidComponent);
+    const auto resources = loadTilemapResources(scene, collider.tilemap, m_tilemap_directory);
+    if (!resources) {
+        return std::unexpected(resources.error());
     }
-    const auto map_bytes = map_file->getBytes();
-    const auto map_document =
-        serialization::readYaml({reinterpret_cast<const char *>(map_bytes.data()), map_bytes.size()});
-    if (!map_document) {
-        return std::unexpected(SceneError::InvalidComponent);
-    }
-    const auto map = readTilemap(*map_document);
-    if (!map) {
-        return std::unexpected(SceneError::InvalidComponent);
-    }
-    // The tile map references its tileset by file name in the same directory.
-    const auto tileset_file = MappedFile::open(m_tilemap_directory / map->tileset);
-    if (!tileset_file) {
-        return std::unexpected(SceneError::InvalidComponent);
-    }
-    const auto tileset_bytes = tileset_file->getBytes();
-    const auto tileset_document =
-        serialization::readYaml({reinterpret_cast<const char *>(tileset_bytes.data()), tileset_bytes.size()});
-    if (!tileset_document) {
-        return std::unexpected(SceneError::InvalidComponent);
-    }
-    const auto tileset = readTileset(*tileset_document);
-    if (!tileset) {
-        return std::unexpected(SceneError::InvalidComponent);
-    }
-    // Contours are cached in tile units so one map can serve components with different tile sizes.
-    auto contours = renderer::solidTileContours(*map, *tileset);
+    auto contours = renderer::solidTileContours(resources->map, resources->palette);
     if (!contours || contours->empty()) {
         return std::unexpected(SceneError::InvalidComponent);
     }
@@ -167,7 +141,7 @@ std::expected<void, SceneError> ScenePhysics2D::synchronize(const Scene &scene, 
                 polygon.angle = shape.angle;
                 descriptor.collider = std::move(polygon);
             } else if constexpr (std::same_as<Shape, TilemapCollider2D>) {
-                auto contours = readTilemapContours(shape);
+                auto contours = readTilemapContours(scene, shape);
                 if (!contours) {
                     status = std::unexpected(contours.error());
                     return;
