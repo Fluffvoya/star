@@ -74,6 +74,8 @@ struct RenderScene {
     std::optional<RenderDirectionalLight> directional_light;
     std::vector<RenderPointLight> point_lights;
     RenderBounds bounds;
+    // Optional fragment shader overrides, indexed by model part.
+    std::vector<Guid> fragment_shaders;
 };
 
 } // namespace star::renderer

@@ -18,6 +18,9 @@
 #include "scene/components.hpp"
 #include "scene/scene_archive.hpp"
 #include "scene/world.hpp"
+#if defined(STAR_COOK_SLANGC)
+#include <SDL3/SDL_process.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -201,7 +204,7 @@ std::expected<ConvertedAsset, CookPlanError> convertMaterial(std::string_view so
         converted.shader_variants.push_back(material.getVariantKey());
     }
     if (!parent && resolved->shader != builtin_forward_shader) {
-        addReference(converted.references, resolved->shader, "Material", "/Shader");
+        addReference(converted.references, resolved->shader, "Material", "/Shader", {}, "Shader");
     }
     if (resolved->base_color_texture) {
         addReference(converted.references, *resolved->base_color_texture, "Material", "/Parameters/BaseColorTexture",
@@ -389,6 +392,110 @@ std::expected<ConvertedAsset, CookPlanError> convertAnimation(std::string_view s
     return result;
 }
 
+#if defined(STAR_COOK_SLANGC)
+std::expected<ConvertedAsset, CookPlanError> cookFragment(const std::filesystem::path &content,
+                                                          const std::filesystem::path &path,
+                                                          std::span<const std::byte> source, const AssetMeta &meta,
+                                                          std::string_view platform, const DerivedDataCache &cache) {
+    const auto compiler = MappedFile::open(STAR_COOK_SLANGC);
+    if (!compiler) {
+        return invalidAsset("Shader", "/Compiler");
+    }
+    const auto temp = content.parent_path() / "Intermediate" / "Shaders";
+    std::error_code error;
+    std::filesystem::create_directories(temp, error);
+    if (error) {
+        return invalidAsset("Shader", "/Intermediate");
+    }
+    const auto utf8 = [](const std::filesystem::path &value) {
+        const auto text = value.u8string();
+        return std::string(reinterpret_cast<const char *>(text.data()), text.size());
+    };
+    const auto input = utf8(path);
+    const auto fingerprint = fingerprintDerivedDataInput(compiler->getBytes());
+    const std::string_view text(reinterpret_cast<const char *>(source.data()), source.size());
+    // Bypass the cache for source with preprocessor or module dependencies.
+    const bool standalone = !text.contains('#') && !text.contains("import") && !text.contains("__include");
+    const auto compile = [&](const char *target,
+                             const char *profile) -> std::expected<std::vector<std::byte>, CookPlanError> {
+        const auto key = makeDerivedDataKey(source, meta, std::string(platform) + "-fragmentMain-" + target + "-1",
+                                            std::span(&fingerprint, 1));
+        if (!key) {
+            return invalidAsset("Shader", "/Settings");
+        }
+        if (standalone) {
+            if (auto cached = cache.read(*key); cached && *cached && !(**cached).empty()) {
+                return std::move(**cached);
+            }
+        }
+        const auto file = temp / (Guid::generate().toString() + "." + target);
+        struct Cleanup {
+            std::filesystem::path file;
+            ~Cleanup() {
+                std::error_code ignored;
+                std::filesystem::remove(file, ignored);
+            }
+        } cleanup{file};
+        const auto output = utf8(file);
+        const char *args[] = {STAR_COOK_SLANGC,
+                              input.c_str(),
+                              "-entry",
+                              "fragmentMain",
+                              "-stage",
+                              "fragment",
+                              "-target",
+                              target,
+                              "-o",
+                              output.c_str(),
+                              profile ? "-profile" : nullptr,
+                              profile,
+                              nullptr};
+        auto *process = SDL_CreateProcess(args, false);
+        if (!process) {
+            return invalidAsset("Shader", "/Compiler");
+        }
+        int status = -1;
+        const bool completed = SDL_WaitProcess(process, true, &status);
+        SDL_DestroyProcess(process);
+        if (!completed || status != 0) {
+            return invalidAsset("Shader", std::string("/fragmentMain/") + target);
+        }
+        const auto mapped = MappedFile::open(file);
+        if (!mapped || mapped->getBytes().empty() || mapped->getBytes().size() > UINT32_MAX) {
+            return invalidAsset("Shader", "/Bytecode");
+        }
+        const auto bytes = mapped->getBytes();
+        if (standalone) {
+            static_cast<void>(cache.store(*key, bytes));
+        }
+        return std::vector<std::byte>(bytes.begin(), bytes.end());
+    };
+    std::vector<std::byte> data{std::byte{'S'}, std::byte{'F'}, std::byte{'S'}, std::byte{'1'}, {}, {}, {}, {}};
+    if (!platform.starts_with("macos")) {
+        auto spirv = compile("spirv", "spirv_1_6");
+        if (!spirv) {
+            return std::unexpected(spirv.error());
+        }
+        for (unsigned i = 0; i < 4; ++i) {
+            data[4 + i] = static_cast<std::byte>((spirv->size() >> (8 * i)) & 255U);
+        }
+        data.insert(data.end(), spirv->begin(), spirv->end());
+    }
+    const bool metal = platform.starts_with("macos");
+    bool native = metal;
+#if defined(STAR_COOK_DXIL)
+    native = native || platform.starts_with("windows");
+#endif
+    if (native) {
+        auto code = metal ? compile("metal", nullptr) : compile("dxil", "sm_6_6");
+        if (!code) {
+            return std::unexpected(code.error());
+        }
+        data.insert(data.end(), code->begin(), code->end());
+    }
+    return ConvertedAsset{{"Shader", std::move(data)}, {}};
+}
+#endif
 struct SkinCache {
 #if defined(STAR_COOK_SKELETAL)
     std::map<Guid, ImportedSkinnedModel> imports;
@@ -436,6 +543,11 @@ std::expected<ConvertedAsset, CookPlanError> convertAsset(World &world, [[maybe_
     const auto bytes = mapped->getBytes();
     const std::string_view source{reinterpret_cast<const char *>(bytes.data()), bytes.size()};
     const auto extension = location.source.extension();
+#if defined(STAR_COOK_SLANGC)
+    if (!location.sub_asset_index && extension == ".slang") {
+        return cookFragment(content, content / location.source, bytes, meta, platform, cache);
+    }
+#endif
     if (!location.sub_asset_index && (extension == ".animgraph" || extension == ".spriteanim")) {
         return convertAnimation(source, extension == ".spriteanim");
     }

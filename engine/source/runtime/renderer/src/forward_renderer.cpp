@@ -1,6 +1,7 @@
 #include "renderer/forward_renderer.hpp"
 
 #include "asset/shader_variants.hpp"
+#include "core/log.hpp"
 #include <cstring>
 
 #include <algorithm>
@@ -188,6 +189,8 @@ struct DrawPart {
     std::int32_t vertex_offset;
     std::array<float, 4> albedo;
     std::array<float, 4> factors;
+    Guid shader{};
+    VkPipeline custom = VK_NULL_HANDLE;
     VkDescriptorSet textures = VK_NULL_HANDLE;
     bool cast_shadows = true;
     MaterialBlendMode blend = MaterialBlendMode::Opaque;
@@ -349,6 +352,9 @@ class VulkanForwardPasses {
         for (const auto pipeline : m_shadow_pipelines) {
             vk.vkDestroyPipeline(device, pipeline, nullptr);
         }
+        for (const auto &[key, pipeline] : m_custom_pipelines) {
+            vk.vkDestroyPipeline(device, pipeline, nullptr);
+        }
         for (const auto &shading : m_color_pipelines) {
             for (const auto &sided : shading) {
                 for (const auto pipeline : sided) {
@@ -374,7 +380,7 @@ class VulkanForwardPasses {
     }
 
     void initialize(const StaticModelAsset &model, const ForwardRenderOptions &options, const ForwardMaterial &material,
-                    std::span<const std::uint8_t> shadow_casters);
+                    std::span<const std::uint8_t> shadow_casters, const RenderScene *scene);
     void applyScene(const RenderScene &scene, const ForwardRenderOptions &options);
     [[nodiscard]] bool setCamera(const RenderCamera &camera);
     [[nodiscard]] bool setLights(std::span<const RenderPointLight> point_lights, const RenderDirectionalLight *sun);
@@ -438,6 +444,7 @@ class VulkanForwardPasses {
     std::array<VkPipeline, 2> m_depth_pipelines{};
     std::array<VkPipeline, 2> m_shadow_pipelines{};
     // Indexed by shading model, single/double sided and opaque/masked/transparent.
+    std::map<MaterialVariantKey, VkPipeline> m_custom_pipelines;
     std::array<std::array<std::array<VkPipeline, 3>, 2>, 2> m_color_pipelines{};
     VkCommandPool m_pool = VK_NULL_HANDLE;
     VkCommandBuffer m_commands = VK_NULL_HANDLE;
@@ -448,7 +455,8 @@ class VulkanForwardPasses {
 };
 
 void VulkanForwardPasses::initialize(const StaticModelAsset &model, const ForwardRenderOptions &options,
-                                     const ForwardMaterial &material, std::span<const std::uint8_t> shadow_casters) {
+                                     const ForwardMaterial &material, std::span<const std::uint8_t> shadow_casters,
+                                     const RenderScene *scene) {
     if ((m_gpu.queueProperties.queueFlags & VK_QUEUE_COMPUTE_BIT) == 0) {
         throw std::runtime_error("The graphics queue must also support compute shaders");
     }
@@ -465,6 +473,9 @@ void VulkanForwardPasses::initialize(const StaticModelAsset &model, const Forwar
                       static_cast<std::int32_t>(vertices.size()),
                       {0.48F, 0.55F, 0.62F, 1},
                       {0.7F, 0.0F, 0, 0}};
+        if (scene && m_parts.size() < scene->fragment_shaders.size()) {
+            draw.shader = scene->fragment_shaders[m_parts.size()];
+        }
         draw.shading = material.variant.state.shading;
         draw.double_sided = material.variant.state.double_sided;
         if (part.material) {
@@ -581,13 +592,29 @@ void VulkanForwardPasses::initialize(const StaticModelAsset &model, const Forwar
             throw std::runtime_error("Invalid forward shader variant manifest");
         }
         for (const auto &[shader, state] : *variants) {
+            if (shader != builtin_forward_shader && options.shader_mounts) {
+                const Shader custom(loadShader(options, {shader, "fragmentMain"}), destroy_shader);
+                auto &pipeline = m_custom_pipelines[{shader, state}];
+                pipeline = createPipeline(vertex.get(), custom.get(), resolution, state.double_sided,
+                                          color_passes[static_cast<std::size_t>(state.blend)]);
+            }
             if (shader == builtin_forward_shader && state.depth_test) {
                 needed[static_cast<std::size_t>(state.shading)][state.double_sided ? 1 : 0]
                       [static_cast<std::size_t>(state.blend)] = true;
             }
         }
         // Embedded defaults and mesh overrides can produce an effective state outside the authored manifest.
-        for (const auto &part : m_parts) {
+        for (auto &part : m_parts) {
+            if (part.shader.isValid() && part.shader != builtin_forward_shader && options.shader_mounts) {
+                const auto match =
+                    m_custom_pipelines.find({part.shader, {part.blend, part.shading, part.double_sided, true}});
+                if (match != m_custom_pipelines.end()) {
+                    part.custom = match->second;
+                } else {
+                    static const LogCategory category("Forward");
+                    log::warning(category, "Missing packaged variant for {}, using built-in shading", part.shader.toString());
+                }
+            }
             needed[static_cast<std::size_t>(part.shading)][part.double_sided ? 1 : 0]
                   [static_cast<std::size_t>(part.blend)] = true;
         }
@@ -1018,11 +1045,14 @@ VkShaderModule VulkanForwardPasses::loadShader(const ForwardRenderOptions &optio
     std::vector<std::uint32_t> words;
     if (options.shader_mounts) {
         const auto bytes = options.shader_mounts->read(binary.guid);
-        if (!bytes || bytes->size() < 20 || bytes->size() % 4 != 0) {
+        const auto code = bytes ? (binary.filename == "fragmentMain" ? fragmentCode(*bytes, false)
+                                                                     : std::span<const std::byte>(*bytes))
+                                : std::span<const std::byte>{};
+        if (code.size() < 20 || code.size() % 4 != 0) {
             throw std::runtime_error("Invalid packaged SPIR-V module " + std::string(binary.filename));
         }
-        words.resize(bytes->size() / 4);
-        std::memcpy(words.data(), bytes->data(), bytes->size());
+        words.resize(code.size() / 4);
+        std::memcpy(words.data(), code.data(), code.size());
         if (words.front() != 0x07230203U) {
             throw std::runtime_error("Invalid SPIR-V magic");
         }
@@ -1253,7 +1283,8 @@ void VulkanForwardPasses::drawParts(const DrawConstants &frame, DrawPass pass) c
         for (const auto index : visible) {
             const auto &part = m_parts[index];
             const auto pipeline =
-                m_color_pipelines[static_cast<std::size_t>(part.shading)][is_sided(part.double_sided)][2];
+                part.custom ? part.custom
+                            : m_color_pipelines[static_cast<std::size_t>(part.shading)][is_sided(part.double_sided)][2];
             if (pipeline != bound) {
                 vk.vkCmdBindPipeline(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
                 bound = pipeline;
@@ -1279,7 +1310,13 @@ void VulkanForwardPasses::drawParts(const DrawConstants &frame, DrawPass pass) c
                     (shading_count > 1 && static_cast<std::size_t>(part.shading) != shading)) {
                     continue;
                 }
-                drawOne(part);
+                if (shading_count > 1 && part.custom) {
+                    vk.vkCmdBindPipeline(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, part.custom);
+                    drawOne(part);
+                    vk.vkCmdBindPipeline(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+                } else {
+                    drawOne(part);
+                }
             }
         }
     }
@@ -1494,7 +1531,7 @@ ForwardRenderer::createImpl(const StaticModelAsset &model, const ForwardRenderOp
             return std::unexpected(ForwardRenderError{ForwardRenderErrorCode::DeviceUnavailable,
                                                       "Cannot initialize the requested Vulkan device"});
         }
-        implementation->passes.initialize(model, options, material, shadow_casters);
+        implementation->passes.initialize(model, options, material, shadow_casters,scene);
         if (scene != nullptr) {
             implementation->passes.applyScene(*scene, options);
         }
