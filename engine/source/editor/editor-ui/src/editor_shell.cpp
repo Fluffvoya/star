@@ -1109,6 +1109,14 @@ struct EditorShell::Impl {
         if (ImGui::Begin("Project Settings", &show_project_settings)) {
             ImGui::TextWrapped("%s", project->getPath().string().c_str());
             auto &settings = *project_draft;
+            if (!settings.engine_version.empty() && settings.engine_version != EditorProject::engineVersion()) {
+                ImGui::TextWrapped("Project engine %s differs from editor %s. Back up the project and check "
+                                   "module compatibility before changing the version.",
+                                   settings.engine_version.c_str(), EditorProject::engineVersion().data());
+                if (ImGui::Button("Use current engine version")) {
+                    settings.engine_version = EditorProject::engineVersion();
+                }
+            }
             for (const auto &property : projectSettingsType().properties) {
                 if (property.kind != reflect::PropertyKind::String) {
                     continue;
@@ -1347,6 +1355,12 @@ void EditorShell::setProject(std::shared_ptr<EditorProject> project) {
     m_impl->show_project_settings = false;
     if (m_impl->project) {
         setProjectRoot(m_impl->project->getRoot());
+        if (m_impl->project->hasVersionMismatch()) {
+            m_impl->project_draft = m_impl->project->getSettings();
+            m_impl->show_project_settings = true;
+            log::warning(k_log_category, "Project engine {} differs from editor {}. Review Project Settings.",
+                         m_impl->project_draft->engine_version, EditorProject::engineVersion());
+        }
     }
 }
 

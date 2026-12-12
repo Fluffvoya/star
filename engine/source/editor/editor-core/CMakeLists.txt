@@ -14,6 +14,7 @@ star_add_module(EditorCore editor
 )
 
 target_link_libraries(StarEditorCore PUBLIC Star::Core Star::Scene Star::Serialization Star::Asset)
+target_compile_definitions(StarEditorCore PRIVATE STAR_ENGINE_VERSION="${PROJECT_VERSION}")
 
 if(STAR_BUILD_ASSET_PIPELINE)
     target_sources(StarEditorCore PRIVATE include/editor/project_cook.hpp src/project_cook.cpp src/cook_assets.cpp)
