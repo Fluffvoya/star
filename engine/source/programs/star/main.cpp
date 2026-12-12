@@ -1,3 +1,4 @@
+#include "asset/game_manifest.hpp"
 #include "asset/pak.hpp"
 #include "editor/file_io.hpp"
 #include "editor/project_cook.hpp"
@@ -51,7 +52,8 @@ std::optional<Options> parseOptions(std::span<char *> args) {
     return options;
 }
 
-std::expected<void, std::string> writeCookedProject(const CookedProject &cooked, const std::filesystem::path &output) {
+std::expected<void, std::string> writeCookedProject(const CookedProject &cooked, std::string_view game,
+                                                    const std::filesystem::path &output) {
     std::error_code error;
     std::filesystem::create_directories(output.parent_path(), error);
     const auto staging = output.parent_path() / (".cook-" + Guid::generate().toString());
@@ -72,7 +74,7 @@ std::expected<void, std::string> writeCookedProject(const CookedProject &cooked,
     const auto prepared = staging / "Cooked";
     ArchiveValue::Mapping registry;
     std::vector<PakInputAsset> pak_assets;
-    pak_assets.reserve(cooked.assets.size() + 1);
+    pak_assets.reserve(cooked.assets.size() + 2);
     for (const auto &[guid, asset] : cooked.assets) {
         const auto id = guid.toString();
         const std::string filename = id + ".bin";
@@ -112,6 +114,13 @@ std::expected<void, std::string> writeCookedProject(const CookedProject &cooked,
         return std::unexpected("Cannot serialize the shader variant manifest");
     }
     pak_assets.push_back({shader_variant_manifest_guid, "ShaderVariants", *variants, {}});
+    const std::array roots{cooked.plan.startup_scene};
+    const auto manifest = serialization::writeBinary(
+        {"star::GameManifest", 1, {{"Name", {std::string(game)}}, {"StartupScene", {roots[0].toString()}}}});
+    if (!manifest) {
+        return std::unexpected("Cannot serialize the game manifest");
+    }
+    pak_assets.push_back({game_manifest_guid, "GameManifest", *manifest, roots});
     const auto pak = writePak(pak_assets);
     if (!pak) {
         return std::unexpected("Cannot build Game.pak, error " + std::to_string(static_cast<unsigned>(pak.error())));
@@ -180,7 +189,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     const auto output = (*project)->getRoot() / "Build" / options->platform / "Cooked";
-    if (const auto published = writeCookedProject(*cooked, output); !published) {
+    if (const auto published = writeCookedProject(*cooked, (*project)->getSettings().name, output); !published) {
         std::cerr << published.error() << '\n';
         return 1;
     }

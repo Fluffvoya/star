@@ -30,6 +30,7 @@ std::expected<CookPlan, CookPlanError> planCook(const AssetDatabase &database,
     }
 
     CookPlan plan;
+    plan.startup_scene = startup->guid;
     std::vector<Guid> pending;
     const auto enqueue = [&](Guid guid, const AssetLocation &location) {
         if (plan.reachable.try_emplace(guid, CookAsset{location, {}}).second) {
