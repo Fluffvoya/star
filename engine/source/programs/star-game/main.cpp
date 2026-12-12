@@ -36,8 +36,12 @@ LONG WINAPI writeCrashDump(EXCEPTION_POINTERS *exception) {
         CreateFileW(dump_path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file != INVALID_HANDLE_VALUE) {
         MINIDUMP_EXCEPTION_INFORMATION info{GetCurrentThreadId(), exception, FALSE};
-        MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file, MiniDumpNormal, &info, nullptr, nullptr);
+        const bool written =
+            MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file, MiniDumpNormal, &info, nullptr, nullptr);
         CloseHandle(file);
+        if (!written) {
+            DeleteFileW(dump_path.c_str());
+        }
     }
     return EXCEPTION_CONTINUE_SEARCH;
 }
@@ -129,6 +133,10 @@ int runGame(bool verify) {
         throw std::runtime_error("Cannot start the cooked scene");
     }
     log::info(game_log, "Started {}", name);
+#if defined(STAR_TEST_CRASH_DUMP)
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    RaiseException(0xe0425354, EXCEPTION_NONCONTINUABLE, 0, nullptr);
+#endif
     if (verify) {
         if (!world.tick(1.0F / 60.0F)) {
             throw std::runtime_error("Cooked scene tick failed");
