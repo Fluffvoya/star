@@ -120,7 +120,7 @@ std::expected<void, std::string> writeCookedProject(const CookedProject &cooked,
             modules.assign(native_scene_shaders.begin(), native_scene_shaders.end());
         }
 #endif
-        if (modules.empty() && type_sizes.contains("StaticModel")) {
+        if (modules.empty() && (type_sizes.contains("StaticModel") || type_sizes.contains("SkinnedModel"))) {
             return std::unexpected("No scene shaders configured for the requested platform");
         }
         const auto *base = SDL_GetBasePath();
@@ -371,6 +371,13 @@ int packageGame(std::span<char *> args) try {
     if (!cooked) {
         throw std::runtime_error("Cook failed for " + cooked.error().source.string() + " " + cooked.error().field);
     }
+    if (!configuration.contains("STAR_BUILD_SKELETAL_ANIMATION:BOOL=ON\n") &&
+        !configuration.contains("STAR_BUILD_SKELETAL_ANIMATION:BOOL=TRUE\n") &&
+        std::ranges::any_of(cooked->assets, [](const auto &item) {
+            return item.second.type == "SkinnedModel" || item.second.type == "AnimationGraph";
+        })) {
+        throw std::runtime_error("This project requires STAR_BUILD_SKELETAL_ANIMATION in its Shipping build");
+    }
     const auto &display_name = settings.name;
     const auto cooked_dir = (*project)->getRoot() / "Build" / platform / "Cooked";
     if (const auto published = writeCookedProject(*cooked, settings, cooked_dir, platform); !published) {
@@ -399,7 +406,7 @@ int packageGame(std::span<char *> args) try {
                                      "-Doutput_dir=" + std::string(options["output"]),
                                      "-Dgame_version=" + settings.game_version};
     const auto core = launcher.parent_path() / "D3D12" / "D3D12Core.dll";
-    if (platform == "windows" && std::filesystem::is_regular_file(core)) {
+    if (std::string_view(platform) == "windows" && std::filesystem::is_regular_file(core)) {
         command.push_back("-Dagility_core=" + utf8Path(core));
     }
     command.insert(command.end(), extra.begin(), extra.end());

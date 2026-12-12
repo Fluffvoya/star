@@ -1,10 +1,18 @@
 #include "editor/project_cook.hpp"
 
+#include "animation/animation_graph_asset.hpp"
+#include "animation/sprite_animation.hpp"
 #include "asset-pipeline/cached_audio_import.hpp"
 #include "asset-pipeline/cached_model_import.hpp"
 #include "asset-pipeline/cached_sprite_atlas_import.hpp"
 #include "asset-pipeline/cached_texture_import.hpp"
+#if defined(STAR_COOK_SKELETAL)
+#include "animation/skeletal_animation.hpp"
+#include "asset-pipeline/skinned_model_importer.hpp"
+#endif
 #include "asset/material.hpp"
+#include "asset/skinned_model.hpp"
+#include "asset/sprite_atlas_asset.hpp"
 #include "asset/tilemap_asset.hpp"
 #include "platform/mapped_file.hpp"
 #include "scene/components.hpp"
@@ -80,11 +88,12 @@ void scanSceneReferences(const Scene &scene, std::vector<CookReference> &referen
         scanComponent<TilemapCollider2D>(scene, handle, references, [](const auto &value, const auto &add) {
             add(value.tilemap, "/tilemap", "Tilemap");
         });
-        scanComponent<SkeletalMeshRenderer>(scene, handle, references,
-                                            [](const auto &value, const auto &add) { add(value.mesh, "/mesh"); });
+        scanComponent<SkeletalMeshRenderer>(scene, handle, references, [](const auto &value, const auto &add) {
+            add(value.mesh, "/mesh", "SkinnedModel");
+        });
         scanComponent<Animator>(scene, handle, references, [](const auto &value, const auto &add) {
-            add(value.graph, "/graph");
-            add(value.skeleton, "/skeleton");
+            add(value.graph, "/graph", "AnimationGraph");
+            add(value.skeleton, "/skeleton", "Skeleton");
         });
     }
 }
@@ -195,6 +204,28 @@ std::expected<ConvertedAsset, CookPlanError> encodeAsset(std::string type, std::
     return ConvertedAsset{{std::move(type), std::move(*payload)}, {}};
 }
 
+GltfBufferResolver resourceResolver(std::filesystem::path content, std::filesystem::path source) {
+    return [content, source](std::string_view name) -> std::expected<std::vector<std::byte>, ModelImportError> {
+        std::error_code error;
+        const auto root = std::filesystem::canonical(content, error);
+        if (error) {
+            return std::unexpected(ModelImportError{"Cannot resolve project Content"});
+        }
+        const auto path = std::filesystem::canonical(content / source.parent_path() / name, error);
+        const auto relative = path.lexically_relative(root);
+        if (error || relative.empty() || *relative.begin() == "..") {
+            return std::unexpected(
+                ModelImportError{"Missing glTF resource or path outside Content: " + std::string(name)});
+        }
+        const auto file = MappedFile::open(path);
+        if (!file) {
+            return std::unexpected(ModelImportError{"Cannot open glTF resource: " + std::string(name)});
+        }
+        const auto contents = file->getBytes();
+        return std::vector<std::byte>(contents.begin(), contents.end());
+    };
+}
+
 std::expected<CachedModel, ModelImportError> cookModel(std::span<const std::byte> bytes,
                                                        const std::filesystem::path &content,
                                                        const std::filesystem::path &source, const AssetMeta &meta,
@@ -202,26 +233,7 @@ std::expected<CachedModel, ModelImportError> cookModel(std::span<const std::byte
     if (meta.importer != "star::GltfImporter") {
         return importCachedModel(bytes, meta, platform, cache);
     }
-    const auto resources = readGltfExternalResources(
-        bytes, [&](std::string_view name) -> std::expected<std::vector<std::byte>, ModelImportError> {
-            std::error_code error;
-            const auto root = std::filesystem::canonical(content, error);
-            if (error) {
-                return std::unexpected(ModelImportError{"Cannot resolve project Content"});
-            }
-            const auto path = std::filesystem::canonical(content / source.parent_path() / name, error);
-            const auto relative = path.lexically_relative(root);
-            if (error || relative.empty() || *relative.begin() == "..") {
-                return std::unexpected(
-                    ModelImportError{"Missing glTF resource or path outside Content: " + std::string(name)});
-            }
-            const auto file = MappedFile::open(path);
-            if (!file) {
-                return std::unexpected(ModelImportError{"Cannot open glTF resource: " + std::string(name)});
-            }
-            const auto contents = file->getBytes();
-            return std::vector<std::byte>(contents.begin(), contents.end());
-        });
+    const auto resources = readGltfExternalResources(bytes, resourceResolver(content, source));
     if (!resources) {
         return std::unexpected(resources.error());
     }
@@ -318,7 +330,85 @@ std::expected<ConvertedAsset, CookPlanError> convertTiles(const std::filesystem:
     return result;
 }
 
-std::expected<ConvertedAsset, CookPlanError> convertAsset(World &world, const std::filesystem::path &content,
+std::expected<ConvertedAsset, CookPlanError> convertAnimation(std::string_view source, bool sprite) {
+    const std::string type = sprite ? "SpriteAnimation" : "AnimationGraph";
+    const auto document = readYaml(source);
+    if (!document) {
+        return invalidAsset(type, document.error().path);
+    }
+    auto result = encodeAsset(type, writeBinary(*document));
+    if (!result) {
+        return result;
+    }
+    if (sprite) {
+        const auto clip = readSpriteAnimation(*document);
+        if (!clip) {
+            return invalidAsset(type, clip.error().path);
+        }
+        addReference(result->references, clip->atlas, type, "/Atlas", {}, "SpriteAtlas");
+        return result;
+    }
+    const auto graph = readAnimationGraph(*document);
+    if (!graph) {
+        return invalidAsset(type, graph.error().path);
+    }
+    for (std::size_t i = 0; i < graph->states.size(); ++i) {
+        const auto &state = graph->states[i];
+        const auto prefix = "/States/" + std::to_string(i);
+        const auto add = [&](Guid guid, std::string field) {
+            addReference(result->references, guid, type, prefix + field, {}, "AnimationClip");
+        };
+        add(state.clip, "/Clip");
+        if (state.blend_space) {
+            for (auto clip : state.blend_space->clips) {
+                add(clip, "/BlendSpace/Clips");
+            }
+        }
+        for (const auto &layer : state.layers) {
+            add(layer.clip, "/Layers/Clip");
+        }
+    }
+    return result;
+}
+
+struct SkinCache {
+#if defined(STAR_COOK_SKELETAL)
+    std::map<Guid, ImportedSkinnedModel> imports;
+#endif
+};
+
+#if defined(STAR_COOK_SKELETAL)
+std::expected<ConvertedAsset, CookPlanError> convertSkin(SkinCache &cache, const std::filesystem::path &content,
+                                                         const AssetLocation &location, const AssetMeta &meta,
+                                                         std::span<const std::byte> bytes) {
+    const auto &sub = meta.sub_assets.at(*location.sub_asset_index);
+    auto found = cache.imports.find(meta.guid);
+    if (found == cache.imports.end()) {
+        auto imported = meta.importer == "star::FbxImporter"
+                            ? importFbxSkinnedModel(bytes)
+                            : importGltfSkinnedModel(bytes, resourceResolver(content, location.source));
+        if (!imported) {
+            return invalidAsset(sub.type, imported.error().message);
+        }
+        found = cache.imports.emplace(meta.guid, std::move(*imported)).first;
+    }
+    const auto &model = found->second;
+    if (sub.type == "Skeleton") {
+        return ConvertedAsset{{sub.type, model.animation.skeleton}, {}};
+    }
+    if (sub.type == "AnimationClip") {
+        const auto clip = std::ranges::find(model.clip_names, sub.name);
+        if (clip == model.clip_names.end() || std::ranges::count(model.clip_names, sub.name) != 1) {
+            return invalidAsset(sub.type, "/SubAssets/" + sub.name);
+        }
+        return ConvertedAsset{
+            {sub.type, model.animation.clips.at(static_cast<std::size_t>(clip - model.clip_names.begin()))}, {}};
+    }
+    return encodeAsset(sub.type, writeSkinnedModel(model.model));
+}
+#endif
+std::expected<ConvertedAsset, CookPlanError> convertAsset(World &world, [[maybe_unused]] SkinCache &skin_cache,
+                                                          const std::filesystem::path &content,
                                                           const AssetLocation &location, const AssetMeta &meta,
                                                           std::string_view platform, const DerivedDataCache &cache) {
     const auto mapped = MappedFile::open(content / location.source);
@@ -327,6 +417,28 @@ std::expected<ConvertedAsset, CookPlanError> convertAsset(World &world, const st
     }
     const auto bytes = mapped->getBytes();
     const std::string_view source{reinterpret_cast<const char *>(bytes.data()), bytes.size()};
+    const auto extension = location.source.extension();
+    if (!location.sub_asset_index && (extension == ".animgraph" || extension == ".spriteanim")) {
+        return convertAnimation(source, extension == ".spriteanim");
+    }
+#if defined(STAR_COOK_SKELETAL)
+    if (!location.sub_asset_index && (extension == ".ssm" || extension == ".ssk" || extension == ".san")) {
+        const std::string type = extension == ".ssm"   ? "SkinnedModel"
+                                 : extension == ".ssk" ? "Skeleton"
+                                                       : "AnimationClip";
+        if ((extension == ".ssm" && !readSkinnedModel(bytes)) || (extension == ".ssk" && !Skeleton::load(bytes)) ||
+            (extension == ".san" && !AnimationClip::load(bytes))) {
+            return invalidAsset(type, "/Payload");
+        }
+        return ConvertedAsset{{type, {bytes.begin(), bytes.end()}}, {}};
+    }
+    if (location.sub_asset_index && (meta.importer == "star::GltfImporter" || meta.importer == "star::FbxImporter")) {
+        const auto &type = meta.sub_assets.at(*location.sub_asset_index).type;
+        if (type == "SkinnedModel" || type == "AnimationClip" || type == "Skeleton") {
+            return convertSkin(skin_cache, content, location, meta, bytes);
+        }
+    }
+#endif
     if (meta.importer == "star::GltfImporter" || meta.importer == "star::FbxImporter" ||
         meta.importer == "star::ObjImporter") {
         auto imported = cookModel(bytes, content, location.source, meta, platform, cache);
@@ -368,8 +480,8 @@ std::expected<ConvertedAsset, CookPlanError> convertAsset(World &world, const st
             return invalidAsset("Prefab", "/GameObjects");
         }
         const CookSceneOwner owner{**scene};
-        const auto instance = instantiatePrefabYaml(**scene, source, meta.guid, {}, LoadPolicy::Strict, true,
-                                                    SceneSnapshotRestore::Cook);
+        const auto instance =
+            instantiatePrefabYaml(**scene, source, meta.guid, {}, LoadPolicy::Strict, true, SceneSnapshotRestore::Cook);
         if (!instance) {
             return invalidAsset("Prefab", instance.error().path);
         }
@@ -439,43 +551,78 @@ std::expected<CookedProject, asset_pipeline::CookPlanError> cookProjectAssets(co
     World world;
     for (const auto &module : project.getSettings().modules) {
         if (const auto loaded = world.loadGameModule(project.resolve(module)); !loaded) {
-            return std::unexpected(CookPlanError{CookPlanErrorCode::InvalidRuntimeData, project.getPath(), {}, {},
-                "GameModule", "/Modules/" + module.generic_string() + " (error " +
-                    std::to_string(static_cast<unsigned>(loaded.error())) + ")", {}});
+            return std::unexpected(CookPlanError{CookPlanErrorCode::InvalidRuntimeData,
+                                                 project.getPath(),
+                                                 {},
+                                                 {},
+                                                 "GameModule",
+                                                 "/Modules/" + module.generic_string() + " (error " +
+                                                     std::to_string(static_cast<unsigned>(loaded.error())) + ")",
+                                                 {}});
         }
     }
     CookedProject cooked;
+    SkinCache skin_cache;
     std::map<Guid, std::vector<CookReference>> checked_references;
-    auto plan = planProjectCook(project,
-                                [&](Guid guid, const AssetLocation &location,
-                                    const AssetMeta &meta) -> std::expected<std::vector<CookReference>, CookPlanError> {
-                                    auto converted = convertAsset(world, content, location, meta, cache_scope, cache);
-                                    if (!converted) {
-                                        return std::unexpected(std::move(converted.error()));
-                                    }
-                                    cooked.assets.emplace(guid, std::move(converted->payload));
-                                    for (const auto &ref : converted->references) {
-                                        if (!ref.expected_type.empty()) {
-                                            checked_references[guid].push_back(ref);
-                                        }
-                                    }
-                                    cooked.shader_variants.insert(cooked.shader_variants.end(),
-                                                                  converted->shader_variants.begin(),
-                                                                  converted->shader_variants.end());
-                                    return std::move(converted->references);
-                                });
+    auto plan = planProjectCook(
+        project,
+        [&](Guid guid, const AssetLocation &location,
+            const AssetMeta &meta) -> std::expected<std::vector<CookReference>, CookPlanError> {
+            auto converted = convertAsset(world, skin_cache, content, location, meta, cache_scope, cache);
+            if (!converted) {
+                return std::unexpected(std::move(converted.error()));
+            }
+            if (converted->payload.type == "SkinnedModel") {
+                const auto model = readSkinnedModel(converted->payload.bytes);
+                if (!model) {
+                    return invalidAsset("SkinnedModel", "/Payload");
+                }
+                for (const auto &part : model->geometry.parts) {
+                    MaterialRenderState state{.double_sided = true};
+                    if (part.material) {
+                        state = {part.material->blend, part.material->shading, part.material->double_sided, true};
+                    }
+                    converted->shader_variants.push_back({builtin_forward_shader, state});
+                }
+            }
+            cooked.assets.emplace(guid, std::move(converted->payload));
+            for (const auto &ref : converted->references) {
+                if (!ref.expected_type.empty()) {
+                    checked_references[guid].push_back(ref);
+                }
+            }
+            cooked.shader_variants.insert(cooked.shader_variants.end(), converted->shader_variants.begin(),
+                                          converted->shader_variants.end());
+            return std::move(converted->references);
+        });
     if (!plan) {
         return std::unexpected(std::move(plan.error()));
     }
     for (const auto &[source, references] : checked_references) {
         for (const auto &ref : references) {
             const auto target = cooked.assets.find(ref.target);
+            if (ref.type == "SpriteAnimation" && target != cooked.assets.end() && target->second.type == "SpriteAtlas") {
+                const auto clip = readBinary(cooked.assets.at(source).bytes).and_then(readSpriteAnimation);
+                const auto atlas = readBinary(target->second.bytes).and_then(readSpriteAtlas);
+                if (!clip || !atlas || std::ranges::any_of(clip->frames, [&](const auto &frame) {
+                        return !findSpriteRegion(*atlas, frame.region);
+                    })) {
+                    return std::unexpected(CookPlanError{CookPlanErrorCode::InvalidRuntimeData,
+                        content / plan->reachable.at(source).location.source, source, {}, "SpriteAnimation",
+                        "/Frames/Region", ref.target});
+                }
+            }
             if (ref.type == "Tilemap" && target != cooked.assets.end() && target->second.type == "Tileset") {
                 const auto map = readBinary(cooked.assets.at(source).bytes).and_then(readTilemap);
                 const auto palette = readBinary(target->second.bytes).and_then(readTileset);
                 if (!map || !palette || !tilesFitPalette(*map, *palette)) {
                     return std::unexpected(CookPlanError{CookPlanErrorCode::InvalidRuntimeData,
-                        content / plan->reachable.at(source).location.source, source, {}, "Tilemap", "/Layers/Rows", ref.target});
+                                                         content / plan->reachable.at(source).location.source,
+                                                         source,
+                                                         {},
+                                                         "Tilemap",
+                                                         "/Layers/Rows",
+                                                         ref.target});
                 }
             }
             if (target != cooked.assets.end() && target->second.type != ref.expected_type) {

@@ -417,6 +417,16 @@ STAR_TEST(projectCookPlansContentRootsAndRejectsMissingReferences) {
     write_asset("ground.tilemap", map, "Tilemap", level(2));
     const auto invalid = cookProjectAssets(**project, CookPlatform::Windows);
     STAR_CHECK(!invalid && invalid.error().field == "/Layers/Rows");
+    const auto graph = Guid::generate();
+    write_asset("start.scene", scene, "Scene", scene_text);
+    settings.always_cook = {graph};
+    STAR_CHECK((*project)->save(settings));
+    write_asset("motion.animgraph", graph, "AnimationGraph",
+                "Type: AnimationGraph\nVersion: 1\nProperties:\n  Initial: 0\n  States: [{Name: Idle, Clip: \"" +
+                    extra.toString() + "\"}]\n");
+    const auto wrong_clip = cookProjectAssets(**project, CookPlatform::Windows);
+    STAR_CHECK(!wrong_clip && wrong_clip.error().target == extra &&
+               wrong_clip.error().field.contains("expected AnimationClip"));
 }
 #endif
 
