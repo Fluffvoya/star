@@ -13,6 +13,11 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <format>
+#include <fstream>
+#if defined(STAR_GAME_CONSOLE)
+#include <iostream>
+#endif
 #include <stdexcept>
 #include <thread>
 
@@ -37,8 +42,8 @@ LONG WINAPI writeCrashDump(EXCEPTION_POINTERS *exception) {
         CreateFileW(dump_path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file != INVALID_HANDLE_VALUE) {
         MINIDUMP_EXCEPTION_INFORMATION info{GetCurrentThreadId(), exception, FALSE};
-        const bool written =
-            MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file, MiniDumpNormal, &info, nullptr, nullptr);
+        const bool written = MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file, MiniDumpNormal, &info,
+                                               nullptr, nullptr);
         CloseHandle(file);
         if (!written) {
             DeleteFileW(dump_path.c_str());
@@ -76,7 +81,67 @@ fs::path userDirectory(std::string game) {
     throw std::runtime_error("Cannot locate the user data directory");
 }
 
-int runGame(bool verify) {
+struct PlayerSettings {
+    CVar<int> quality{"Game.Quality", 2, "Quality tier (0-3)", CVarFlags::Scalability};
+    CVar<float> volume{"Game.Volume", 1.0F, "Master volume (0-1)"};
+    CVar<int> jump{"Game.Jump", 44, "Jump key (SDL scancode)"};
+    CVar<int> left{"Game.Left", 4, "Left key (SDL scancode)"};
+    CVar<int> right{"Game.Right", 7, "Right key (SDL scancode)"};
+
+    std::string serialize() const {
+        const auto tier = quality.get().value();
+        const auto master = volume.get().value();
+        const auto key = [](const CVar<int> &binding) {
+            const auto code = binding.get().value();
+            if (code <= 0 || code >= 512) {
+                throw std::runtime_error("Invalid key binding");
+            }
+            return code;
+        };
+        if (tier < 0 || tier > 3 || master < 0 || master > 1) {
+            throw std::runtime_error("Invalid player settings");
+        }
+        return std::format(
+            "CVars:\n  Game.Quality: {}\n  Game.Volume: {}\n  Game.Jump: {}\n  Game.Left: {}\n  Game.Right: {}\n", tier,
+            master, key(jump), key(left), key(right));
+    }
+
+    void save(const fs::path &path) const {
+        const auto data = serialize();
+        const auto temporary = path.parent_path() / (Guid::generate().toString() + ".tmp");
+        try {
+            std::ofstream stream;
+            stream.exceptions(std::ios::failbit | std::ios::badbit);
+            stream.open(temporary, std::ios::binary);
+            stream << data;
+            stream.close();
+            fs::rename(temporary, path);
+        } catch (...) {
+            std::error_code ignored;
+            fs::remove(temporary, ignored);
+            throw;
+        }
+    }
+};
+
+#if defined(STAR_GAME_CONSOLE)
+void runConsole(const PlayerSettings &settings) {
+    std::cout << "show | Game.Name=value | play\n" << settings.serialize();
+    std::string line;
+    while (std::getline(std::cin, line) && line != "play") {
+        if (line == "show") {
+            std::cout << settings.serialize();
+            continue;
+        }
+        const auto split = line.find('=');
+        if (split == std::string::npos || !CVarRegistry::setFromString(line.substr(0, split), line.substr(split + 1))) {
+            std::cerr << "Invalid CVar assignment\n";
+        }
+    }
+}
+#endif
+
+int runGame(bool verify, [[maybe_unused]] bool console) {
     const auto *base = SDL_GetBasePath();
     if (!base) {
         throw std::runtime_error("Cannot locate the game directory");
@@ -132,15 +197,27 @@ int runGame(bool verify) {
     dump_path = user / "Logs" / ("crash-" + Guid::generate().toString() + ".dmp");
     SetUnhandledExceptionFilter(writeCrashDump);
 #endif
+    PlayerSettings player;
+    const auto preferences = user / "player.yaml";
     ConfigFiles config_files;
     if (const auto settings = user / "settings.yaml"; fs::exists(settings)) {
-        config_files.user = settings;
+        config_files.project = settings;
+    }
+    if (fs::exists(preferences)) {
+        config_files.user = preferences;
     }
     const auto config = Config::load(config_files, {});
     if (!config || !config->applyCVars()) {
         throw std::runtime_error("Cannot apply user settings");
     }
 
+    const auto initial = player.serialize();
+#if defined(STAR_GAME_CONSOLE)
+    if (console) {
+        runConsole(player);
+        static_cast<void>(player.serialize());
+    }
+#endif
     World world;
     world.setAssetManager(&assets);
     for (const auto module : static_game_modules) {
@@ -179,17 +256,34 @@ int runGame(bool verify) {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
     }
-    return world.endPlay() ? 0 : 1;
+    if (!world.endPlay()) {
+        return 1;
+    }
+    if (!fs::exists(preferences) || initial != player.serialize()) {
+        player.save(preferences);
+    }
+    return 0;
 }
 
 } // namespace
 
 int main(int argc, char **argv) {
-    if (argc > 2 || (argc == 2 && std::string_view(argv[1]) != "--verify")) {
-        return 2;
+    bool verify = false;
+    bool console = false;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view option(argv[i]);
+        if (option == "--verify" && !verify) {
+            verify = true;
+#if defined(STAR_GAME_CONSOLE)
+        } else if (option == "--console" && !console) {
+            console = true;
+#endif
+        } else {
+            return 2;
+        }
     }
     try {
-        return runGame(argc == 2);
+        return runGame(verify, console);
     } catch (const std::exception &error) {
         log::error(game_log, "{}", error.what());
         return 1;

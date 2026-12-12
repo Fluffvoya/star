@@ -117,6 +117,10 @@ if(TARGET StarTool)
         "-Dplatform=${star_cook_test_platform}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cook_project_cli.cmake")
     if(TARGET StarGameCrashTest)
+        add_test(NAME windows-game-settings COMMAND "${CMAKE_COMMAND}"
+            "-Dtool=$<TARGET_FILE:StarTool>" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/cook-cli"
+            "-Dplatform=windows" "-Dlauncher=$<TARGET_FILE:StarGame>" "-Dtest_console=${STAR_GAME_CONSOLE}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cook_project_cli.cmake")
         add_test(NAME windows-game-crash-dump COMMAND "${CMAKE_COMMAND}"
             "-Dtool=$<TARGET_FILE:StarTool>" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/cook-cli"
             "-Dplatform=windows" "-Dcrash_launcher=$<TARGET_FILE:StarGameCrashTest>"
