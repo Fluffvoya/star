@@ -37,6 +37,11 @@ if(NOT preserved_registry_hash STREQUAL registry_hash OR NOT preserved_scene_has
 endif()
 
 file(WRITE "${scene}" "${baseline}Scene: {Name: Updated}\n")
+if(DEFINED forward)
+    file(READ "${root}/Content/sign.mat" material)
+    string(REPLACE "Unlit" "Lit" material "${material}")
+    file(WRITE "${root}/Content/sign.mat" "${material}")
+endif()
 execute_process(COMMAND ${cook} RESULT_VARIABLE result ERROR_VARIABLE diagnostic)
 if(NOT result EQUAL 0)
     message(FATAL_ERROR "Recook failed: ${diagnostic}")
@@ -57,7 +62,8 @@ if(patch_size GREATER_EQUAL full_size)
 endif()
 
 if(DEFINED forward)
-    execute_process(COMMAND "${forward}" "${root}/cooked-scene.ppm" 2 "${output}/Game.pak" RESULT_VARIABLE result)
+    execute_process(COMMAND "${forward}" "${root}/cooked-scene.ppm" 2 "${root}/base.pak" "${root}/patch.pak"
+                    RESULT_VARIABLE result)
     if(NOT result EQUAL 0)
         message(FATAL_ERROR "Vulkan forward rendering from the cooked manifest failed: ${result}")
     endif()

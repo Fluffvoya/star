@@ -11,3 +11,13 @@ add_custom_target(StarPackageScripts
         "$<TARGET_FILE_DIR:StarTool>/star-package"
     VERBATIM)
 add_dependencies(StarTool StarPackageScripts)
+if(TARGET StarForwardShaders)
+    get_target_property(forward_shaders StarForwardShaders STAR_FORWARD_SPIRV)
+    add_custom_target(StarPackageShaders
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:StarTool>/star-package"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${forward_shaders} "$<TARGET_FILE_DIR:StarTool>/star-package"
+        VERBATIM)
+    add_dependencies(StarPackageShaders StarForwardShaders)
+    add_dependencies(StarTool StarPackageShaders)
+    target_compile_definitions(StarTool PRIVATE STAR_PACKAGE_SPIRV=1)
+endif()
