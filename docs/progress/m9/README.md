@@ -8,7 +8,7 @@
 | 02 | [项目 Cook 根与场景文档校验](02-project-cook.md) | Windows x64 MinGW 验证 |
 | 02 后续 | [首批资产转换](03-cook-assets.md)及[外部 glTF 与预制体](14-external-gltf-prefab.md)、[瓦片地图](20-cooked-tilemaps.md) | Windows x64 MinGW 验证，仍有资产类型待接入 |
 | 03 | [Pak 写入、分块压缩、运行时读取与补丁挂载](04-pak-archive.md) | Windows x64 MinGW 验证，[增量补丁](12-pak-patches.md)和[发布版本记录](16-release-version.md)通过 |
-| 04 | [材质变体清单与 Vulkan 前向 PSO 预热](05-forward-variants.md) | Windows 和 [Linux Vulkan](06-linux-acceptance.md) 通过；D3D12、Metal 预热待接入 |
+| 04 | [材质变体清单与 Vulkan 前向 PSO 预热](05-forward-variants.md)及 [Shipping 呈现](21-packaged-forward.md) | Windows 和 [Linux Vulkan](06-linux-acceptance.md) 通过；D3D12、Metal 预热待接入 |
 | 05 | [Shipping 场景启动与用户目录](07-shipping-startup.md)及 [Unix 崩溃报告](19-unix-crash-report.md) | Windows Shipping 启动、[本地崩溃转储](10-windows-crash-dump.md)、[玩家设置与控制台](18-player-settings.md)和[静态游戏模块](15-static-game-modules.md)通过 |
 | 06 | [统一打包命令](13-package-command.md)、[编辑器面板](17-editor-package.md)及 [Windows ZIP 包体](08-windows-package.md) | Windows 本机通过，签名未实测，Linux 与 macOS 已接入包体流程 |
 | 07 | [Windows Shipping 示例发布验证](09-windows-shipping-samples.md) | 两个示例的 [Pak 包体](11-shipping-sample-paks.md)通过本机独立目录验收 |

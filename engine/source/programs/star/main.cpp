@@ -58,7 +58,7 @@ std::optional<Options> parseOptions(std::span<char *> args) {
 }
 
 std::expected<void, std::string> writeCookedProject(const CookedProject &cooked, const ProjectSettings &settings,
-                                                    const std::filesystem::path &output) {
+                                                    const std::filesystem::path &output, std::string_view platform) {
     std::error_code error;
     std::filesystem::create_directories(output.parent_path(), error);
     const auto staging = output.parent_path() / (".cook-" + Guid::generate().toString());
@@ -101,6 +101,41 @@ std::expected<void, std::string> writeCookedProject(const CookedProject &cooked,
                                                             {"File", {filename}},
                                                             {"Size", {PlainScalar{std::to_string(asset.bytes.size())}}},
                                                             {"Dependencies", {std::move(dependencies)}}}});
+    }
+    std::array<std::string, forward_spirv.size()> binaries;
+    if (!cooked.shader_variants.empty() && platform != "macos") {
+#if defined(STAR_PACKAGE_SPIRV)
+        const auto *base = SDL_GetBasePath();
+        if (!base) {
+            return std::unexpected("Cannot locate compiled shaders");
+        }
+        const auto directory =
+            std::filesystem::path(std::u8string_view(reinterpret_cast<const char8_t *>(base))) / "star-package";
+        for (std::size_t i = 0; i < forward_spirv.size(); ++i) {
+            const auto &[guid, name] = forward_spirv[i];
+            std::ifstream input(directory / name, std::ios::binary);
+            auto &data = binaries[i];
+            data.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+            if (input.bad() || data.size() < 20 || data.size() % 4 != 0 || !data.starts_with("\x03\x02\x23\x07")) {
+                return std::unexpected("Missing or invalid compiled shader " + std::string(name));
+            }
+            const auto filename = guid.toString() + ".bin";
+            if (cooked.assets.contains(guid) || !writeEditorFile(prepared / filename, data)) {
+                return std::unexpected("Cannot register compiled shader " + std::string(name));
+            }
+            pak_assets.push_back({guid, "SPIRV", std::as_bytes(std::span(data)), {}});
+            type_sizes["SPIRV"] += data.size();
+            registry.emplace(guid.toString(),
+                             ArchiveValue{ArchiveValue::Mapping{{"Type", {std::string("SPIRV")}},
+                                                                {"File", {filename}},
+                                                                {"Size", {PlainScalar{std::to_string(data.size())}}},
+                                                                {"Dependencies", {ArchiveValue::Sequence{}}}}});
+        }
+#else
+        if (type_sizes.contains("StaticModel")) {
+            return std::unexpected("Static scenes require a Cook tool built with forward shaders");
+        }
+#endif
     }
     ArchiveValue::Sequence unreferenced;
     for (const auto guid : cooked.plan.unreferenced) {
@@ -320,7 +355,7 @@ int packageGame(std::span<char *> args) try {
     }
     const auto &display_name = settings.name;
     const auto cooked_dir = (*project)->getRoot() / "Build" / platform / "Cooked";
-    if (const auto published = writeCookedProject(*cooked, settings, cooked_dir); !published) {
+    if (const auto published = writeCookedProject(*cooked, settings, cooked_dir, platform); !published) {
         throw std::runtime_error(published.error());
     }
     std::string game;
@@ -395,7 +430,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     const auto output = (*project)->getRoot() / "Build" / options->platform / "Cooked";
-    if (const auto published = writeCookedProject(*cooked, (*project)->getSettings(), output); !published) {
+    if (const auto published = writeCookedProject(*cooked, (*project)->getSettings(), output, options->platform); !published) {
         std::cerr << published.error() << '\n';
         return 1;
     }

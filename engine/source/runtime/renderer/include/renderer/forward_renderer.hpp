@@ -43,6 +43,8 @@ struct ForwardRenderOptions {
     std::span<const std::uint8_t> shadow_casters{};
     // Optional archive containing the cooked shader variant manifest. Used only during create().
     const PakArchive *shader_variant_pak = nullptr;
+    // When supplied, both SPIR-V modules and the variant manifest come from these mounts.
+    const PakMounts *shader_mounts = nullptr;
 };
 
 struct ForwardImage {

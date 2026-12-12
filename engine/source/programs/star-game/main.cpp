@@ -3,11 +3,14 @@
 #include "core/config.hpp"
 #include "core/log.hpp"
 #include "platform/platform.hpp"
+#include "renderer/forward_renderer.hpp"
 #include "scene/scene_archive.hpp"
+#include "scene/static_render_snapshot.hpp"
 #include "scene/world.hpp"
 #include "static_game_modules.hpp"
 
 #include <SDL3/SDL_filesystem.h>
+#include <SDL3/SDL_video.h>
 
 #include <algorithm>
 #include <chrono>
@@ -217,7 +220,29 @@ void runConsole(const PlayerSettings &settings) {
 }
 #endif
 
-int runGame(bool verify, [[maybe_unused]] bool console) {
+void presentForward(Window &window, renderer::ForwardRenderer &renderer) {
+    if (!renderer.render()) {
+        throw std::runtime_error("Cannot render the packaged scene");
+    }
+    auto image = renderer.capture();
+    if (!image) {
+        throw std::runtime_error("Cannot capture the packaged scene");
+    }
+    auto *native = static_cast<SDL_Window *>(window.getNativeHandle());
+    auto *target = SDL_GetWindowSurface(native);
+    const auto width = static_cast<int>(image->width);
+    std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> source(
+        SDL_CreateSurfaceFrom(width, static_cast<int>(image->height), SDL_PIXELFORMAT_RGBA32, image->rgba.data(),
+                              width * 4),
+        SDL_DestroySurface);
+    if (!target || !source || !SDL_SetSurfaceBlendMode(source.get(), SDL_BLENDMODE_NONE) ||
+        !SDL_BlitSurfaceScaled(source.get(), nullptr, target, nullptr, SDL_SCALEMODE_LINEAR) ||
+        !SDL_UpdateWindowSurface(native)) {
+        throw std::runtime_error(SDL_GetError());
+    }
+}
+
+int runGame(bool verify, [[maybe_unused]] bool console, bool verify_render) {
     const auto *base = SDL_GetBasePath();
     if (!base) {
         throw std::runtime_error("Cannot locate the game directory");
@@ -313,7 +338,11 @@ int runGame(bool verify, [[maybe_unused]] bool console) {
         }
     }
     const auto bytes = assets.load(*startup);
-    if (!bytes || !loadSceneBinary(world, bytes->getBytes(), serialization::LoadPolicy::Strict) || !world.beginPlay()) {
+    if (!bytes) {
+        throw std::runtime_error("Cannot read the startup scene");
+    }
+    const auto loaded = loadSceneBinary(world, bytes->getBytes(), serialization::LoadPolicy::Strict);
+    if (!loaded || !world.beginPlay()) {
         throw std::runtime_error("Cannot start the cooked scene");
     }
     log::info(game_log, "Started {}", name);
@@ -337,6 +366,7 @@ int runGame(bool verify, [[maybe_unused]] bool console) {
             throw std::runtime_error("Cannot create the game window");
         }
         auto previous = std::chrono::steady_clock::now();
+        std::unique_ptr<renderer::ForwardRenderer> forward;
         while (!(*window)->shouldClose()) {
             static_cast<void>((*window)->pollEvents());
             const auto now = std::chrono::steady_clock::now();
@@ -344,6 +374,33 @@ int runGame(bool verify, [[maybe_unused]] bool console) {
                 throw std::runtime_error("Cooked scene tick failed");
             }
             previous = now;
+            auto snapshot = extractStaticRenderSnapshot(*loaded->scene, assets);
+            if (!snapshot) {
+                throw std::runtime_error("Cannot extract the packaged scene");
+            }
+            if (!snapshot->model.parts.empty()) {
+                if (!forward) {
+                    auto initialized = renderer::ForwardRenderer::create(
+                        *snapshot, {.shader_directory = {}, .shader_mounts = &mounts});
+                    if (!initialized) {
+                        throw std::runtime_error(initialized.error().message);
+                    }
+                    forward = std::move(*initialized);
+                    log::info(game_log, "Prewarmed packaged forward pipelines on {}", forward->getDeviceName());
+                }
+                if ((!snapshot->cameras.empty() && !forward->setCamera(snapshot->cameras.front())) ||
+                    !forward->setLights(snapshot->point_lights,
+                                        snapshot->directional_light ? &*snapshot->directional_light : nullptr)) {
+                    throw std::runtime_error("Cannot update the packaged camera or lights");
+                }
+                presentForward(**window, *forward);
+            }
+            if (verify_render) {
+                if (!forward) {
+                    throw std::runtime_error("Render verification requires a mesh");
+                }
+                break;
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
     }
@@ -360,10 +417,13 @@ int runGame(bool verify, [[maybe_unused]] bool console) {
 
 int main(int argc, char **argv) {
     bool verify = false;
+    bool verify_render = false;
     bool console = false;
     for (int i = 1; i < argc; ++i) {
         const std::string_view option(argv[i]);
-        if (option == "--verify" && !verify) {
+        if (option == "--verify-render" && !verify_render && !verify) {
+            verify_render = true;
+        } else if (option == "--verify" && !verify && !verify_render) {
             verify = true;
 #if defined(STAR_GAME_CONSOLE)
         } else if (option == "--console" && !console) {
@@ -374,7 +434,7 @@ int main(int argc, char **argv) {
         }
     }
     try {
-        return runGame(verify, console);
+        return runGame(verify, console, verify_render);
     } catch (const std::exception &error) {
         log::error(game_log, "{}", error.what());
         return 1;

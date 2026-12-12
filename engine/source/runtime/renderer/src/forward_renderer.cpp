@@ -1,6 +1,7 @@
 #include "renderer/forward_renderer.hpp"
 
 #include "asset/shader_variants.hpp"
+#include <cstring>
 
 #include <algorithm>
 #include <cmath>
@@ -383,7 +384,7 @@ class VulkanForwardPasses {
   private:
     VkPipeline createPipeline(VkShaderModule vertex, VkShaderModule fragment, VkExtent2D extent, bool double_sided,
                               DrawPass pass) const;
-    VkShaderModule loadShader(const std::filesystem::path &path) const;
+    VkShaderModule loadShader(const ForwardRenderOptions &options, const ShaderBinary &binary) const;
     void renderDepthPass() const;
     void renderColorPass() const;
     void createLightingDescriptors();
@@ -562,15 +563,16 @@ void VulkanForwardPasses::initialize(const StaticModelAsset &model, const Forwar
 
     const auto destroy_shader = [&](VkShaderModule shader) { vk.vkDestroyShaderModule(device, shader, nullptr); };
     using Shader = std::unique_ptr<std::remove_pointer_t<VkShaderModule>, decltype(destroy_shader)>;
-    const Shader vertex(loadShader(options.shader_directory / "forward-vertex.spv"), destroy_shader);
-    const Shader lit_fragment(loadShader(options.shader_directory / "forward-fragment.spv"), destroy_shader);
-    const Shader unlit_fragment(loadShader(options.shader_directory / "forward-unlit.spv"), destroy_shader);
+    const Shader vertex(loadShader(options, forward_spirv[0]), destroy_shader);
+    const Shader lit_fragment(loadShader(options, forward_spirv[1]), destroy_shader);
+    const Shader unlit_fragment(loadShader(options, forward_spirv[2]), destroy_shader);
     const std::array<VkShaderModule, 2> fragments{lit_fragment.get(), unlit_fragment.get()};
     constexpr std::array color_passes{DrawPass::ColorOpaque, DrawPass::ColorMasked, DrawPass::ColorTransparent};
     std::array<std::array<std::array<bool, 3>, 2>, 2> needed{};
-    const bool has_manifest = options.shader_variant_pak != nullptr;
+    const bool has_manifest = options.shader_mounts || options.shader_variant_pak;
     if (has_manifest) {
-        const auto bytes = options.shader_variant_pak->read(shader_variant_manifest_guid);
+        const auto bytes = options.shader_mounts ? options.shader_mounts->read(shader_variant_manifest_guid)
+                                                 : options.shader_variant_pak->read(shader_variant_manifest_guid);
         if (!bytes) {
             throw std::runtime_error("Cannot read the forward shader variant manifest");
         }
@@ -606,7 +608,7 @@ void VulkanForwardPasses::initialize(const StaticModelAsset &model, const Forwar
         m_shadow_pipelines[sided] =
             createPipeline(vertex.get(), VK_NULL_HANDLE, shadow_resolution, sided != 0, DrawPass::Shadow);
     }
-    const Shader cluster(loadShader(options.shader_directory / "forward-cluster.spv"), destroy_shader);
+    const Shader cluster(loadShader(options, forward_spirv[3]), destroy_shader);
     auto compute = vkInfo<VkComputePipelineCreateInfo>(VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO);
     compute.stage = vkInfo<VkPipelineShaderStageCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO);
     compute.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
@@ -1012,20 +1014,34 @@ void VulkanForwardPasses::dispatchClusters() const {
     vk.vkCmdPipelineBarrier2(m_commands, &dependency);
 }
 
-VkShaderModule VulkanForwardPasses::loadShader(const std::filesystem::path &path) const {
-    std::ifstream input(path, std::ios::binary | std::ios::ate);
-    const auto size = static_cast<std::streamoff>(input.tellg());
-    if (!input || size <= 0 || size % 4 != 0 ||
-        static_cast<std::uintmax_t>(size / 4) > std::vector<std::uint32_t>().max_size() ||
-        size > std::numeric_limits<std::streamsize>::max() || !input.seekg(0)) {
-        throw std::runtime_error("Invalid SPIR-V file " + path.string());
-    }
-    std::vector<std::uint32_t> words(static_cast<std::size_t>(size / 4));
-    if (!input.read(reinterpret_cast<char *>(words.data()), static_cast<std::streamsize>(size))) {
-        throw std::runtime_error("Cannot read SPIR-V file " + path.string());
+VkShaderModule VulkanForwardPasses::loadShader(const ForwardRenderOptions &options, const ShaderBinary &binary) const {
+    std::vector<std::uint32_t> words;
+    if (options.shader_mounts) {
+        const auto bytes = options.shader_mounts->read(binary.guid);
+        if (!bytes || bytes->size() < 20 || bytes->size() % 4 != 0) {
+            throw std::runtime_error("Invalid packaged SPIR-V module " + std::string(binary.filename));
+        }
+        words.resize(bytes->size() / 4);
+        std::memcpy(words.data(), bytes->data(), bytes->size());
+        if (words.front() != 0x07230203U) {
+            throw std::runtime_error("Invalid SPIR-V magic");
+        }
+    } else {
+        const auto path = options.shader_directory / binary.filename;
+        std::ifstream input(path, std::ios::binary | std::ios::ate);
+        const auto size = static_cast<std::streamoff>(input.tellg());
+        if (!input || size <= 0 || size % 4 != 0 ||
+            static_cast<std::uintmax_t>(size / 4) > std::vector<std::uint32_t>().max_size() ||
+            size > std::numeric_limits<std::streamsize>::max() || !input.seekg(0)) {
+            throw std::runtime_error("Invalid SPIR-V file " + path.string());
+        }
+        words.resize(static_cast<std::size_t>(size / 4));
+        if (!input.read(reinterpret_cast<char *>(words.data()), static_cast<std::streamsize>(size))) {
+            throw std::runtime_error("Cannot read SPIR-V file " + path.string());
+        }
     }
     auto info = vkInfo<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
-    info.codeSize = static_cast<std::size_t>(size);
+    info.codeSize = words.size() * sizeof(std::uint32_t);
     info.pCode = words.data();
     VkShaderModule module = VK_NULL_HANDLE;
     check(m_gpu.vk.vkCreateShaderModule(m_gpu.device, &info, nullptr, &module), "Create shader module");
