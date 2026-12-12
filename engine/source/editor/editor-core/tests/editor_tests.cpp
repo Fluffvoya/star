@@ -271,12 +271,18 @@ FutureSetting: {Mode: retained}
                std::vector{*star::Guid::parse("00000000000000000000000000000002")});
     STAR_CHECK((*project)->resolve((*project)->getSettings().modules.front()) == path.parent_path() / "Build/Game.so");
     auto edited = (*project)->getSettings();
+    edited.engine_version = "99.0.0";
+    STAR_CHECK((*project)->save(edited));
+    STAR_CHECK((*project)->hasVersionMismatch());
+    edited.engine_version.clear();
     edited.startup_scene = "invalid.txt";
     STAR_CHECK(!(*project)->save(edited));
     STAR_CHECK((*project)->getSettings().startup_scene == "Content/Start.scene");
     edited.startup_scene = "Content/Next.scene";
     edited.name = "Renamed";
     STAR_CHECK((*project)->save(edited));
+    STAR_CHECK(!(*project)->hasVersionMismatch());
+    STAR_CHECK((*project)->getSettings().engine_version == EditorProject::engineVersion());
     auto reopened = EditorProject::open(path);
     STAR_CHECK(reopened && (*reopened)->getSettings().name == "Renamed");
     STAR_CHECK((*reopened)->getSettings().always_cook == edited.always_cook);

@@ -101,11 +101,20 @@ std::expected<std::shared_ptr<EditorProject>, EditorError> EditorProject::open(c
     return project;
 }
 
+std::string_view EditorProject::engineVersion() noexcept { return STAR_ENGINE_VERSION; }
+
+bool EditorProject::hasVersionMismatch() const noexcept {
+    return !m_settings.engine_version.empty() && m_settings.engine_version != engineVersion();
+}
+
 std::filesystem::path EditorProject::resolve(const std::filesystem::path &relative) const {
     return relative.empty() ? std::filesystem::path{} : (getRoot() / relative).lexically_normal();
 }
 
 std::expected<void, EditorError> EditorProject::save(ProjectSettings settings) {
+    if (settings.engine_version.empty()) {
+        settings.engine_version = engineVersion();
+    }
     if (auto valid = validateSettings(m_path, settings); !valid) {
         return valid;
     }

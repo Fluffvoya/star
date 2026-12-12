@@ -24,6 +24,8 @@ class STAR_EDITORCORE_API EditorProject final {
     open(const std::filesystem::path &path);
 
     [[nodiscard]] const ProjectSettings &getSettings() const noexcept { return m_settings; }
+    [[nodiscard]] static std::string_view engineVersion() noexcept;
+    [[nodiscard]] bool hasVersionMismatch() const noexcept;
     [[nodiscard]] const std::filesystem::path &getPath() const noexcept { return m_path; }
     [[nodiscard]] std::filesystem::path getRoot() const { return m_path.parent_path(); }
     [[nodiscard]] std::filesystem::path resolve(const std::filesystem::path &relative) const;
