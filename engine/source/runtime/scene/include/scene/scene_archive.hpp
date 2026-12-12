@@ -21,13 +21,14 @@ struct PrefabInstance {
     std::vector<serialization::ArchiveError> diagnostics;
 };
 
-enum class SceneSnapshotRestore : std::uint8_t { Play, Reload };
+enum class SceneSnapshotRestore : std::uint8_t { Play, Reload, Cook };
 
 [[nodiscard]] STAR_SCENE_API std::expected<std::string, serialization::ArchiveError> saveSceneYaml(const Scene &scene);
 [[nodiscard]] STAR_SCENE_API std::expected<LoadedScene, serialization::ArchiveError>
 loadSceneYaml(World &world, std::string_view source,
               serialization::LoadPolicy policy = serialization::LoadPolicy::Preserve,
-              std::span<const reflect::TypeInfo *const> component_types = {});
+              std::span<const reflect::TypeInfo *const> component_types = {},
+              SceneSnapshotRestore mode = SceneSnapshotRestore::Play);
 
 [[nodiscard]] STAR_SCENE_API std::expected<std::vector<std::byte>, serialization::ArchiveError>
 saveSceneBinary(const Scene &scene);
@@ -42,7 +43,8 @@ loadSceneBinary(World &world, std::span<const std::byte> source,
 // With preserve_guids the snapshot keeps its object identities and is not marked as a prefab instance.
 [[nodiscard]] STAR_SCENE_API std::expected<PrefabInstance, serialization::ArchiveError> instantiatePrefabYaml(
     Scene &scene, std::string_view source, Guid prefab_asset, std::span<const PrefabOverride> overrides = {},
-    serialization::LoadPolicy policy = serialization::LoadPolicy::Preserve, bool preserve_guids = false);
+    serialization::LoadPolicy policy = serialization::LoadPolicy::Preserve, bool preserve_guids = false,
+    SceneSnapshotRestore mode = SceneSnapshotRestore::Play);
 
 [[nodiscard]] STAR_SCENE_API std::expected<PrefabInstance, serialization::ArchiveError>
 instantiatePrefabBinary(Scene &scene, std::span<const std::byte> source, Guid prefab_asset,

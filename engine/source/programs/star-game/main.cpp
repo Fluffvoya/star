@@ -5,6 +5,7 @@
 #include "platform/platform.hpp"
 #include "scene/scene_archive.hpp"
 #include "scene/world.hpp"
+#include "static_game_modules.hpp"
 
 #include <SDL3/SDL_filesystem.h>
 
@@ -142,6 +143,12 @@ int runGame(bool verify) {
 
     World world;
     world.setAssetManager(&assets);
+    for (const auto module : static_game_modules) {
+        const auto *descriptor = module();
+        if (!descriptor || !world.registerStaticGameModule(*descriptor)) {
+            throw std::runtime_error("Cannot register a statically linked game module");
+        }
+    }
     const auto bytes = assets.load(*startup);
     if (!bytes || !loadSceneBinary(world, bytes->getBytes(), serialization::LoadPolicy::Strict) || !world.beginPlay()) {
         throw std::runtime_error("Cannot start the cooked scene");

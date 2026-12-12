@@ -4,6 +4,7 @@
 #include "world_audio.hpp"
 
 #include <algorithm>
+#include <optional>
 #include <utility>
 
 namespace star {
@@ -15,17 +16,13 @@ struct OpenGameModule {
     const GameModuleDescriptor *descriptor;
 };
 
-std::expected<OpenGameModule, GameModuleError> openGameModule(const std::filesystem::path &path) noexcept {
-    auto library = DynamicLibrary::open(path);
-    if (!library) {
-        return std::unexpected(GameModuleError::OpenFailed);
-    }
-    const auto symbol = library->findFunction(game_module_entry);
-    if (!symbol) {
-        return std::unexpected(GameModuleError::MissingEntry);
-    }
-    const auto entry = reinterpret_cast<GetGameModuleDescriptor>(*symbol);
-    const auto *descriptor = entry();
+struct ModuleLoadScope {
+    explicit ModuleLoadScope(bool &flag) : loading(flag) { loading = true; }
+    ~ModuleLoadScope() { loading = false; }
+    bool &loading;
+};
+
+std::expected<void, GameModuleError> validateGameDescriptor(const GameModuleDescriptor *descriptor) noexcept {
     if (descriptor == nullptr) {
         return std::unexpected(GameModuleError::InvalidDescriptor);
     }
@@ -43,6 +40,23 @@ std::expected<OpenGameModule, GameModuleError> openGameModule(const std::filesys
         }
     }
 
+    return {};
+}
+
+std::expected<OpenGameModule, GameModuleError> openGameModule(const std::filesystem::path &path) noexcept {
+    auto library = DynamicLibrary::open(path);
+    if (!library) {
+        return std::unexpected(GameModuleError::OpenFailed);
+    }
+    const auto symbol = library->findFunction(game_module_entry);
+    if (!symbol) {
+        return std::unexpected(GameModuleError::MissingEntry);
+    }
+    const auto entry = reinterpret_cast<GetGameModuleDescriptor>(*symbol);
+    const auto *descriptor = entry();
+    if (const auto validated = validateGameDescriptor(descriptor); !validated) {
+        return std::unexpected(validated.error());
+    }
     return OpenGameModule{std::move(*library), descriptor};
 }
 
@@ -57,7 +71,7 @@ std::expected<reflect::ModuleId, GameModuleError> probeGameModule(const std::fil
 }
 
 struct World::LoadedGameModule {
-    DynamicLibrary library;
+    std::optional<DynamicLibrary> library;
     const GameModuleDescriptor *descriptor;
     bool started = false;
 };
@@ -104,21 +118,38 @@ World::RegisteredObject World::findGameObjectType(reflect::TypeId id) const noex
     return {};
 }
 
-std::expected<reflect::ModuleId, GameModuleError> World::loadGameModule(const std::filesystem::path &path) noexcept {
+std::expected<reflect::ModuleId, GameModuleError> World::loadGameModule(const std::filesystem::path &path) noexcept try {
     if (isBusy() || m_loading_module) {
         return std::unexpected(GameModuleError::Busy);
     }
-    m_loading_module = true;
-    struct Reset {
-        bool &flag;
-        ~Reset() { flag = false; }
-    } reset{m_loading_module};
-
+    const ModuleLoadScope loading(m_loading_module);
     auto image = openGameModule(path);
     if (!image) {
         return std::unexpected(image.error());
     }
-    const auto *descriptor = image->descriptor;
+    return registerGameModule(
+        std::make_unique<LoadedGameModule>(LoadedGameModule{std::move(image->library), image->descriptor}));
+} catch (...) {
+    return std::unexpected(GameModuleError::ResourceExhausted);
+}
+
+std::expected<reflect::ModuleId, GameModuleError>
+World::registerStaticGameModule(const GameModuleDescriptor &descriptor) noexcept try {
+    if (isBusy() || m_loading_module) {
+        return std::unexpected(GameModuleError::Busy);
+    }
+    const ModuleLoadScope loading(m_loading_module);
+    if (const auto validated = validateGameDescriptor(&descriptor); !validated) {
+        return std::unexpected(validated.error());
+    }
+    return registerGameModule(std::make_unique<LoadedGameModule>(LoadedGameModule{std::nullopt, &descriptor}));
+} catch (...) {
+    return std::unexpected(GameModuleError::ResourceExhausted);
+}
+
+std::expected<reflect::ModuleId, GameModuleError>
+World::registerGameModule(std::unique_ptr<LoadedGameModule> module) noexcept {
+    const auto *descriptor = module->descriptor;
     if (std::ranges::any_of(m_game_modules, [&](const auto &module) {
             return module->descriptor->id == descriptor->id || module->descriptor->name == descriptor->name;
         })) {
@@ -136,7 +167,6 @@ std::expected<reflect::ModuleId, GameModuleError> World::loadGameModule(const st
     }
 
     try {
-        auto module = std::make_unique<LoadedGameModule>(LoadedGameModule{std::move(image->library), descriptor});
         m_game_modules.reserve(m_game_modules.size() + 1);
 
         // Validate scene registration even when there are no loaded scenes.

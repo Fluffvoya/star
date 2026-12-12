@@ -1,0 +1,9 @@
+#pragma once
+
+#include "scene/game_module.hpp"
+
+#include <array>
+
+@star_game_module_declarations@
+inline constexpr std::array<star::GetGameModuleDescriptor, @star_game_module_count@> static_game_modules{
+@star_game_module_entries@};

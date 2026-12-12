@@ -1419,6 +1419,11 @@ SceneArchiveAccess::restore(Scene &scene, std::span<ArchivedObject> objects, ser
     }
 
     impl.propagateTransforms();
+    if (mode == SceneSnapshotRestore::Cook) {
+        impl.refreshActivity(false, false);
+        rollback.completed = true;
+        return {};
+    }
     for (const auto handle : attached) {
         auto &entry = *impl.entry(handle);
         entry.created = true;
