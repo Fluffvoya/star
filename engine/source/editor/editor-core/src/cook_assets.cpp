@@ -161,18 +161,31 @@ std::expected<ConvertedAsset, CookPlanError> convertMaterial(std::string_view so
     if (!document) {
         return invalidAsset("Material", document.error().path);
     }
-    auto material = readMaterial(*document, LoadPolicy::Strict);
-    if (!material) {
-        return invalidAsset("Material", material.error().path);
+    const bool is_instance = document->type_name == "star::MaterialInstance";
+    std::optional<Guid> parent;
+    MaterialAsset material;
+    if (is_instance) {
+        auto instance = readMaterialInstance(*document, LoadPolicy::Strict);
+        if (!instance) {
+            return invalidAsset("MaterialInstance", instance.error().path);
+        }
+        parent = instance->parent;
+        material.parameters = std::move(instance->overrides);
+    } else {
+        auto base = readMaterial(*document, LoadPolicy::Strict);
+        if (!base) {
+            return invalidAsset("Material", base.error().path);
+        }
+        material = std::move(*base);
     }
-    for (const auto &parameter : material->parameters) {
+    for (const auto &parameter : material.parameters) {
         const auto &name = parameter.first;
         if (name != "BaseColor" && name != "Metallic" && name != "Roughness" && name != "BaseColorTexture" &&
             name != "MetallicRoughnessTexture") {
             return invalidAsset("Material", "/Parameters/" + name);
         }
     }
-    const auto resolved = resolveMaterial(*material);
+    const auto resolved = resolveMaterial(material);
     if (!resolved) {
         return invalidAsset("Material", resolved.error().path);
     }
@@ -181,8 +194,13 @@ std::expected<ConvertedAsset, CookPlanError> convertMaterial(std::string_view so
         return invalidAsset("Material", binary.error().path);
     }
     ConvertedAsset converted{{"Material", std::move(*binary)}, {}};
-    converted.shader_variants.push_back(material->getVariantKey());
-    if (resolved->shader != builtin_forward_shader) {
+    if (parent) {
+        converted.payload.type = "MaterialInstance";
+        addReference(converted.references, *parent, "MaterialInstance", "/Parent", {}, "Material");
+    } else {
+        converted.shader_variants.push_back(material.getVariantKey());
+    }
+    if (!parent && resolved->shader != builtin_forward_shader) {
         addReference(converted.references, resolved->shader, "Material", "/Shader");
     }
     if (resolved->base_color_texture) {
@@ -598,18 +616,61 @@ std::expected<CookedProject, asset_pipeline::CookPlanError> cookProjectAssets(co
     if (!plan) {
         return std::unexpected(std::move(plan.error()));
     }
+    // Resolve against original parents before type checking scene material slots.
+    std::map<Guid, std::vector<std::byte>> flattened;
+    for (const auto &[id, payload] : cooked.assets) {
+        if (payload.type != "MaterialInstance") {
+            continue;
+        }
+        const auto doc = readBinary(payload.bytes);
+        const auto instance =
+            doc.and_then([](const auto &value) { return readMaterialInstance(value, LoadPolicy::Strict); });
+        if (!instance) {
+            return invalidAsset(payload.type, instance.error().path);
+        }
+        const auto parent = cooked.assets.find(instance->parent);
+        if (parent == cooked.assets.end() || parent->second.type != "Material") {
+            return std::unexpected(CookPlanError{CookPlanErrorCode::InvalidRuntimeData,
+                                                 content / plan->reachable.at(id).location.source,
+                                                 id,
+                                                 {},
+                                                 payload.type,
+                                                 "/Parent",
+                                                 instance->parent});
+        }
+        const auto material =
+            readBinary(parent->second.bytes)
+                .and_then([](const auto &value) { return readMaterial(value, LoadPolicy::Strict); })
+                .and_then([&](const auto &base) { return resolveMaterialInstance(instance->parent, base, *instance); });
+        if (!material || !resolveMaterial(*material)) {
+            return invalidAsset(payload.type, "/Overrides");
+        }
+        auto binary = writeMaterial(*material).and_then(writeBinary);
+        if (!binary) {
+            return invalidAsset(payload.type, binary.error().path);
+        }
+        flattened.emplace(id, std::move(*binary));
+    }
+    for (auto &[id, bytes] : flattened) {
+        cooked.assets.at(id) = {"Material", std::move(bytes)};
+    }
     for (const auto &[source, references] : checked_references) {
         for (const auto &ref : references) {
             const auto target = cooked.assets.find(ref.target);
-            if (ref.type == "SpriteAnimation" && target != cooked.assets.end() && target->second.type == "SpriteAtlas") {
+            if (ref.type == "SpriteAnimation" && target != cooked.assets.end() &&
+                target->second.type == "SpriteAtlas") {
                 const auto clip = readBinary(cooked.assets.at(source).bytes).and_then(readSpriteAnimation);
                 const auto atlas = readBinary(target->second.bytes).and_then(readSpriteAtlas);
                 if (!clip || !atlas || std::ranges::any_of(clip->frames, [&](const auto &frame) {
                         return !findSpriteRegion(*atlas, frame.region);
                     })) {
                     return std::unexpected(CookPlanError{CookPlanErrorCode::InvalidRuntimeData,
-                        content / plan->reachable.at(source).location.source, source, {}, "SpriteAnimation",
-                        "/Frames/Region", ref.target});
+                                                         content / plan->reachable.at(source).location.source,
+                                                         source,
+                                                         {},
+                                                         "SpriteAnimation",
+                                                         "/Frames/Region",
+                                                         ref.target});
                 }
             }
             if (ref.type == "Tilemap" && target != cooked.assets.end() && target->second.type == "Tileset") {

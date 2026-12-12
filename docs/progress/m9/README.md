@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | 01 | [Cook 可达资产规划](01-cook-plan.md) | Windows x64 MinGW 公共头独立编译通过，相关 CTest 3/3 |
 | 02 | [项目 Cook 根与场景文档校验](02-project-cook.md) | Windows x64 MinGW 验证 |
-| 02 后续 | [首批资产转换](03-cook-assets.md)及[外部 glTF 与预制体](14-external-gltf-prefab.md)、[瓦片地图](20-cooked-tilemaps.md)和[动画](24-animation-cook.md) | Windows x64 MinGW 验证，仍有资产类型待接入 |
+| 02 后续 | [首批资产转换](03-cook-assets.md)及[外部 glTF 与预制体](14-external-gltf-prefab.md)、[瓦片地图](20-cooked-tilemaps.md)、[动画](24-animation-cook.md)和[材质实例](25-material-instances.md) | Windows x64 MinGW 验证，仍有资产类型待接入 |
 | 03 | [Pak 写入、分块压缩、运行时读取与补丁挂载](04-pak-archive.md) | Windows x64 MinGW 验证，[增量补丁](12-pak-patches.md)和[发布版本记录](16-release-version.md)、[引擎版本提示](22-engine-version.md)通过 |
 | 04 | [材质变体清单与 Vulkan 前向 PSO 预热](05-forward-variants.md)及 [Shipping 呈现](21-packaged-forward.md) | Windows 和 [Linux Vulkan](06-linux-acceptance.md) 通过；[D3D12 预热通过，Metal 待实机验证](23-native-pipelines.md) |
 | 05 | [Shipping 场景启动与用户目录](07-shipping-startup.md)及 [Unix 崩溃报告](19-unix-crash-report.md) | Windows Shipping 启动、[本地崩溃转储](10-windows-crash-dump.md)、[玩家设置与控制台](18-player-settings.md)和[静态游戏模块](15-static-game-modules.md)通过 |
