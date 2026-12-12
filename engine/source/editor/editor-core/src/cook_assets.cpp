@@ -5,6 +5,7 @@
 #include "asset-pipeline/cached_sprite_atlas_import.hpp"
 #include "asset-pipeline/cached_texture_import.hpp"
 #include "asset/material.hpp"
+#include "asset/tilemap_asset.hpp"
 #include "platform/mapped_file.hpp"
 #include "scene/components.hpp"
 #include "scene/scene_archive.hpp"
@@ -73,10 +74,12 @@ void scanSceneReferences(const Scene &scene, std::vector<CookReference> &referen
                                    [](const auto &value, const auto &add) { add(value.clip, "/clip", "AudioClip"); });
         scanComponent<SpriteRenderer2D>(scene, handle, references,
                                         [](const auto &value, const auto &add) { add(value.atlas, "/atlas"); });
-        scanComponent<TilemapRenderer2D>(scene, handle, references,
-                                         [](const auto &value, const auto &add) { add(value.tilemap, "/tilemap"); });
-        scanComponent<TilemapCollider2D>(scene, handle, references,
-                                         [](const auto &value, const auto &add) { add(value.tilemap, "/tilemap"); });
+        scanComponent<TilemapRenderer2D>(scene, handle, references, [](const auto &value, const auto &add) {
+            add(value.tilemap, "/tilemap", "Tilemap");
+        });
+        scanComponent<TilemapCollider2D>(scene, handle, references, [](const auto &value, const auto &add) {
+            add(value.tilemap, "/tilemap", "Tilemap");
+        });
         scanComponent<SkeletalMeshRenderer>(scene, handle, references,
                                             [](const auto &value, const auto &add) { add(value.mesh, "/mesh"); });
         scanComponent<Animator>(scene, handle, references, [](const auto &value, const auto &add) {
@@ -241,6 +244,80 @@ std::expected<CachedModel, ModelImportError> cookModel(std::span<const std::byte
         fingerprints);
 }
 
+std::expected<ConvertedAsset, CookPlanError> convertTiles(const std::filesystem::path &path, std::string_view source) {
+    const bool is_map = path.extension() == ".tilemap";
+    const std::string type = is_map ? "Tilemap" : "Tileset";
+    const auto doc = readYaml(source);
+    if (!doc) {
+        return invalidAsset(type, doc.error().path);
+    }
+    const auto entries = is_map ? "Layers" : "Tiles";
+    if (doc->fields.size() != 4 || !doc->fields.contains(entries)) {
+        return invalidAsset(type, "/Properties");
+    }
+    const auto *list = std::get_if<ArchiveValue::Sequence>(&doc->fields.at(entries).value);
+    if (!list) {
+        return invalidAsset(type, entries);
+    }
+    for (const auto &item : *list) {
+        const auto *fields = std::get_if<ArchiveValue::Mapping>(&item.value);
+        if (!fields) {
+            return invalidAsset(type, entries);
+        }
+        for (const auto &[key, value] : *fields) {
+            if (key != "Name" && (is_map ? key != "Rows" : key != "Rect" && key != "Solid" && key != "Tint")) {
+                return invalidAsset(type, "/" + std::string(entries) + "/" + key);
+            }
+        }
+    }
+    if (!is_map) {
+        const auto palette = readTileset(*doc);
+        if (!palette) {
+            return invalidAsset(type, palette.error().path);
+        }
+        auto result = encodeAsset(type, writeBinary(*doc));
+        if (result) {
+            addReference(result->references, palette->atlas, type, "/Atlas", {}, "Texture");
+        }
+        return result;
+    }
+    auto map = readTilemap(*doc);
+    if (!map) {
+        return invalidAsset(type, map.error().path);
+    }
+    const auto folder = path.parent_path();
+    const auto palette_path =
+        folder / std::filesystem::path(
+                     std::u8string_view(reinterpret_cast<const char8_t *>(map->tileset.data()), map->tileset.size()));
+    auto sidecar = palette_path;
+    sidecar += ".meta";
+    std::error_code ec;
+    const auto parent = std::filesystem::canonical(folder, ec);
+    if (ec || std::filesystem::canonical(sidecar, ec).parent_path() != parent || ec ||
+        std::filesystem::canonical(palette_path, ec).parent_path() != parent || ec) {
+        return invalidAsset(type, "/Tileset");
+    }
+    const auto file = MappedFile::open(sidecar);
+    if (!file) {
+        return invalidAsset(type, "/Tileset");
+    }
+    const auto bytes = file->getBytes();
+    const auto meta = readAssetMeta({reinterpret_cast<const char *>(bytes.data()), bytes.size()});
+    if (!meta) {
+        return invalidAsset(type, "/Tileset");
+    }
+    map->tileset = meta->guid.toString() + ".tileset";
+    const auto cooked = writeTilemap(*map);
+    if (!cooked) {
+        return invalidAsset(type, cooked.error().path);
+    }
+    auto result = encodeAsset(type, writeBinary(*cooked));
+    if (result) {
+        addReference(result->references, meta->guid, type, "/Tileset", {}, "Tileset");
+    }
+    return result;
+}
+
 std::expected<ConvertedAsset, CookPlanError> convertAsset(World &world, const std::filesystem::path &content,
                                                           const AssetLocation &location, const AssetMeta &meta,
                                                           std::string_view platform, const DerivedDataCache &cache) {
@@ -309,6 +386,9 @@ std::expected<ConvertedAsset, CookPlanError> convertAsset(World &world, const st
     }
     if (location.source.extension() == ".mat") {
         return convertMaterial(source);
+    }
+    if (location.source.extension() == ".tilemap" || location.source.extension() == ".tileset") {
+        return convertTiles(content / location.source, source);
     }
     if (meta.importer == "star::TextureImporter") {
         auto imported = importCachedTexture(bytes, meta, platform, cache);
@@ -390,6 +470,14 @@ std::expected<CookedProject, asset_pipeline::CookPlanError> cookProjectAssets(co
     for (const auto &[source, references] : checked_references) {
         for (const auto &ref : references) {
             const auto target = cooked.assets.find(ref.target);
+            if (ref.type == "Tilemap" && target != cooked.assets.end() && target->second.type == "Tileset") {
+                const auto map = readBinary(cooked.assets.at(source).bytes).and_then(readTilemap);
+                const auto palette = readBinary(target->second.bytes).and_then(readTileset);
+                if (!map || !palette || !tilesFitPalette(*map, *palette)) {
+                    return std::unexpected(CookPlanError{CookPlanErrorCode::InvalidRuntimeData,
+                        content / plan->reachable.at(source).location.source, source, {}, "Tilemap", "/Layers/Rows", ref.target});
+                }
+            }
             if (target != cooked.assets.end() && target->second.type != ref.expected_type) {
                 return std::unexpected(CookPlanError{
                     CookPlanErrorCode::InvalidRuntimeData, content / plan->reachable.at(source).location.source, source,

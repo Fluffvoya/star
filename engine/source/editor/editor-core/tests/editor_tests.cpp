@@ -265,6 +265,7 @@ FutureSetting: {Mode: retained}
     auto project = EditorProject::open(path);
     STAR_CHECK(project);
     STAR_CHECK((*project)->getSettings().name == "Example");
+    STAR_CHECK((*project)->getSettings().game_version == "2.5.3");
     STAR_CHECK((*project)->getSettings().modules.size() == 1);
     STAR_CHECK((*project)->getSettings().always_cook ==
                std::vector{*star::Guid::parse("00000000000000000000000000000002")});
@@ -323,7 +324,6 @@ STAR_TEST(projectCookPlansContentRootsAndRejectsMissingReferences) {
         << extra.toString() << "\"]\n";
     const auto project = EditorProject::open(path);
     STAR_CHECK(project);
-    STAR_CHECK((*project)->getSettings().game_version == "2.5.3");
     const CookDependencyScanner scanner = [](Guid, const AssetLocation &, const AssetMeta &) {
         return std::vector<CookReference>{};
     };
@@ -389,6 +389,28 @@ STAR_TEST(projectCookPlansContentRootsAndRejectsMissingReferences) {
     write_asset("start.scene", scene, "Scene", wrong_target);
     const auto mismatch = cookProjectAssets(**project, CookPlatform::Windows);
     STAR_CHECK(!mismatch && mismatch.error().target == extra && mismatch.error().object == object);
+
+    const auto map = Guid::generate();
+    const auto palette = Guid::generate();
+    write_asset("start.scene", scene, "Scene",
+                "StarFile: Scene\nVersion: 1\nGameObjects:\n  - Guid: \"" + object.toString() +
+                "\"\n    Name: Ground\n    Components:\n      - Type: star::TilemapRenderer2D\n        tilemap: \"" +
+                map.toString() + "\"\n");
+    write_asset("level.tileset", palette, "Tileset",
+                "Type: Tileset\nVersion: 1\nProperties:\n  Atlas: \"" + extra.toString() +
+                "\"\n  Width: 1\n  Height: 1\n  Tiles: [{Name: Rock, Rect: [0, 0, 1, 1], Solid: true}]\n");
+    const auto level = [](int cell) {
+        return "Type: Tilemap\nVersion: 1\nProperties:\n  Tileset: level.tileset\n  Width: 1\n  Height: 1\n"
+               "  Layers: [{Name: Floor, Rows: [[" + std::to_string(cell) + "]]}]\n";
+    };
+    write_asset("ground.tilemap", map, "Tilemap", level(1));
+    const auto terrain = cookProjectAssets(**project, CookPlatform::Windows);
+    STAR_CHECK(terrain && terrain->assets.size() == 4);
+    STAR_CHECK(terrain->plan.reachable.at(map).dependencies == std::vector{palette});
+    STAR_CHECK(terrain->plan.reachable.at(palette).dependencies == std::vector{extra});
+    write_asset("ground.tilemap", map, "Tilemap", level(2));
+    const auto invalid = cookProjectAssets(**project, CookPlatform::Windows);
+    STAR_CHECK(!invalid && invalid.error().field == "/Layers/Rows");
 }
 #endif
 

@@ -18,6 +18,23 @@
 
 namespace {
 
+void mountTilemap(star::AssetManager &assets, const std::filesystem::path &folder, star::Guid id,
+                  star::TilemapAsset map, const star::TilesetAsset &palette) {
+    using namespace star;
+    const auto palette_id = Guid::generate();
+    map.tileset = palette_id.toString() + ".tileset";
+    const auto a = writeTilemap(map).and_then(serialization::writeBinary);
+    const auto b = writeTileset(palette).and_then(serialization::writeBinary);
+    STAR_CHECK(a && b);
+    const std::array inputs{PakInputAsset{id, "Tilemap", *a, {}}, PakInputAsset{palette_id, "Tileset", *b, {}}};
+    const auto pak = writePak(inputs);
+    STAR_CHECK(pak);
+    const auto path = folder / "map.pak";
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char *>(pak->data()),
+                                              static_cast<std::streamsize>(pak->size()));
+    auto archive = PakArchive::open(path);
+    STAR_CHECK(archive && assets.mountPak(std::move(*archive)));
+}
 STAR_TEST(scenePersistsPhysicalAndAudioComponents) {
     using namespace star;
     World world;
@@ -317,10 +334,12 @@ STAR_TEST(sceneBuildsTilemapChainCollidersFromSolidTiles) {
         return output.good();
     };
 
+    AssetManager tile_assets;
     World world;
     const auto created = world.createScene();
     STAR_CHECK(created);
     auto &scene = **created;
+    world.setAssetManager(&tile_assets);
     STAR_CHECK(scene.setTilemapDirectory(files.directory));
     const auto level = scene.createObject("Level");
     const auto standing = scene.createObject("Standing");
@@ -344,6 +363,7 @@ STAR_TEST(sceneBuildsTilemapChainCollidersFromSolidTiles) {
     STAR_CHECK(!missing && missing.error() == SceneError::InvalidComponent);
     STAR_CHECK(write_archive(files.directory / "Terrain.tileset", *tileset_document));
     STAR_CHECK(write_archive(files.directory / (files.map.toString() + ".tilemap"), *map_document));
+    mountTilemap(tile_assets, files.directory, files.map, map, tileset);
     for (int frame = 0; frame < 180; ++frame) {
         STAR_CHECK(world.tick(step));
     }
@@ -393,11 +413,14 @@ STAR_TEST(sceneOneWayTilemapCollidersOnlyBlockFromAbove) {
     STAR_CHECK(write_archive(files.directory / "Terrain.tileset", *tileset_document));
     STAR_CHECK(write_archive(files.directory / (files.map.toString() + ".tilemap"), *map_document));
 
+    AssetManager tile_assets;
     World world;
     const auto created = world.createScene();
     STAR_CHECK(created);
     auto &scene = **created;
+    world.setAssetManager(&tile_assets);
     STAR_CHECK(scene.setTilemapDirectory(files.directory));
+    mountTilemap(tile_assets, files.directory, files.map, map, tileset);
     const auto level = scene.createObject("Plank");
     const auto blocked = scene.createObject("Blocked");
     const auto passing = scene.createObject("Passing");
@@ -1621,6 +1644,16 @@ STAR_TEST(staticRenderSnapshotResolvesMaterialTexturesAndStates) {
 
 STAR_TEST(spriteSnapshotBakesSpritesAndTilemapCells) {
     using namespace star;
+    struct MapFiles {
+        Guid tilemap = Guid::generate();
+        std::filesystem::path directory = std::filesystem::temp_directory_path() / Guid::generate().toString();
+        ~MapFiles() {
+            std::error_code error;
+            std::filesystem::remove_all(directory, error);
+        }
+    } files;
+    STAR_CHECK(std::filesystem::create_directory(files.directory));
+    AssetManager tile_assets;
     World world;
     auto created = world.createScene();
     STAR_CHECK(created);
@@ -1651,15 +1684,6 @@ STAR_TEST(spriteSnapshotBakesSpritesAndTilemapCells) {
     STAR_CHECK(baked.sprite.layer == 3 && baked.sprite.order == 4);
     STAR_CHECK(std::abs(baked.sprite.style.uv.minimum.x - 0.25F) < 1e-5F);
 
-    struct MapFiles {
-        Guid tilemap = Guid::generate();
-        std::filesystem::path directory = std::filesystem::temp_directory_path() / Guid::generate().toString();
-        ~MapFiles() {
-            std::error_code error;
-            std::filesystem::remove_all(directory, error);
-        }
-    } files;
-    STAR_CHECK(std::filesystem::create_directory(files.directory));
     TilesetAsset tileset;
     tileset.atlas = atlas;
     tileset.width = 64;
@@ -1692,6 +1716,10 @@ STAR_TEST(spriteSnapshotBakesSpritesAndTilemapCells) {
     scene.findComponent<Transform>(*map_object)->position = {10.0F, 5.0F, 0.0F};
     STAR_CHECK(scene.queueAddComponent(*map_object, componentTypeId<TilemapRenderer2D>(), &renderer));
     STAR_CHECK(scene.commitCommands());
+    mountTilemap(tile_assets, files.directory, files.tilemap, tilemap, tileset);
+    world.setAssetManager(&tile_assets);
+    const auto from_pak = buildSpriteScene(scene);
+    STAR_CHECK(from_pak && from_pak->sprites.size() == 3);
     const auto mapped = buildSpriteScene(scene, files.directory);
     STAR_CHECK(mapped && mapped->sprites.size() == 3);
     const auto &first = mapped->sprites[1].sprite;

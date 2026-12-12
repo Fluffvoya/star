@@ -50,7 +50,8 @@ class ScenePhysics2D {
 
     std::expected<void, SceneError> synchronize(const Scene &scene, const GameObject &object,
                                                 const RigidBody2D &settings, const Transform &transform);
-    [[nodiscard]] std::expected<Contours, SceneError> readTilemapContours(const TilemapCollider2D &collider);
+    [[nodiscard]] std::expected<Contours, SceneError> readTilemapContours(const Scene &scene,
+                                                                          const TilemapCollider2D &collider);
     [[nodiscard]] physics2d::BodyHandle find(const GameObject &object) const noexcept;
     void synchronizeCharacters(Scene &scene);
     void synchronizeJoints(Scene &scene);

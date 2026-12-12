@@ -1,7 +1,7 @@
 #include "scene/sprite_snapshot.hpp"
 
-#include "asset/tilemap_asset.hpp"
 #include "scene/scene.hpp"
+#include "scene_tilemap.hpp"
 #include "serialization/archive.hpp"
 
 #include <algorithm>
@@ -16,46 +16,6 @@ math::Vec3 xyz(math::Mat4::Vector4 column) { return {column.x, column.y, column.
 
 float columnLength(math::Mat4::Vector4 column) {
     return std::sqrt(column.x * column.x + column.y * column.y + column.z * column.z);
-}
-
-std::expected<std::string, SceneError> readText(const std::filesystem::path &path) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file) {
-        return std::unexpected(SceneError::InvalidComponent);
-    }
-    return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-}
-
-std::expected<TilesetAsset, SceneError> loadTileset(const std::filesystem::path &path) {
-    auto text = readText(path);
-    if (!text) {
-        return std::unexpected(text.error());
-    }
-    const auto document = serialization::readYaml(*text);
-    if (!document) {
-        return std::unexpected(SceneError::InvalidComponent);
-    }
-    auto tileset = readTileset(*document);
-    if (!tileset) {
-        return std::unexpected(SceneError::InvalidComponent);
-    }
-    return std::move(*tileset);
-}
-
-std::expected<TilemapAsset, SceneError> loadTilemap(const std::filesystem::path &path) {
-    auto text = readText(path);
-    if (!text) {
-        return std::unexpected(text.error());
-    }
-    const auto document = serialization::readYaml(*text);
-    if (!document) {
-        return std::unexpected(SceneError::InvalidComponent);
-    }
-    auto tilemap = readTilemap(*document);
-    if (!tilemap) {
-        return std::unexpected(SceneError::InvalidComponent);
-    }
-    return std::move(*tilemap);
 }
 
 std::array<float, 4> tintFromRgba(std::uint32_t rgba) {
@@ -105,21 +65,16 @@ std::expected<SpriteScene, SceneError> buildSpriteScene(const Scene &scene,
             }
 
             const auto *tilemap = scene.findComponent<TilemapRenderer2D>(handle);
-            if (tilemap == nullptr || content_directory.empty() || !tilemap->tilemap.isValid() ||
-                !std::isfinite(tilemap->tile_size) || tilemap->tile_size <= 0.0F) {
+            if (tilemap == nullptr || (content_directory.empty() && !scene.getWorld().getAssetManager()) ||
+                !tilemap->tilemap.isValid() || !std::isfinite(tilemap->tile_size) || tilemap->tile_size <= 0.0F) {
                 continue;
             }
-            const auto map = loadTilemap(content_directory / (tilemap->tilemap.toString() + ".tilemap"));
-            if (!map) {
-                return std::unexpected(map.error());
+            const auto resources = scene_detail::loadTilemapResources(scene, tilemap->tilemap, content_directory);
+            if (!resources) {
+                return std::unexpected(resources.error());
             }
-            const auto tileset = loadTileset(content_directory / map->tileset);
-            if (!tileset) {
-                return std::unexpected(tileset.error());
-            }
-            if (tileset->width == 0 || tileset->height == 0) {
-                return std::unexpected(SceneError::InvalidComponent);
-            }
+            const auto *map = &resources->map;
+            const auto *tileset = &resources->palette;
             const float atlas_width = static_cast<float>(tileset->width);
             const float atlas_height = static_cast<float>(tileset->height);
             for (const auto &layer : map->layers) {
