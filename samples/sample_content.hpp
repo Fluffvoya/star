@@ -27,6 +27,11 @@ class SampleContent {
     SampleContent(std::filesystem::path directory, std::string_view name) : m_directory(std::move(directory)) {
 #if defined(STAR_SHIPPING)
         auto path = m_directory / "Content" / "Game.pak";
+#if defined(__APPLE__)
+        if (m_directory.filename() == "MacOS") {
+            path = m_directory.parent_path() / "Resources" / "Game.pak";
+        }
+#endif
         if (!std::filesystem::exists(path)) {
             path = m_directory / "Content" / (std::string(name) + ".pak");
         }

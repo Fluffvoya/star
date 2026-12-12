@@ -3,6 +3,9 @@
 #include "../sample_content.hpp"
 #include "../sample_input.hpp"
 #include "../sample_render.hpp"
+#if defined(STAR_PORTABLE_SAMPLES)
+#include "../portable_surface.hpp"
+#endif
 #include "animation/animation_graph.hpp"
 #include "animation/sprite_animation.hpp"
 #include "asset/sprite_atlas_asset.hpp"
@@ -95,8 +98,8 @@ std::array<std::uint8_t, atlas_width * 8 * 4> makeAtlasPixels() {
 }
 
 SpriteAnimator loadPlayerAnimation(const SampleContent &assets) {
-    const auto document = require(serialization::readYaml(assets.text("player-animation.yaml")),
-                                  "Invalid player animation YAML");
+    const auto document =
+        require(serialization::readYaml(assets.text("player-animation.yaml")), "Invalid player animation YAML");
     return require(SpriteAnimator::create(require(readSpriteAnimation(document), "Invalid player animation asset")),
                    "Cannot create player animator");
 }
@@ -117,20 +120,64 @@ Viewport fitViewport(float width, float height, math::Vec2 view) {
     return {(width - content_width) * 0.5F, (height - content_height) * 0.5F, content_width, content_height, rounded};
 }
 
-using ChunkGeometry = std::vector<std::optional<SpriteGeometry>>;
+#if defined(STAR_PORTABLE_SAMPLES)
+class PortableSprites {
+  public:
+    PortableSprites(SDL_Renderer *renderer, int width, int height, const void *pixels) : m_renderer(renderer) {
+        m_texture.reset(SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, width, height));
+        if (!m_texture || !SDL_UpdateTexture(m_texture.get(), nullptr, pixels, width * 4) ||
+            !SDL_SetTextureScaleMode(m_texture.get(), SDL_SCALEMODE_NEAREST) ||
+            !SDL_SetTextureBlendMode(m_texture.get(), SDL_BLENDMODE_BLEND)) {
+            throw std::runtime_error(SDL_GetError());
+        }
+    }
 
-void uploadTileChunk(SpriteRenderer &renderer, const TileMap &map, ChunkGeometry &chunks, std::uint32_t x,
-                     std::uint32_t y) {
+    void draw(const renderer::SpriteMesh &mesh, float scale, math::Vec2 origin, math::Vec2 offset = {}) {
+        std::vector<SDL_Vertex> vertices;
+        vertices.reserve(mesh.vertices.size());
+        for (const auto &vertex : mesh.vertices) {
+            const auto &t = vertex.tint;
+            vertices.push_back(
+                {{origin.x + (vertex.position.x + offset.x) * scale, origin.y + (vertex.position.y + offset.y) * scale},
+                 {t[0], t[1], t[2], t[3]},
+                 {vertex.uv.x, vertex.uv.y}});
+        }
+        const std::vector<int> indices(mesh.indices.begin(), mesh.indices.end());
+        if (!SDL_RenderGeometry(m_renderer, m_texture.get(), vertices.data(), static_cast<int>(vertices.size()),
+                                indices.data(), static_cast<int>(indices.size()))) {
+            throw std::runtime_error(SDL_GetError());
+        }
+    }
+
+  private:
+    SDL_Renderer *m_renderer;
+    std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)> m_texture{nullptr, SDL_DestroyTexture};
+};
+
+using Painter = PortableSprites;
+using Geometry = SpriteMesh;
+#else
+using Painter = SpriteRenderer;
+using Geometry = SpriteGeometry;
+#endif
+using ChunkGeometry = std::vector<std::optional<Geometry>>;
+
+void uploadTileChunk(Painter &renderer, const TileMap &map, ChunkGeometry &chunks, std::uint32_t x, std::uint32_t y) {
     const auto &mesh = *map.getChunkMesh(x, y);
     auto &geometry = chunks[static_cast<std::size_t>(y) * map.chunkColumns() + x];
     if (mesh.indices.empty()) {
         geometry.reset();
     } else {
+#if defined(STAR_PORTABLE_SAMPLES)
+        static_cast<void>(renderer);
+        geometry = mesh;
+#else
         geometry = require(renderer.upload(mesh), "Cannot upload a tile chunk");
+#endif
     }
 }
 
-void editMap(Level &level, TileMap &map, SpriteRenderer &renderer, ChunkGeometry &chunks, math::Vec2 pointer,
+void editMap(Level &level, TileMap &map, Painter &renderer, ChunkGeometry &chunks, math::Vec2 pointer,
              const Window &window, char code) {
     const auto viewport =
         fitViewport(static_cast<float>(window.getWidth()), static_cast<float>(window.getHeight()), level.size());
@@ -214,19 +261,30 @@ void verifyLevel(const Level &level, const SampleContent &assets) {
 
 void run(Level level, const Options &options, const SampleContent &assets) {
     auto platform = require(PlatformContext::initialize(), "Platform initialization failed");
-    SampleSurface surface({.title = "Star Platformer | A/D Move, Space Jump, Tab Edit",
-                           .width = 1280,
-                           .height = 720,
-                           .vulkan = true,
-                           .gamepads = true},
-                          options.validate);
-    auto sprite_renderer = require(SpriteRenderer::create(surface.device(), surface.colorFormat(),
-                                                          assets.shader("sprite-vertex.spv"),
-                                                          assets.shader("sprite-fragment.spv")),
-                                   "Cannot initialize the sprite renderer");
+#if defined(STAR_PORTABLE_SAMPLES)
+    using Surface = PortableSurface;
+#else
+    using Surface = SampleSurface;
+#endif
+    Surface surface({.title = "Star Platformer | A/D Move, Space Jump, Tab Edit",
+                     .width = 1280,
+                     .height = 720,
+                     .vulkan = true,
+                     .gamepads = true},
+                    options.validate);
+#if defined(STAR_PORTABLE_SAMPLES)
+    const auto pixels = makeAtlasPixels();
+    PortableSprites sprite_renderer(surface.renderer(), atlas_width, 8, pixels.data());
+    constexpr std::uint32_t atlas = 0;
+#else
+    auto sprite_renderer =
+        require(SpriteRenderer::create(surface.device(), surface.colorFormat(), assets.shader("sprite-vertex.spv"),
+                                       assets.shader("sprite-fragment.spv")),
+                "Cannot initialize the sprite renderer");
     const auto pixels = makeAtlasPixels();
     const auto atlas =
         require(sprite_renderer.addAtlas(atlas_width, 8, std::as_bytes(std::span(pixels))), "Cannot upload atlas");
+#endif
     auto map = level.makeTileMap(atlas);
     require(map.rebuildDirty(), "Cannot build the tile map");
     ChunkGeometry chunks(static_cast<std::size_t>(map.chunkColumns()) * map.chunkRows());
@@ -250,7 +308,7 @@ void run(Level level, const Options &options, const SampleContent &assets) {
     if (animation.clip().atlas != player_atlas_id) {
         throw std::runtime_error("Player animation references an unavailable atlas");
     }
-    std::vector<SpriteGeometry> player_geometries;
+    std::vector<Geometry> player_geometries;
     for (const auto &frame : animation.clip().frames) {
         const auto *region = findSpriteRegion(player_atlas, frame.region);
         if (region == nullptr) {
@@ -260,7 +318,11 @@ void run(Level level, const Options &options, const SampleContent &assets) {
         const auto uv = require(atlasRegion(atlas_width, 8, {x, y, width, height}), "Invalid player atlas region");
         const Sprite player{{-0.30F, -0.36F}, {0.60F, 0.72F}, {uv, {1, 1, 1, 1}, atlas, 0}};
         const auto mesh = require(buildSpriteMesh(std::span(&player, 1)), "Cannot build the player sprite");
+#if defined(STAR_PORTABLE_SAMPLES)
+        player_geometries.push_back(mesh);
+#else
         player_geometries.push_back(require(sprite_renderer.upload(mesh), "Cannot upload the player sprite"));
+#endif
     }
 
     auto game = Game::create(level, map);
@@ -374,6 +436,19 @@ void run(Level level, const Options &options, const SampleContent &assets) {
         }
 
         const auto position = game.playerState().position;
+#if defined(STAR_PORTABLE_SAMPLES)
+        const bool rendered = surface.render([&](SDL_Renderer *, float width, float height) {
+            const auto area = fitViewport(width, height, level.size());
+            const math::Vec2 origin{area.x, area.y};
+            for (const auto &chunk : chunks) {
+                if (chunk) {
+                    sprite_renderer.draw(*chunk, area.scale, origin);
+                }
+            }
+            sprite_renderer.draw(player_geometries[animation.frameIndex()], area.scale, origin,
+                                 {position.x, -position.y});
+        });
+#else
         const bool rendered = surface.render(
             [&](rhi::CommandList &commands, rhi::TextureHandle target, std::uint32_t width, std::uint32_t height) {
                 commands.beginRenderPass({.color_target = target,
@@ -393,14 +468,19 @@ void run(Level level, const Options &options, const SampleContent &assets) {
                         "Cannot draw player");
                 commands.endRenderPass();
             });
+#endif
         if (rendered) {
             ++presented;
         } else {
             std::this_thread::sleep_for(std::chrono::milliseconds(16));
         }
     }
+#if defined(STAR_PORTABLE_SAMPLES)
+    std::cout << "Presented " << presented << " platformer frames on " << surface.name() << std::endl;
+#else
     require(surface.device().waitIdle(), "Cannot finish platformer graphics work");
     std::cout << "Presented " << presented << " platformer frames on " << surface.device().getDeviceName() << '\n';
+#endif
 }
 
 } // namespace
