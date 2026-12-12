@@ -7,7 +7,7 @@ endif()
 add_custom_target(StarPublicHeadersCheck)
 
 foreach(module IN ITEMS Core Reflection Serialization Scene RHI Jobs Platform Input Audio Physics Asset Animation AssetPipeline Renderer EditorCore UI)
-    if((module STREQUAL "AssetPipeline" OR module STREQUAL "Physics" OR module STREQUAL "UI") AND NOT TARGET Star${module})
+    if(NOT TARGET Star${module})
         continue()
     endif()
     get_target_property(module_output Star${module} OUTPUT_NAME)
@@ -116,6 +116,13 @@ if(TARGET StarTool)
         "-Dtool=$<TARGET_FILE:StarTool>" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/cook-cli"
         "-Dplatform=${star_cook_test_platform}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cook_project_cli.cmake")
+    if(TARGET StarGameCrashTest)
+        add_test(NAME windows-game-crash-dump COMMAND "${CMAKE_COMMAND}"
+            "-Dtool=$<TARGET_FILE:StarTool>" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/cook-cli"
+            "-Dplatform=windows" "-Dcrash_launcher=$<TARGET_FILE:StarGameCrashTest>"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cook_project_cli.cmake")
+        set_tests_properties(windows-game-crash-dump PROPERTIES TIMEOUT 30)
+    endif()
 endif()
 if(TARGET StarM8Showcase)
     add_test(NAME m8-showcase-verify COMMAND StarM8Showcase --verify)

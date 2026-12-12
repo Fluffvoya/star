@@ -9,7 +9,7 @@
 | 02 后续 | [Cook 命令与首批资产转换](03-cook-assets.md) | Windows x64 MinGW 验证，仍有资产类型待接入 |
 | 03 | [Pak 写入、分块压缩、运行时读取与补丁挂载](04-pak-archive.md) | Windows x64 MinGW 验证 |
 | 04 | [材质变体清单与 Vulkan 前向 PSO 预热](05-forward-variants.md) | Windows 和 [Linux Vulkan](06-linux-acceptance.md) 通过；D3D12、Metal 预热待接入 |
-| 05 | [Shipping 场景启动与用户目录](07-shipping-startup.md) | Windows Shipping 启动通过，崩溃转储待实测 |
+| 05 | [Shipping 场景启动与用户目录](07-shipping-startup.md) | Windows Shipping 启动和[本地崩溃转储](10-windows-crash-dump.md)通过 |
 | 06 | [Windows ZIP 包体与依赖收集](08-windows-package.md) | Windows 本机解压启动通过，签名待实测，Linux 与 macOS 包体待实现 |
 | 07 | [Windows Shipping 示例发布验证](09-windows-shipping-samples.md) | 两个独立目录的示例通过玩法和 Vulkan 启动检查，干净机器与 Pak 接入待验收 |
 
