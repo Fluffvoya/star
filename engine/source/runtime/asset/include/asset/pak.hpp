@@ -8,6 +8,7 @@
 #include <expected>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -47,15 +48,25 @@ struct PakAssetInfo {
     std::vector<Guid> dependencies;
 };
 
+struct PakGameVersion {
+    std::uint16_t major;
+    std::uint16_t minor;
+    std::uint16_t patch;
+    friend bool operator==(const PakGameVersion &, const PakGameVersion &) = default;
+};
+
+[[nodiscard]] STAR_ASSET_API std::optional<PakGameVersion> parsePakGameVersion(std::string_view text) noexcept;
+
 // Sorts assets and dependencies by GUID. Each block is at most 256 KiB uncompressed.
 [[nodiscard]] STAR_ASSET_API std::expected<std::vector<std::byte>, PakError>
-writePak(std::span<const PakInputAsset> assets);
+writePak(std::span<const PakInputAsset> assets, std::optional<PakGameVersion> game_version = std::nullopt);
 
 // The file and its mapped contents must remain stable while any PakArchive copy is alive.
 class STAR_ASSET_API PakArchive final {
   public:
     [[nodiscard]] static std::expected<PakArchive, PakError> open(const std::filesystem::path &path);
 
+    [[nodiscard]] std::optional<PakGameVersion> getGameVersion() const noexcept;
     [[nodiscard]] const PakAssetInfo *find(Guid guid) const noexcept;
     [[nodiscard]] std::expected<std::vector<std::byte>, PakError> read(Guid guid) const;
     [[nodiscard]] std::expected<std::vector<std::byte>, PakError> read(Guid guid, std::uint64_t offset,

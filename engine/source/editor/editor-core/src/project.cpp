@@ -1,5 +1,6 @@
 #include "editor/project.hpp"
 
+#include "asset/pak.hpp"
 #include "editor/file_io.hpp"
 
 #include <algorithm>
@@ -22,6 +23,9 @@ std::expected<void, EditorError> validateSettings(const std::filesystem::path &p
     if (settings.name.empty()) {
         return std::unexpected(invalidProject(path, "Name is required"));
     }
+    if (!parsePakGameVersion(settings.game_version)) {
+        return std::unexpected(invalidProject(path, "GameVersion must be major.minor.patch with components 0-65535"));
+    }
     if (!settings.startup_scene.empty() && settings.startup_scene.extension() != ".scene") {
         return std::unexpected(invalidProject(path, "StartupScene must name a .scene file"));
     }
@@ -41,6 +45,7 @@ const reflect::TypeInfo &projectSettingsType() {
     static const std::array properties{
         makeProperty<ProjectSettings, std::string, &ProjectSettings::name>("Name"),
         makeProperty<ProjectSettings, std::string, &ProjectSettings::engine_version>("EngineVersion"),
+        makeProperty<ProjectSettings, std::string, &ProjectSettings::game_version>("GameVersion"),
         makeProperty<ProjectSettings, std::vector<std::filesystem::path>, &ProjectSettings::modules>("Modules"),
         makeProperty<ProjectSettings, std::filesystem::path, &ProjectSettings::startup_scene>("StartupScene"),
         makeProperty<ProjectSettings, std::filesystem::path, &ProjectSettings::build_directory>("BuildDirectory"),

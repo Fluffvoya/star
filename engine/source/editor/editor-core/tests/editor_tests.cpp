@@ -253,6 +253,7 @@ STAR_TEST(projectSettingsRoundTripWithoutDroppingUnknownData) {
 Version: 1
 Name: Example
 EngineVersion: "0.1.0"
+GameVersion: "2.5.3"
 Modules: ["Build/Game.so"]
 StartupScene: "Content/Start.scene"
 AlwaysCook: ["00000000000000000000000000000002"]
@@ -322,6 +323,7 @@ STAR_TEST(projectCookPlansContentRootsAndRejectsMissingReferences) {
         << extra.toString() << "\"]\n";
     const auto project = EditorProject::open(path);
     STAR_CHECK(project);
+    STAR_CHECK((*project)->getSettings().game_version == "2.5.3");
     const CookDependencyScanner scanner = [](Guid, const AssetLocation &, const AssetMeta &) {
         return std::vector<CookReference>{};
     };

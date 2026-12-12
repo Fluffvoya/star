@@ -57,7 +57,7 @@ std::optional<Options> parseOptions(std::span<char *> args) {
     return options;
 }
 
-std::expected<void, std::string> writeCookedProject(const CookedProject &cooked, std::string_view game,
+std::expected<void, std::string> writeCookedProject(const CookedProject &cooked, const ProjectSettings &settings,
                                                     const std::filesystem::path &output) {
     std::error_code error;
     std::filesystem::create_directories(output.parent_path(), error);
@@ -112,6 +112,7 @@ std::expected<void, std::string> writeCookedProject(const CookedProject &cooked,
     }
     const auto yaml =
         serialization::writeYamlValue({ArchiveValue::Mapping{{"Version", {PlainScalar{"1"}}},
+                                                             {"GameVersion", {settings.game_version}},
                                                              {"Assets", {std::move(registry)}},
                                                              {"UncompressedBytesByType", {std::move(size_report)}},
                                                              {"Unreferenced", {std::move(unreferenced)}}}});
@@ -127,13 +128,13 @@ std::expected<void, std::string> writeCookedProject(const CookedProject &cooked,
     }
     pak_assets.push_back({shader_variant_manifest_guid, "ShaderVariants", *variants, {}});
     const std::array roots{cooked.plan.startup_scene};
-    const auto manifest = serialization::writeBinary(
-        {"star::GameManifest", 1, {{"Name", {std::string(game)}}, {"StartupScene", {roots[0].toString()}}}});
+    const auto manifest = serialization::writeBinary({"star::GameManifest", 1,
+        {{"Name", {settings.name}}, {"StartupScene", {roots[0].toString()}}, {"GameVersion", {settings.game_version}}}});
     if (!manifest) {
         return std::unexpected("Cannot serialize the game manifest");
     }
     pak_assets.push_back({game_manifest_guid, "GameManifest", *manifest, roots});
-    const auto pak = writePak(pak_assets);
+    const auto pak = writePak(pak_assets, parsePakGameVersion(settings.game_version));
     if (!pak) {
         return std::unexpected("Cannot build Game.pak, error " + std::to_string(static_cast<unsigned>(pak.error())));
     }
@@ -245,7 +246,7 @@ int packageGame(std::span<char *> args) try {
     constexpr std::array passthrough{"runtime-dirs"sv,       "license-files"sv,     "objdump"sv,
                                      "agility-core"sv,       "vc-redist"sv,         "signtool"sv,
                                      "signing-thumbprint"sv, "timestamp-url"sv,     "signing-identity"sv,
-                                     "notary-profile"sv,     "bundle-identifier"sv, "game-version"sv};
+                                     "notary-profile"sv,     "bundle-identifier"sv};
     std::map<std::string_view, std::string_view> options;
     if (args.size() % 2 != 0) {
         throw std::runtime_error("Each package option needs a value");
@@ -292,6 +293,18 @@ int packageGame(std::span<char *> args) try {
         !configuration.contains("CMAKE_CONFIGURATION_TYPES:STRING=")) {
         throw std::runtime_error("The configured build does not provide Shipping");
     }
+    constexpr std::string_view cache_source = "CMAKE_HOME_DIRECTORY:INTERNAL=";
+    const auto source_index = configuration.find(cache_source);
+    if (source_index == std::string::npos) {
+        throw std::runtime_error("Cannot locate the source directory of the Shipping build");
+    }
+    const auto source = source_index + cache_source.size();
+    const auto &settings = (*project)->getSettings();
+    if (!runProcess(std::array<std::string, 6>{"cmake", "-S",
+            configuration.substr(source, configuration.find('\n', source) - source), "-B", utf8Path(build),
+            "-DSTAR_GAME_VERSION=" + settings.game_version})) {
+        throw std::runtime_error("Cannot configure the Shipping game version");
+    }
     if (!runProcess(std::array<std::string, 7>{"cmake", "--build", utf8Path(build), "--config", "Shipping", "--target",
                                                "StarGame"})) {
         throw std::runtime_error("Shipping launcher build failed");
@@ -305,9 +318,9 @@ int packageGame(std::span<char *> args) try {
     if (!cooked) {
         throw std::runtime_error("Cook failed for " + cooked.error().source.string() + " " + cooked.error().field);
     }
-    const auto &display_name = (*project)->getSettings().name;
+    const auto &display_name = settings.name;
     const auto cooked_dir = (*project)->getRoot() / "Build" / platform / "Cooked";
-    if (const auto published = writeCookedProject(*cooked, display_name, cooked_dir); !published) {
+    if (const auto published = writeCookedProject(*cooked, settings, cooked_dir); !published) {
         throw std::runtime_error(published.error());
     }
     std::string game;
@@ -330,7 +343,8 @@ int packageGame(std::span<char *> args) try {
                                          utf8Path(std::filesystem::absolute(cooked_dir / "asset-registry.yaml")),
                                      "-Dstar_license=" + utf8Path(scripts / "LICENSE"),
                                      "-Dgame_name=" + game,
-                                     "-Doutput_dir=" + std::string(options["output"])};
+                                     "-Doutput_dir=" + std::string(options["output"]),
+                                     "-Dgame_version=" + settings.game_version};
     command.insert(command.end(), extra.begin(), extra.end());
     command.insert(command.end(), {"-P", utf8Path(scripts / script_name)});
     return runProcess(command) ? 0 : 1;
@@ -381,7 +395,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     const auto output = (*project)->getRoot() / "Build" / options->platform / "Cooked";
-    if (const auto published = writeCookedProject(*cooked, (*project)->getSettings().name, output); !published) {
+    if (const auto published = writeCookedProject(*cooked, (*project)->getSettings(), output); !published) {
         std::cerr << published.error() << '\n';
         return 1;
     }

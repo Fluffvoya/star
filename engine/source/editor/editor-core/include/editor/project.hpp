@@ -13,6 +13,7 @@ struct ProjectSettings {
     std::filesystem::path build_directory;
     std::string build_configuration;
     std::vector<Guid> always_cook;
+    std::string game_version = "0.1.0";
 };
 
 [[nodiscard]] STAR_EDITORCORE_API const reflect::TypeInfo &projectSettingsType();
