@@ -30,6 +30,9 @@ class STAR_SCENE_API World final {
     [[nodiscard]] std::expected<void, SceneError> tick(float delta) noexcept;
     [[nodiscard]] std::expected<reflect::ModuleId, GameModuleError>
     loadGameModule(const std::filesystem::path &path) noexcept;
+    // The descriptor and its callbacks must remain valid until the module is unloaded.
+    [[nodiscard]] std::expected<reflect::ModuleId, GameModuleError>
+    registerStaticGameModule(const GameModuleDescriptor &descriptor) noexcept;
     [[nodiscard]] std::expected<void, GameModuleError> unloadGameModule(reflect::ModuleId owner) noexcept;
     [[nodiscard]] std::expected<void, SceneError> configureFixedStep(float step, std::uint32_t max_steps) noexcept;
 
@@ -50,6 +53,8 @@ class STAR_SCENE_API World final {
     friend class Scene;
     friend struct SceneArchiveAccess;
     struct LoadedGameModule;
+    [[nodiscard]] std::expected<reflect::ModuleId, GameModuleError>
+    registerGameModule(std::unique_ptr<LoadedGameModule> module) noexcept;
     struct AudioState;
 
     struct RegisteredObject {

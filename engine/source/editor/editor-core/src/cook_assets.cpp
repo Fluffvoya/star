@@ -27,6 +27,11 @@ struct ConvertedAsset {
     std::vector<MaterialVariantKey> shader_variants{};
 };
 
+struct CookSceneOwner {
+    Scene &scene;
+    ~CookSceneOwner() { scene.getWorld().unloadScene(scene); }
+};
+
 auto invalidAsset(std::string type, std::string field, Guid object = {}) {
     return std::unexpected(
         CookPlanError{CookPlanErrorCode::InvalidRuntimeData, {}, {}, object, std::move(type), std::move(field), {}});
@@ -94,9 +99,8 @@ Guid readGuidField(const ArchiveValue::Mapping &object, std::string_view name) {
     return {};
 }
 
-std::expected<ConvertedAsset, CookPlanError> convertScene(std::string_view source) {
-    World world;
-    auto loaded = loadSceneYaml(world, source, LoadPolicy::Strict);
+std::expected<ConvertedAsset, CookPlanError> convertScene(World &world, std::string_view source) {
+    auto loaded = loadSceneYaml(world, source, LoadPolicy::Strict, {}, SceneSnapshotRestore::Cook);
     if (!loaded) {
         const std::string &path = loaded.error().path;
         Guid object;
@@ -108,6 +112,7 @@ std::expected<ConvertedAsset, CookPlanError> convertScene(std::string_view sourc
         }
         return invalidAsset("Scene", path, object);
     }
+    const CookSceneOwner owner{*loaded->scene};
 
     std::vector<CookReference> references;
     const auto yaml = readYamlValue(source);
@@ -236,7 +241,7 @@ std::expected<CachedModel, ModelImportError> cookModel(std::span<const std::byte
         fingerprints);
 }
 
-std::expected<ConvertedAsset, CookPlanError> convertAsset(const std::filesystem::path &content,
+std::expected<ConvertedAsset, CookPlanError> convertAsset(World &world, const std::filesystem::path &content,
                                                           const AssetLocation &location, const AssetMeta &meta,
                                                           std::string_view platform, const DerivedDataCache &cache) {
     const auto mapped = MappedFile::open(content / location.source);
@@ -278,15 +283,16 @@ std::expected<ConvertedAsset, CookPlanError> convertAsset(const std::filesystem:
         return invalidAsset(meta.importer, "/SubAssets");
     }
     if (location.source.extension() == ".scene") {
-        return convertScene(source);
+        return convertScene(world, source);
     }
     if (location.source.extension() == ".prefab") {
-        World world;
         const auto scene = world.createScene();
         if (!scene) {
             return invalidAsset("Prefab", "/GameObjects");
         }
-        const auto instance = instantiatePrefabYaml(**scene, source, meta.guid, {}, LoadPolicy::Strict, true);
+        const CookSceneOwner owner{**scene};
+        const auto instance = instantiatePrefabYaml(**scene, source, meta.guid, {}, LoadPolicy::Strict, true,
+                                                    SceneSnapshotRestore::Cook);
         if (!instance) {
             return invalidAsset("Prefab", instance.error().path);
         }
@@ -350,12 +356,20 @@ std::expected<CookedProject, asset_pipeline::CookPlanError> cookProjectAssets(co
     const auto content = project.getRoot() / "Content";
     const std::string cache_scope = std::string(platforms[index]) + "-cook-1";
     const DerivedDataCache cache(project.getRoot() / "Intermediate" / "DDC" / cache_scope);
+    World world;
+    for (const auto &module : project.getSettings().modules) {
+        if (const auto loaded = world.loadGameModule(project.resolve(module)); !loaded) {
+            return std::unexpected(CookPlanError{CookPlanErrorCode::InvalidRuntimeData, project.getPath(), {}, {},
+                "GameModule", "/Modules/" + module.generic_string() + " (error " +
+                    std::to_string(static_cast<unsigned>(loaded.error())) + ")", {}});
+        }
+    }
     CookedProject cooked;
     std::map<Guid, std::vector<CookReference>> checked_references;
     auto plan = planProjectCook(project,
                                 [&](Guid guid, const AssetLocation &location,
                                     const AssetMeta &meta) -> std::expected<std::vector<CookReference>, CookPlanError> {
-                                    auto converted = convertAsset(content, location, meta, cache_scope, cache);
+                                    auto converted = convertAsset(world, content, location, meta, cache_scope, cache);
                                     if (!converted) {
                                         return std::unexpected(std::move(converted.error()));
                                     }

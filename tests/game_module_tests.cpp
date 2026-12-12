@@ -25,7 +25,7 @@ STAR_TEST(worldLoadsIndependentGameModuleAndReleasesItsCodeBeforeReload) {
     const auto retained = (*before)->createObject("Engine-owned");
     STAR_CHECK(retained && (*before)->queueAddComponent(*retained, score_id));
 
-    const auto loaded = loadSceneYaml(world, R"yaml(
+    constexpr auto source = R"yaml(
 StarFile: Scene
 Version: 1
 GameObjects:
@@ -34,8 +34,14 @@ GameObjects:
     Type: "game_fixture::Actor"
     Components:
       - {Type: "game_fixture::Score", value: 5}
-)yaml",
-                                      serialization::LoadPolicy::Strict);
+)yaml";
+    const auto authored = loadSceneYaml(world, source, serialization::LoadPolicy::Strict, {}, SceneSnapshotRestore::Cook);
+    const auto authored_guid = Guid::parse("00000000000000000000000000000001");
+    STAR_CHECK(authored && authored_guid);
+    const auto *authored_actor = authored->scene->findObject(*authored_guid);
+    STAR_CHECK(authored_actor && authored_actor->tryGetComponent<Score>()->value == 5);
+    STAR_CHECK(world.unloadScene(*authored->scene));
+    const auto loaded = loadSceneYaml(world, source, serialization::LoadPolicy::Strict);
     STAR_CHECK(loaded);
     const auto guid = Guid::parse("00000000000000000000000000000001");
     STAR_CHECK(guid);

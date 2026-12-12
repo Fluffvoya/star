@@ -1227,6 +1227,23 @@ STAR_TEST(strictSceneArchiveValidatesRootFieldsInYamlAndBinary) {
     STAR_CHECK(loadSceneBinary(world, *bytes));
 }
 
+STAR_TEST(staticGameModulesUseTheSharedDescriptorValidationAndLifecycle) {
+    using namespace star;
+    World world;
+    const GameModuleDescriptor module{game_module_abi_version, reflect::ModuleId{121}, "Static fixture", {}, {}};
+    auto incompatible = module;
+    incompatible.abi_version += 1;
+    const auto rejected = world.registerStaticGameModule(incompatible);
+    STAR_CHECK(!rejected && rejected.error() == GameModuleError::IncompatibleAbi);
+    const auto registered = world.registerStaticGameModule(module);
+    STAR_CHECK(registered && *registered == module.id);
+    const auto duplicate = world.registerStaticGameModule(module);
+    STAR_CHECK(!duplicate && duplicate.error() == GameModuleError::AlreadyLoaded);
+    STAR_CHECK(world.unloadGameModule(module.id));
+    STAR_CHECK(world.registerStaticGameModule(module));
+    STAR_CHECK(world.unloadGameModule(module.id));
+}
+
 STAR_TEST(sceneYamlRejectsMalformedReferencesWithoutChangingExistingScenes) {
     using namespace star;
     World world;

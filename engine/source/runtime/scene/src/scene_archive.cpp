@@ -339,7 +339,9 @@ std::expected<LoadedScene, ArchiveError> restoreScene(World &world, SceneDocumen
     }
     rollback.completed = true;
     // Audio clips referenced by the restored scene are resolved before the first tick.
-    world.preloadAudioClips();
+    if (mode != SceneSnapshotRestore::Cook) {
+        world.preloadAudioClips();
+    }
     return result;
 }
 
@@ -358,13 +360,14 @@ std::expected<std::string, ArchiveError> saveSceneYaml(const Scene &scene) {
 }
 
 std::expected<LoadedScene, ArchiveError> loadSceneYaml(World &world, std::string_view source, LoadPolicy policy,
-                                                       std::span<const reflect::TypeInfo *const> component_types) {
+                                                       std::span<const reflect::TypeInfo *const> component_types,
+                                                       SceneSnapshotRestore mode) {
     try {
         auto document = readDocument(source, "Scene");
         if (!document) {
             return std::unexpected(std::move(document.error()));
         }
-        return restoreScene(world, std::move(*document), policy, component_types);
+        return restoreScene(world, std::move(*document), policy, component_types, mode);
     } catch (...) {
         return failed();
     }
@@ -426,7 +429,8 @@ namespace {
 
 std::expected<PrefabInstance, ArchiveError>
 instantiatePrefab(Scene &scene, std::expected<SceneDocument, ArchiveError> document, Guid prefab_asset,
-                  std::span<const PrefabOverride> overrides, LoadPolicy policy, bool preserve_guids) {
+                  std::span<const PrefabOverride> overrides, LoadPolicy policy, bool preserve_guids,
+                  SceneSnapshotRestore mode) {
     try {
         if (!prefab_asset.isValid() || SceneArchiveAccess::isBusy(scene)) {
             return invalid("/Prefab");
@@ -467,7 +471,7 @@ instantiatePrefab(Scene &scene, std::expected<SceneDocument, ArchiveError> docum
             }
         }
         PrefabInstance result{};
-        if (auto restored = SceneArchiveAccess::restore(scene, document->objects, policy, result.diagnostics);
+        if (auto restored = SceneArchiveAccess::restore(scene, document->objects, policy, result.diagnostics, mode);
             !restored) {
             return std::unexpected(std::move(restored.error()));
         }
@@ -483,8 +487,10 @@ instantiatePrefab(Scene &scene, std::expected<SceneDocument, ArchiveError> docum
 std::expected<PrefabInstance, ArchiveError> instantiatePrefabYaml(Scene &scene, std::string_view source,
                                                                   Guid prefab_asset,
                                                                   std::span<const PrefabOverride> overrides,
-                                                                  LoadPolicy policy, bool preserve_guids) try {
-    return instantiatePrefab(scene, readDocument(source, "Prefab"), prefab_asset, overrides, policy, preserve_guids);
+                                                                  LoadPolicy policy, bool preserve_guids,
+                                                                  SceneSnapshotRestore mode) try {
+    return instantiatePrefab(scene, readDocument(source, "Prefab"), prefab_asset, overrides, policy, preserve_guids,
+                            mode);
 } catch (...) {
     return failed();
 }
@@ -501,7 +507,7 @@ std::expected<PrefabInstance, ArchiveError> instantiatePrefabBinary(Scene &scene
         return invalid("/StarFile");
     }
     return instantiatePrefab(scene, decodeDocument(ArchiveValue{std::move(archive->fields)}, "Prefab"), prefab_asset,
-                            overrides, LoadPolicy::Strict, preserve_guids);
+                            overrides, LoadPolicy::Strict, preserve_guids, SceneSnapshotRestore::Play);
 } catch (...) {
     return failed();
 }
