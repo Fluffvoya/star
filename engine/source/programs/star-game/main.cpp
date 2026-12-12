@@ -26,6 +26,12 @@
 #include <windows.h>
 #include <dbghelp.h>
 // clang-format on
+#else
+#include <execinfo.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/utsname.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -50,6 +56,76 @@ LONG WINAPI writeCrashDump(EXCEPTION_POINTERS *exception) {
         }
     }
     return EXCEPTION_CONTINUE_SEARCH;
+}
+#else
+struct CrashContext {
+    std::string path;
+    std::string log_path;
+    std::string system;
+};
+CrashContext crash;
+
+void writeCrashReport(int number) {
+    const int file = open(crash.path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (file >= 0) {
+        const auto append = [file](const char *text, std::size_t length) {
+            while (length > 0) {
+                const auto count = write(file, text, length);
+                if (count <= 0) {
+                    break;
+                }
+                text += count;
+                length -= static_cast<std::size_t>(count);
+            }
+        };
+        append(crash.system.data(), crash.system.size());
+        const char digits[] = {static_cast<char>('0' + number / 10), static_cast<char>('0' + number % 10)};
+        append(digits, sizeof(digits));
+        constexpr char tail[] = "\nLog tail\n";
+        append(tail, sizeof(tail) - 1);
+        const int source = open(crash.log_path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+        if (source >= 0) {
+            char buffer[4096];
+            const auto end = lseek(source, 0, SEEK_END);
+            if (end > 0) {
+                const auto count = pread(source, buffer, sizeof(buffer), end > 4096 ? end - 4096 : 0);
+                if (count > 0) {
+                    append(buffer, static_cast<std::size_t>(count));
+                }
+            }
+            close(source);
+        }
+        // Persist the diagnostic before attempting best-effort unwinding.
+        constexpr char stack[] = "\nStack\n";
+        append(stack, sizeof(stack) - 1);
+        void *frames[64];
+        const int count = backtrace(frames, 64);
+        if (count > 0) {
+            backtrace_symbols_fd(frames, count, file);
+        }
+        close(file);
+    }
+    // SA_RESETHAND restored the default disposition. Preserve the terminating signal.
+    raise(number);
+}
+
+void installCrashReport(const fs::path &logs) {
+    struct utsname info{};
+    crash.path = (logs / ("crash-" + Guid::generate().toString() + ".txt")).string();
+    crash.log_path = (logs / "game.log").string();
+    crash.system = uname(&info) == 0 ? std::format("{} {} {}\nSignal ", info.sysname, info.release, info.machine)
+                                     : "Unknown system\nSignal ";
+    void *frame[1];
+    static_cast<void>(backtrace(frame, 1));
+    struct sigaction action{};
+    action.sa_handler = writeCrashReport;
+    action.sa_flags = SA_RESETHAND;
+    sigemptyset(&action.sa_mask);
+    for (int number : {SIGABRT, SIGBUS, SIGFPE, SIGILL, SIGSEGV}) {
+        if (sigaction(number, &action, nullptr) != 0) {
+            throw std::runtime_error("Cannot install the crash report handler");
+        }
+    }
 }
 #endif
 
@@ -189,13 +265,23 @@ int runGame(bool verify, [[maybe_unused]] bool console) {
         throw std::runtime_error("Invalid startup scene in game manifest");
     }
     const auto user = userDirectory(name);
-    fs::create_directories(user / "Logs");
-    if (!log::setFileSink(user / "Logs" / "game.log")) {
+#if defined(__APPLE__)
+    const auto logs = user.parent_path().parent_path() / "Logs" / user.filename();
+#elif defined(_WIN32)
+    const auto logs = user / "Logs";
+#else
+    const auto logs = user / "logs";
+#endif
+    fs::create_directories(user);
+    fs::create_directories(logs);
+    if (!log::setFileSink(logs / "game.log")) {
         throw std::runtime_error("Cannot open the user log");
     }
 #if defined(_WIN32)
-    dump_path = user / "Logs" / ("crash-" + Guid::generate().toString() + ".dmp");
+    dump_path = logs / ("crash-" + Guid::generate().toString() + ".dmp");
     SetUnhandledExceptionFilter(writeCrashDump);
+#else
+    installCrashReport(logs);
 #endif
     PlayerSettings player;
     const auto preferences = user / "player.yaml";
@@ -232,8 +318,13 @@ int runGame(bool verify, [[maybe_unused]] bool console) {
     }
     log::info(game_log, "Started {}", name);
 #if defined(STAR_TEST_CRASH_DUMP)
+#if defined(_WIN32)
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     RaiseException(0xe0425354, EXCEPTION_NONCONTINUABLE, 0, nullptr);
+#else
+    log::flush();
+    std::abort();
+#endif
 #endif
     if (verify) {
         if (!world.tick(1.0F / 60.0F)) {

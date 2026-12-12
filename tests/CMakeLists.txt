@@ -116,7 +116,7 @@ if(TARGET StarTool)
         "-Dtool=$<TARGET_FILE:StarTool>" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/cook-cli"
         "-Dplatform=${star_cook_test_platform}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cook_project_cli.cmake")
-    if(TARGET StarGameCrashTest)
+    if(TARGET StarGameCrashTest AND WIN32)
         add_test(NAME windows-game-settings COMMAND "${CMAKE_COMMAND}"
             "-Dtool=$<TARGET_FILE:StarTool>" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/cook-cli"
             "-Dplatform=windows" "-Dlauncher=$<TARGET_FILE:StarGame>" "-Dtest_console=${STAR_GAME_CONSOLE}"
@@ -126,6 +126,12 @@ if(TARGET StarTool)
             "-Dplatform=windows" "-Dcrash_launcher=$<TARGET_FILE:StarGameCrashTest>"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cook_project_cli.cmake")
         set_tests_properties(windows-game-crash-dump PROPERTIES TIMEOUT 30)
+    elseif(TARGET StarGameCrashTest AND UNIX)
+        add_test(NAME unix-game-crash-report COMMAND "${CMAKE_COMMAND}"
+            "-Dtool=$<TARGET_FILE:StarTool>" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/cook-cli"
+            "-Dplatform=${star_cook_test_platform}" "-Dcrash_launcher=$<TARGET_FILE:StarGameCrashTest>"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cook_project_cli.cmake")
+        set_tests_properties(unix-game-crash-report PROPERTIES TIMEOUT 30)
     endif()
 endif()
 if(TARGET StarM8Showcase)
