@@ -44,4 +44,8 @@ loadSceneBinary(World &world, std::span<const std::byte> source,
     Scene &scene, std::string_view source, Guid prefab_asset, std::span<const PrefabOverride> overrides = {},
     serialization::LoadPolicy policy = serialization::LoadPolicy::Preserve, bool preserve_guids = false);
 
+[[nodiscard]] STAR_SCENE_API std::expected<PrefabInstance, serialization::ArchiveError>
+instantiatePrefabBinary(Scene &scene, std::span<const std::byte> source, Guid prefab_asset,
+                        std::span<const PrefabOverride> overrides = {}, bool preserve_guids = false);
+
 } // namespace star

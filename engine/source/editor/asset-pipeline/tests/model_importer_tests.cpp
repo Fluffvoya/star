@@ -213,6 +213,9 @@ STAR_TEST(model_importer_keeps_color_and_metallic_roughness_images_in_distinct_c
         bytes.resize(60);
         return bytes;
     };
+    const auto resources = readGltfExternalResources(asBytes(source), resolver);
+    STAR_CHECK(resources && resources->size() == 1 && resources->at("mesh.bin").size() == 60);
+    STAR_CHECK(!readGltfExternalResources(asBytes(source), {}));
     const auto geometry = importGltfStaticModel(asBytes(source), resolver);
     STAR_CHECK(geometry.has_value());
     STAR_CHECK(geometry->textures.empty());

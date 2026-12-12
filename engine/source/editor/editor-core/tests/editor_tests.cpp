@@ -367,6 +367,26 @@ STAR_TEST(projectCookPlansContentRootsAndRejectsMissingReferences) {
     STAR_CHECK(texture && texture->mips.size() == 1);
     const auto repeated = cookProjectAssets(**project, CookPlatform::Windows);
     STAR_CHECK(repeated && repeated->assets.at(extra).bytes == cooked->assets.at(extra).bytes);
+
+    const Guid prefab = Guid::generate();
+    const Guid prefab_root = Guid::generate();
+    write_asset("sprite.prefab", prefab, "Prefab",
+                "StarFile: Prefab\nVersion: 1\nGameObjects:\n  - Guid: \"" + prefab_root.toString() +
+                    "\"\n    Name: Prefab sprite\n");
+    write_asset("start.scene", scene, "Scene",
+                scene_text + "    PrefabInstance:\n      Prefab: \"" + prefab.toString() +
+                    "\"\n      RootGuidInPrefab: \"" + prefab_root.toString() + "\"\n      Overrides: []\n");
+    const auto with_prefab = cookProjectAssets(**project, CookPlatform::Windows);
+    STAR_CHECK(with_prefab && with_prefab->assets.at(prefab).type == "Prefab");
+    const auto target = world.createScene();
+    STAR_CHECK(target);
+    const auto instance = instantiatePrefabBinary(**target, with_prefab->assets.at(prefab).bytes, prefab);
+    STAR_CHECK(instance);
+    const auto wrong_target = scene_text + "    PrefabInstance:\n      Prefab: \"" + extra.toString() +
+                              "\"\n      RootGuidInPrefab: \"" + prefab_root.toString() + "\"\n      Overrides: []\n";
+    write_asset("start.scene", scene, "Scene", wrong_target);
+    const auto mismatch = cookProjectAssets(**project, CookPlatform::Windows);
+    STAR_CHECK(!mismatch && mismatch.error().target == extra && mismatch.error().object == object);
 }
 #endif
 
