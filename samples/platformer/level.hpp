@@ -4,6 +4,7 @@
 #include "renderer/tile_map.hpp"
 
 #include <filesystem>
+#include <iosfwd>
 #include <string>
 #include <vector>
 
@@ -17,6 +18,7 @@ struct Level {
     math::Vec2 goal;
 
     [[nodiscard]] static Level load(const std::filesystem::path &path);
+    [[nodiscard]] static Level read(std::istream &stream);
     void save(const std::filesystem::path &path) const;
     [[nodiscard]] math::Vec2 size() const;
     [[nodiscard]] renderer::TileMap makeTileMap(std::uint32_t atlas) const;

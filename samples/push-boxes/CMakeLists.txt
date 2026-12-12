@@ -14,10 +14,13 @@ add_custom_target(StarPushBoxesShaders DEPENDS "${vertex}" "${fragment}")
 
 add_executable(StarPushBoxes main.cpp box_painter.cpp box_painter.hpp)
 add_dependencies(StarPushBoxes StarPushBoxesShaders)
-target_link_libraries(StarPushBoxes PRIVATE Star::Audio Star::Physics Star::Input Star::RHI Star::Platform glm::glm SDL3::SDL3)
+target_link_libraries(StarPushBoxes PRIVATE Star::Asset Star::Audio Star::Physics Star::Input Star::RHI Star::Platform glm::glm SDL3::SDL3)
 set(assets "${vertex}" "${fragment}")
 set(input_asset "${CMAKE_CURRENT_SOURCE_DIR}/../gameplay-input.yaml")
 set_target_properties(StarPushBoxes PROPERTIES OUTPUT_NAME star-push-boxes LINK_DEPENDS "${assets};${input_asset}")
+include("${PROJECT_SOURCE_DIR}/cmake/StarSamplePak.cmake")
+star_sample_pak(StarPushBoxes push-boxes-vertex.spv "${vertex}" push-boxes-fragment.spv "${fragment}"
+    push-boxes-input.yaml "${input_asset}")
 foreach(asset IN LISTS assets)
     add_custom_command(TARGET StarPushBoxes POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${asset}" "$<TARGET_FILE_DIR:StarPushBoxes>"
