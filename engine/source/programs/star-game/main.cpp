@@ -82,14 +82,32 @@ int runGame(bool verify) {
     }
     const fs::path directory(std::u8string(reinterpret_cast<const char8_t *>(base)));
 #if defined(__APPLE__)
-    auto archive = PakArchive::open(directory / "Game.pak");
+    const auto content = directory;
 #else
-    auto archive = PakArchive::open(directory / "Content" / "Game.pak");
+    const auto content = directory / "Content";
 #endif
-    if (!archive) {
-        throw std::runtime_error("Cannot open Game.pak");
+    AssetManager assets;
+    PakMounts mounts;
+    const auto mount = [&](const fs::path &path) {
+        auto archive = PakArchive::open(path);
+        if (!archive || !mounts.mount(*archive) || !assets.mountPak(std::move(*archive))) {
+            throw std::runtime_error("Cannot open or mount " + path.string());
+        }
+    };
+    mount(content / "Game.pak");
+    if (const auto patches = content / "Patches"; fs::exists(patches)) {
+        std::vector<fs::path> paths;
+        for (const auto &file : fs::directory_iterator(patches)) {
+            if (file.is_regular_file() && file.path().extension() == ".pak") {
+                paths.push_back(file.path());
+            }
+        }
+        std::ranges::sort(paths);
+        for (const auto &path : paths) {
+            mount(path);
+        }
     }
-    const auto manifest_bytes = archive->read(game_manifest_guid);
+    const auto manifest_bytes = mounts.read(game_manifest_guid);
     if (!manifest_bytes) {
         throw std::runtime_error("Game.pak has no game manifest");
     }
@@ -100,7 +118,7 @@ int runGame(bool verify) {
     const auto &name = std::get<std::string>(manifest->fields.at("Name").value);
     const auto &guid = std::get<std::string>(manifest->fields.at("StartupScene").value);
     const auto startup = Guid::parse(guid);
-    const auto *scene = startup ? archive->find(*startup) : nullptr;
+    const auto *scene = startup ? mounts.find(*startup) : nullptr;
     if (name.empty() || !scene || scene->type != "Scene") {
         throw std::runtime_error("Invalid startup scene in game manifest");
     }
@@ -122,10 +140,6 @@ int runGame(bool verify) {
         throw std::runtime_error("Cannot apply user settings");
     }
 
-    AssetManager assets;
-    if (!assets.mountPak(std::move(*archive))) {
-        throw std::runtime_error("Cannot mount Game.pak");
-    }
     World world;
     world.setAssetManager(&assets);
     const auto bytes = assets.load(*startup);

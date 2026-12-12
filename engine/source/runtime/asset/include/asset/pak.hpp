@@ -28,6 +28,7 @@ enum class PakError : std::uint8_t {
     CompressionFailed,
     IntegrityMismatch,
     AllocationFailed,
+    PatchRemovesAssets,
 };
 
 struct PakInputAsset {
@@ -59,6 +60,8 @@ class STAR_ASSET_API PakArchive final {
     [[nodiscard]] std::expected<std::vector<std::byte>, PakError> read(Guid guid) const;
     [[nodiscard]] std::expected<std::vector<std::byte>, PakError> read(Guid guid, std::uint64_t offset,
                                                                        std::size_t count) const;
+    // Creates a partial archive of new and changed assets. Removing assets requires a new base archive.
+    [[nodiscard]] std::expected<std::vector<std::byte>, PakError> buildPatchFrom(const PakArchive &base) const;
 
   private:
     struct Impl;

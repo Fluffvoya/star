@@ -157,9 +157,45 @@ std::expected<void, std::string> writeCookedProject(const CookedProject &cooked,
     return std::unexpected("Cannot publish Cook output: " + error.message());
 }
 
+int patchPak(const std::filesystem::path &base, const std::filesystem::path &updated,
+             const std::filesystem::path &output) {
+    if (std::filesystem::exists(output)) {
+        std::cerr << "Patch output already exists\n";
+        return 1;
+    }
+    const auto before = PakArchive::open(base);
+    const auto after = PakArchive::open(updated);
+    if (!before || !after) {
+        std::cerr << "Cannot open the input Pak archives\n";
+        return 1;
+    }
+    const auto patch = after->buildPatchFrom(*before);
+    if (!patch) {
+        if (patch.error() == PakError::PatchRemovesAssets) {
+            std::cerr << "The updated Pak removes assets. Publish a new base archive.\n";
+        } else {
+            std::cerr << "Cannot build patch, Pak error " << static_cast<unsigned>(patch.error()) << '\n';
+        }
+        return 1;
+    }
+    const std::string_view bytes{reinterpret_cast<const char *>(patch->data()), patch->size()};
+    if (const auto written = writeEditorFile(output, bytes); !written) {
+        std::cerr << written.error().message << '\n';
+        return 1;
+    }
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
+    if (argc >= 2 && std::string_view(argv[1]) == "patch") {
+        if (argc != 5) {
+            std::cerr << "Usage: star patch <base.pak> <updated.pak> <output.pak>\n";
+            return 2;
+        }
+        return patchPak(argv[2], argv[3], argv[4]);
+    }
     const auto options = parseOptions(std::span(argv + 1, static_cast<std::size_t>(argc - 1)));
     const auto target = options ? std::ranges::find(platform_names, options->platform) : platform_names.end();
     if (!options || target == platform_names.end() || options->configuration != "shipping") {
