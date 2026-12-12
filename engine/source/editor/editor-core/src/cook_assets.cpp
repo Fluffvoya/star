@@ -33,9 +33,9 @@ auto invalidAsset(std::string type, std::string field, Guid object = {}) {
 }
 
 void addReference(std::vector<CookReference> &references, Guid target, std::string type, std::string field,
-                  Guid object = {}) {
+                  Guid object = {}, std::string expected = {}) {
     if (target.isValid()) {
-        references.push_back({target, object, std::move(type), std::move(field)});
+        references.push_back({target, object, std::move(type), std::move(field), true, std::move(expected)});
     }
 }
 
@@ -45,9 +45,9 @@ void scanComponent(const Scene &scene, ObjectHandle handle, std::vector<CookRefe
     if (component == nullptr) {
         return;
     }
-    const auto add = [&](Guid target, std::string field) {
+    const auto add = [&](Guid target, std::string field, std::string expected = {}) {
         addReference(references, target, std::string(ComponentTraits<T>::name), std::move(field),
-                     scene.findObject(handle)->getGuid());
+                     scene.findObject(handle)->getGuid(), std::move(expected));
     };
     scan(*component, add);
 }
@@ -55,9 +55,9 @@ void scanComponent(const Scene &scene, ObjectHandle handle, std::vector<CookRefe
 void scanSceneReferences(const Scene &scene, std::vector<CookReference> &references) {
     for (const auto handle : scene.getObjects()) {
         scanComponent<MeshRenderer>(scene, handle, references, [](const auto &value, const auto &add) {
-            add(value.mesh, "/mesh");
+            add(value.mesh, "/mesh", "StaticModel");
             for (std::size_t i = 0; i < value.materials.size(); ++i) {
-                add(value.materials[i], "/materials/" + std::to_string(i));
+                add(value.materials[i], "/materials/" + std::to_string(i), "Material");
             }
         });
         scanComponent<ConvexCollider3D>(scene, handle, references,
@@ -65,7 +65,7 @@ void scanSceneReferences(const Scene &scene, std::vector<CookReference> &referen
         scanComponent<MeshCollider3D>(scene, handle, references,
                                       [](const auto &value, const auto &add) { add(value.model, "/model"); });
         scanComponent<AudioSource>(scene, handle, references,
-                                   [](const auto &value, const auto &add) { add(value.clip, "/clip"); });
+                                   [](const auto &value, const auto &add) { add(value.clip, "/clip", "AudioClip"); });
         scanComponent<SpriteRenderer2D>(scene, handle, references,
                                         [](const auto &value, const auto &add) { add(value.atlas, "/atlas"); });
         scanComponent<TilemapRenderer2D>(scene, handle, references,
@@ -79,6 +79,19 @@ void scanSceneReferences(const Scene &scene, std::vector<CookReference> &referen
             add(value.skeleton, "/skeleton");
         });
     }
+}
+
+Guid readGuidField(const ArchiveValue::Mapping &object, std::string_view name) {
+    const auto attr = object.find(name);
+    if (attr != object.end()) {
+        if (const auto *text = std::get_if<std::string>(&attr->second.value)) {
+            return Guid::parse(*text).value_or(Guid{});
+        }
+        if (const auto *scalar = std::get_if<PlainScalar>(&attr->second.value)) {
+            return Guid::parse(scalar->text).value_or(Guid{});
+        }
+    }
+    return {};
 }
 
 std::expected<ConvertedAsset, CookPlanError> convertScene(std::string_view source) {
@@ -96,7 +109,7 @@ std::expected<ConvertedAsset, CookPlanError> convertScene(std::string_view sourc
         return invalidAsset("Scene", path, object);
     }
 
-    // Instances retain a separate authored prefab identity. Reject them until that edge can be baked.
+    std::vector<CookReference> references;
     const auto yaml = readYamlValue(source);
     if (!yaml) {
         return invalidAsset("Scene", yaml.error().path);
@@ -104,8 +117,16 @@ std::expected<ConvertedAsset, CookPlanError> convertScene(std::string_view sourc
     const auto &root = std::get<ArchiveValue::Mapping>(yaml->value);
     for (const auto &item : std::get<ArchiveValue::Sequence>(root.at("GameObjects").value)) {
         const auto &object = std::get<ArchiveValue::Mapping>(item.value);
-        if (object.contains("PrefabInstance")) {
-            return invalidAsset("Scene", "/GameObjects/PrefabInstance");
+        if (const auto found = object.find("PrefabInstance"); found != object.end()) {
+            const auto *instance = std::get_if<ArchiveValue::Mapping>(&found->second.value);
+            const auto object_guid = readGuidField(object, "Guid");
+            const auto prefab = instance ? readGuidField(*instance, "Prefab") : Guid{};
+            if (!prefab.isValid() || !readGuidField(*instance, "RootGuidInPrefab").isValid() ||
+                !instance->contains("Overrides") || instance->size() != 3 ||
+                !std::holds_alternative<ArchiveValue::Sequence>(instance->at("Overrides").value)) {
+                return invalidAsset("Scene", "/GameObjects/PrefabInstance", object_guid);
+            }
+            addReference(references, prefab, "Scene", "/PrefabInstance/Prefab", object_guid, "Prefab");
         }
     }
 
@@ -113,7 +134,7 @@ std::expected<ConvertedAsset, CookPlanError> convertScene(std::string_view sourc
     if (!binary) {
         return invalidAsset("Scene", binary.error().path);
     }
-    ConvertedAsset converted{{"Scene", std::move(*binary)}, {}};
+    ConvertedAsset converted{{"Scene", std::move(*binary)}, std::move(references)};
     scanSceneReferences(*loaded->scene, converted.references);
     return converted;
 }
@@ -148,11 +169,12 @@ std::expected<ConvertedAsset, CookPlanError> convertMaterial(std::string_view so
         addReference(converted.references, resolved->shader, "Material", "/Shader");
     }
     if (resolved->base_color_texture) {
-        addReference(converted.references, *resolved->base_color_texture, "Material", "/Parameters/BaseColorTexture");
+        addReference(converted.references, *resolved->base_color_texture, "Material", "/Parameters/BaseColorTexture",
+                     {}, "Texture");
     }
     if (resolved->metallic_roughness_texture) {
         addReference(converted.references, *resolved->metallic_roughness_texture, "Material",
-                     "/Parameters/MetallicRoughnessTexture");
+                     "/Parameters/MetallicRoughnessTexture", {}, "Texture");
     }
     return converted;
 }
@@ -163,6 +185,55 @@ std::expected<ConvertedAsset, CookPlanError> encodeAsset(std::string type, std::
         return invalidAsset(std::move(type), "/Payload");
     }
     return ConvertedAsset{{std::move(type), std::move(*payload)}, {}};
+}
+
+std::expected<CachedModel, ModelImportError> cookModel(std::span<const std::byte> bytes,
+                                                       const std::filesystem::path &content,
+                                                       const std::filesystem::path &source, const AssetMeta &meta,
+                                                       std::string_view platform, const DerivedDataCache &cache) {
+    if (meta.importer != "star::GltfImporter") {
+        return importCachedModel(bytes, meta, platform, cache);
+    }
+    const auto resources = readGltfExternalResources(
+        bytes, [&](std::string_view name) -> std::expected<std::vector<std::byte>, ModelImportError> {
+            std::error_code error;
+            const auto root = std::filesystem::canonical(content, error);
+            if (error) {
+                return std::unexpected(ModelImportError{"Cannot resolve project Content"});
+            }
+            const auto path = std::filesystem::canonical(content / source.parent_path() / name, error);
+            const auto relative = path.lexically_relative(root);
+            if (error || relative.empty() || *relative.begin() == "..") {
+                return std::unexpected(
+                    ModelImportError{"Missing glTF resource or path outside Content: " + std::string(name)});
+            }
+            const auto file = MappedFile::open(path);
+            if (!file) {
+                return std::unexpected(ModelImportError{"Cannot open glTF resource: " + std::string(name)});
+            }
+            const auto contents = file->getBytes();
+            return std::vector<std::byte>(contents.begin(), contents.end());
+        });
+    if (!resources) {
+        return std::unexpected(resources.error());
+    }
+    if (resources->empty()) {
+        return importCachedModel(bytes, meta, platform, cache);
+    }
+    std::vector<DerivedDataKey> fingerprints;
+    for (const auto &item : *resources) {
+        fingerprints.push_back(fingerprintDerivedDataInput(item.second));
+    }
+    return importCachedModel(
+        bytes, meta, platform, cache,
+        [&](std::string_view name) -> std::expected<std::vector<std::byte>, ModelImportError> {
+            const auto item = resources->find(name);
+            if (item == resources->end()) {
+                return std::unexpected(ModelImportError{"Untracked glTF resource: " + std::string(name)});
+            }
+            return item->second;
+        },
+        fingerprints);
 }
 
 std::expected<ConvertedAsset, CookPlanError> convertAsset(const std::filesystem::path &content,
@@ -176,7 +247,7 @@ std::expected<ConvertedAsset, CookPlanError> convertAsset(const std::filesystem:
     const std::string_view source{reinterpret_cast<const char *>(bytes.data()), bytes.size()};
     if (meta.importer == "star::GltfImporter" || meta.importer == "star::FbxImporter" ||
         meta.importer == "star::ObjImporter") {
-        auto imported = importCachedModel(bytes, meta, platform, cache);
+        auto imported = cookModel(bytes, content, location.source, meta, platform, cache);
         if (!imported) {
             return invalidAsset("StaticModel", imported.error().message);
         }
@@ -208,6 +279,27 @@ std::expected<ConvertedAsset, CookPlanError> convertAsset(const std::filesystem:
     }
     if (location.source.extension() == ".scene") {
         return convertScene(source);
+    }
+    if (location.source.extension() == ".prefab") {
+        World world;
+        const auto scene = world.createScene();
+        if (!scene) {
+            return invalidAsset("Prefab", "/GameObjects");
+        }
+        const auto instance = instantiatePrefabYaml(**scene, source, meta.guid, {}, LoadPolicy::Strict, true);
+        if (!instance) {
+            return invalidAsset("Prefab", instance.error().path);
+        }
+        const auto yaml = readYamlValue(source);
+        if (!yaml) {
+            return invalidAsset("Prefab", yaml.error().path);
+        }
+        auto converted =
+            encodeAsset("Prefab", writeBinary({"Prefab", 1, std::get<ArchiveValue::Mapping>(yaml->value)}));
+        if (converted) {
+            scanSceneReferences(**scene, converted->references);
+        }
+        return converted;
     }
     if (location.source.extension() == ".mat") {
         return convertMaterial(source);
@@ -259,6 +351,7 @@ std::expected<CookedProject, asset_pipeline::CookPlanError> cookProjectAssets(co
     const std::string cache_scope = std::string(platforms[index]) + "-cook-1";
     const DerivedDataCache cache(project.getRoot() / "Intermediate" / "DDC" / cache_scope);
     CookedProject cooked;
+    std::map<Guid, std::vector<CookReference>> checked_references;
     auto plan = planProjectCook(project,
                                 [&](Guid guid, const AssetLocation &location,
                                     const AssetMeta &meta) -> std::expected<std::vector<CookReference>, CookPlanError> {
@@ -267,12 +360,30 @@ std::expected<CookedProject, asset_pipeline::CookPlanError> cookProjectAssets(co
                                         return std::unexpected(std::move(converted.error()));
                                     }
                                     cooked.assets.emplace(guid, std::move(converted->payload));
-        cooked.shader_variants.insert(cooked.shader_variants.end(), converted->shader_variants.begin(),
-                                      converted->shader_variants.end());
+                                    for (const auto &ref : converted->references) {
+                                        if (!ref.expected_type.empty()) {
+                                            checked_references[guid].push_back(ref);
+                                        }
+                                    }
+                                    cooked.shader_variants.insert(cooked.shader_variants.end(),
+                                                                  converted->shader_variants.begin(),
+                                                                  converted->shader_variants.end());
                                     return std::move(converted->references);
                                 });
     if (!plan) {
         return std::unexpected(std::move(plan.error()));
+    }
+    for (const auto &[source, references] : checked_references) {
+        for (const auto &ref : references) {
+            const auto target = cooked.assets.find(ref.target);
+            if (target != cooked.assets.end() && target->second.type != ref.expected_type) {
+                return std::unexpected(CookPlanError{
+                    CookPlanErrorCode::InvalidRuntimeData, content / plan->reachable.at(source).location.source, source,
+                    ref.object, ref.type,
+                    ref.field + " (expected " + ref.expected_type + ", found " + target->second.type + ")",
+                    ref.target});
+            }
+        }
     }
     cooked.plan = std::move(*plan);
     return cooked;

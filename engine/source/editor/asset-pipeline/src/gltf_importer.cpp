@@ -299,8 +299,7 @@ std::expected<void, ModelImportError> appendMesh(ImportedStaticModel &output, co
     return {};
 }
 
-std::expected<fastgltf::Asset, ModelImportError> parseGltf(std::span<const std::byte> source,
-                                                           const GltfBufferResolver &resolve_buffer) {
+std::expected<fastgltf::Asset, ModelImportError> parseGltfSource(std::span<const std::byte> source) {
     if (source.empty()) {
         return invalid("Empty glTF source");
     }
@@ -317,10 +316,19 @@ std::expected<fastgltf::Asset, ModelImportError> parseGltf(std::span<const std::
     if (const auto validation = fastgltf::validate(asset); validation != fastgltf::Error::None) {
         return invalid(std::string(fastgltf::getErrorMessage(validation)));
     }
-    if (auto resolved = resolveBuffers(asset, resolve_buffer); !resolved) {
+    return std::move(asset);
+}
+
+std::expected<fastgltf::Asset, ModelImportError> parseGltf(std::span<const std::byte> source,
+                                                         const GltfBufferResolver &resolve_buffer) {
+    auto parsed = parseGltfSource(source);
+    if (!parsed) {
+        return std::unexpected(std::move(parsed.error()));
+    }
+    if (auto resolved = resolveBuffers(*parsed, resolve_buffer); !resolved) {
         return std::unexpected(std::move(resolved.error()));
     }
-    return std::move(asset);
+    return parsed;
 }
 
 std::expected<ImportedStaticModel, ModelImportError>
@@ -613,6 +621,36 @@ math::Mat4 toMatrix(const fastgltf::math::fmat4x4 &matrix) {
 #endif
 
 } // namespace
+
+std::expected<std::map<std::string, std::vector<std::byte>, std::less<>>, ModelImportError>
+readGltfExternalResources(std::span<const std::byte> source, const GltfBufferResolver &resolve_resource) {
+    auto parsed = parseGltfSource(source);
+    if (!parsed) {
+        return std::unexpected(std::move(parsed.error()));
+    }
+    std::map<std::string, std::vector<std::byte>, std::less<>> resources;
+    const auto collect = [&](const auto &items) -> std::expected<void, ModelImportError> {
+        for (const auto &item : items) {
+            const auto *external = std::get_if<fastgltf::sources::URI>(&item.data);
+            if (external == nullptr || resources.contains(external->uri.path())) {
+                continue;
+            }
+            auto bytes = readExternal(*external, resolve_resource);
+            if (!bytes) {
+                return std::unexpected(std::move(bytes.error()));
+            }
+            resources.emplace(external->uri.path(), std::move(*bytes));
+        }
+        return {};
+    };
+    if (auto collected = collect(parsed->buffers); !collected) {
+        return std::unexpected(std::move(collected.error()));
+    }
+    if (auto collected = collect(parsed->images); !collected) {
+        return std::unexpected(std::move(collected.error()));
+    }
+    return resources;
+}
 
 std::expected<ImportedStaticModel, ModelImportError> importGltfStaticModel(std::span<const std::byte> source,
                                                                            const GltfBufferResolver &resolve_buffer) {

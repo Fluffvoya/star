@@ -422,15 +422,15 @@ std::expected<std::string, ArchiveError> savePrefabYaml(const Scene &scene, Obje
     }
 }
 
-std::expected<PrefabInstance, ArchiveError> instantiatePrefabYaml(Scene &scene, std::string_view source,
-                                                                  Guid prefab_asset,
-                                                                  std::span<const PrefabOverride> overrides,
-                                                                  LoadPolicy policy, bool preserve_guids) {
+namespace {
+
+std::expected<PrefabInstance, ArchiveError>
+instantiatePrefab(Scene &scene, std::expected<SceneDocument, ArchiveError> document, Guid prefab_asset,
+                  std::span<const PrefabOverride> overrides, LoadPolicy policy, bool preserve_guids) {
     try {
         if (!prefab_asset.isValid() || SceneArchiveAccess::isBusy(scene)) {
             return invalid("/Prefab");
         }
-        auto document = readDocument(source, "Prefab");
         if (!document) {
             return std::unexpected(std::move(document.error()));
         }
@@ -476,6 +476,34 @@ std::expected<PrefabInstance, ArchiveError> instantiatePrefabYaml(Scene &scene, 
     } catch (...) {
         return failed();
     }
+}
+
+} // namespace
+
+std::expected<PrefabInstance, ArchiveError> instantiatePrefabYaml(Scene &scene, std::string_view source,
+                                                                  Guid prefab_asset,
+                                                                  std::span<const PrefabOverride> overrides,
+                                                                  LoadPolicy policy, bool preserve_guids) try {
+    return instantiatePrefab(scene, readDocument(source, "Prefab"), prefab_asset, overrides, policy, preserve_guids);
+} catch (...) {
+    return failed();
+}
+
+std::expected<PrefabInstance, ArchiveError> instantiatePrefabBinary(Scene &scene, std::span<const std::byte> source,
+                                                                    Guid prefab_asset,
+                                                                    std::span<const PrefabOverride> overrides,
+                                                                    bool preserve_guids) try {
+    auto archive = readBinary(source);
+    if (!archive) {
+        return std::unexpected(std::move(archive.error()));
+    }
+    if (archive->type_name != "Prefab" || archive->version != 1) {
+        return invalid("/StarFile");
+    }
+    return instantiatePrefab(scene, decodeDocument(ArchiveValue{std::move(archive->fields)}, "Prefab"), prefab_asset,
+                            overrides, LoadPolicy::Strict, preserve_guids);
+} catch (...) {
+    return failed();
 }
 
 } // namespace star

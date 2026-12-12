@@ -19,6 +19,7 @@ struct CookReference {
     std::string type;
     std::string field;
     bool required = true;
+    std::string expected_type{};
 };
 
 enum class CookPlanErrorCode : std::uint8_t {
