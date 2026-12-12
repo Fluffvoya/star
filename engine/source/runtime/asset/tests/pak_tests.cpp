@@ -55,6 +55,41 @@ STAR_TEST(pakRoundTripsBothCodecsAndReadsAcrossBlockBoundaries) {
     STAR_CHECK(!outside && outside.error() == PakError::RangeOutsideAsset);
 }
 
+STAR_TEST(pakPatchIncludesOnlyNewAndChangedEntries) {
+    const auto untouched = Guid::generate();
+    const auto changed = Guid::generate();
+    const auto added = Guid::generate();
+    const std::array old_data{std::byte{1}};
+    const std::array new_data{std::byte{2}};
+    const std::array dependencies{added};
+    const std::array before{PakInputAsset{untouched, "Blob", old_data, {}},
+                            PakInputAsset{changed, "Blob", old_data, {}}};
+    const std::array after{before[0], PakInputAsset{changed, "Blob", old_data, dependencies},
+                           PakInputAsset{added, "Blob", new_data, {}}};
+    PakFile base_file;
+    PakFile updated_file;
+    PakFile patch_file;
+    const auto old_pak = writePak(before);
+    const auto new_pak = writePak(after);
+    STAR_CHECK(old_pak && new_pak);
+    base_file.write(*old_pak);
+    updated_file.write(*new_pak);
+    const auto base = PakArchive::open(base_file.path);
+    const auto updated = PakArchive::open(updated_file.path);
+    STAR_CHECK(base && updated);
+    const auto patch = updated->buildPatchFrom(*base);
+    STAR_CHECK(patch);
+    patch_file.write(*patch);
+    const auto patch_archive = PakArchive::open(patch_file.path);
+    STAR_CHECK(patch_archive);
+    STAR_CHECK(!patch_archive->find(untouched));
+    const auto *entry = patch_archive->find(changed);
+    STAR_CHECK(entry && entry->dependencies == std::vector{added});
+    STAR_CHECK(patch_archive->read(added) == std::vector(new_data.begin(), new_data.end()));
+    const auto removal = base->buildPatchFrom(*updated);
+    STAR_CHECK(!removal && removal.error() == PakError::PatchRemovesAssets);
+}
+
 STAR_TEST(pakRejectsCorruptBlocksAndMalformedMetadata) {
     const auto guid = Guid::generate();
     const std::array payload{std::byte{42}, std::byte{11}};

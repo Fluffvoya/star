@@ -380,6 +380,34 @@ std::expected<Buffer, PakError> PakArchive::read(Guid guid, std::uint64_t offset
     return std::unexpected(PakError::AllocationFailed);
 }
 
+std::expected<Buffer, PakError> PakArchive::buildPatchFrom(const PakArchive &base) const try {
+    if (!m_impl || !base.m_impl) {
+        return std::unexpected(PakError::InvalidInput);
+    }
+    if (std::ranges::any_of(base.m_impl->entries, [this](const auto &item) { return find(item.first) == nullptr; })) {
+        return std::unexpected(PakError::PatchRemovesAssets);
+    }
+    std::vector<Buffer> payloads;
+    std::vector<PakInputAsset> changed;
+    for (const auto &[guid, entry] : m_impl->entries) {
+        const auto &info = entry.info;
+        const auto *previous = base.find(guid);
+        if (previous && previous->content_hash == info.content_hash && previous->size == info.size &&
+            previous->type == info.type && previous->dependencies == info.dependencies) {
+            continue;
+        }
+        auto bytes = read(guid);
+        if (!bytes) {
+            return std::unexpected(bytes.error());
+        }
+        payloads.push_back(std::move(*bytes));
+        changed.push_back({guid, info.type, payloads.back(), info.dependencies});
+    }
+    return writePak(changed);
+} catch (const std::bad_alloc &) {
+    return std::unexpected(PakError::AllocationFailed);
+}
+
 std::expected<void, PakError> PakMounts::mount(PakArchive archive) try {
     m_archives.push_back(std::move(archive));
     return {};
