@@ -11,7 +11,16 @@ namespace star::sample {
 class SampleInput {
   public:
     static SampleInput load(const std::filesystem::path &asset, const std::filesystem::path &profile = {}) {
-        auto definitions = input::InputActions::load(asset);
+        return fromDefinitions(input::InputActions::load(asset), profile);
+    }
+
+    static SampleInput read(std::string_view source, const std::filesystem::path &profile = {}) {
+        return fromDefinitions(input::InputActions::readYaml(source), profile);
+    }
+
+  private:
+    static SampleInput fromDefinitions(std::expected<input::InputActions, serialization::ArchiveError> definitions,
+                                       const std::filesystem::path &profile) {
         if (!definitions) {
             throw std::runtime_error("Cannot load input asset at " + definitions.error().path);
         }
@@ -30,6 +39,7 @@ class SampleInput {
         return SampleInput{std::move(*player), std::move(*definitions), std::move(overrides), profile};
     }
 
+  public:
     void rebindJump(std::uint32_t key) {
         auto updated = m_overrides;
         input::BindingOverride binding{"Gameplay", "Jump", "Primary", {input::ControlType::Key, key}};

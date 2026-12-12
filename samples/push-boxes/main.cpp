@@ -179,10 +179,10 @@ struct Game {
     }
 };
 
-void verify(const ImpactSound &sound, const std::filesystem::path &input_asset) {
+void verify(const ImpactSound &sound, const SampleContent &assets) {
     auto audio_engine = require(audio::AudioEngine::create(audio::OutputMode::Offline), "Cannot open offline mixer");
     auto game = Game::create();
-    auto bindings = SampleInput::load(input_asset);
+    auto bindings = SampleInput::read(assets.text("push-boxes-input.yaml"));
     auto &input = bindings.player;
     for (int step = 0; step < 25; ++step) {
         game.tick({}, false, audio_engine, sound, true);
@@ -199,7 +199,7 @@ void verify(const ImpactSound &sound, const std::filesystem::path &input_asset) 
               << game.effects << " spatial effects, PCM peak " << game.audio_peak << '\n';
 }
 
-void run(const Options &options, const std::filesystem::path &assets, const ImpactSound &sound) {
+void run(const Options &options, const SampleContent &assets, const ImpactSound &sound) {
     auto platform = require(PlatformContext::initialize(), "Platform initialization failed");
     SampleSurface surface({.title = "Star Push Boxes | WASD Move, Space Jump, R Reset",
                            .width = 1280,
@@ -216,7 +216,7 @@ void run(const Options &options, const std::filesystem::path &assets, const Impa
     auto audio_engine = require(std::move(output), "Audio initialization failed");
     std::cout << (offline ? "No output device. Using offline mixing.\n" : "Default audio device started\n");
     auto game = Game::create();
-    auto bindings = SampleInput::load(assets / "push-boxes-input.yaml", options.profile_path);
+    auto bindings = SampleInput::read(assets.text("push-boxes-input.yaml"), options.profile_path);
     auto &input = bindings.player;
     auto *native = static_cast<SDL_Window *>(surface.window().getNativeHandle());
     std::optional<std::uint32_t> gamepad;
@@ -292,10 +292,10 @@ void run(const Options &options, const std::filesystem::path &assets, const Impa
 int main(int argc, char **argv) {
     try {
         const auto options = parseOptions(argc, argv);
-        const auto assets = std::filesystem::canonical(argv[0]).parent_path();
+        const SampleContent assets(std::filesystem::canonical(argv[0]).parent_path(), "star-push-boxes");
         const ImpactSound sound;
         if (options.verify) {
-            verify(sound, assets / "push-boxes-input.yaml");
+            verify(sound, assets);
         } else {
             run(options, assets, sound);
         }

@@ -49,10 +49,10 @@ template <class Handle> void release(rhi::Device &device, Handle handle) {
 
 } // namespace
 
-BoxPainter::BoxPainter(rhi::Device &device, rhi::TextureFormat format, const std::filesystem::path &assets)
+BoxPainter::BoxPainter(rhi::Device &device, rhi::TextureFormat format, const SampleContent &assets)
     : m_device(device) {
-    const auto vert = loadShader(assets / "push-boxes-vertex.spv");
-    const auto frag = loadShader(assets / "push-boxes-fragment.spv");
+    const auto vert = assets.shader("push-boxes-vertex.spv");
+    const auto frag = assets.shader("push-boxes-fragment.spv");
     m_vertex = require(device.createShaderModule({rhi::ShaderStage::Vertex, vert, "Push Boxes Vertex"}),
                        "Cannot create level vertex shader");
     m_fragment = require(device.createShaderModule({rhi::ShaderStage::Fragment, frag, "Push Boxes Fragment"}),

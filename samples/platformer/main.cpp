@@ -1,5 +1,6 @@
 #include "level.hpp"
 
+#include "../sample_content.hpp"
 #include "../sample_input.hpp"
 #include "../sample_render.hpp"
 #include "animation/animation_graph.hpp"
@@ -15,10 +16,9 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
-#include <fstream>
 #include <iostream>
-#include <iterator>
 #include <optional>
+#include <sstream>
 #include <string_view>
 #include <thread>
 
@@ -37,8 +37,8 @@ struct Options {
     unsigned frames = 0;
 };
 
-Options parseOptions(int argc, char **argv, const std::filesystem::path &assets) {
-    Options options{assets / "platformer.map"};
+Options parseOptions(int argc, char **argv) {
+    Options options;
     for (int index = 1; index < argc; ++index) {
         const std::string_view argument(argv[index]);
         if (argument == "--validation") {
@@ -94,13 +94,9 @@ std::array<std::uint8_t, atlas_width * 8 * 4> makeAtlasPixels() {
     return pixels;
 }
 
-SpriteAnimator loadPlayerAnimation(const std::filesystem::path &path) {
-    std::ifstream file(path);
-    if (!file) {
-        throw std::runtime_error("Cannot open player animation");
-    }
-    const std::string source{std::istreambuf_iterator<char>(file), {}};
-    const auto document = require(serialization::readYaml(source), "Invalid player animation YAML");
+SpriteAnimator loadPlayerAnimation(const SampleContent &assets) {
+    const auto document = require(serialization::readYaml(assets.text("player-animation.yaml")),
+                                  "Invalid player animation YAML");
     return require(SpriteAnimator::create(require(readSpriteAnimation(document), "Invalid player animation asset")),
                    "Cannot create player animator");
 }
@@ -159,9 +155,8 @@ void editMap(Level &level, TileMap &map, SpriteRenderer &renderer, ChunkGeometry
     uploadTileChunk(renderer, map, chunks, x / TileMap::chunk_size, y / TileMap::chunk_size);
 }
 
-void verifyLevel(const Level &level, const std::filesystem::path &input_asset,
-                 const std::filesystem::path &animation_asset) {
-    auto animation = loadPlayerAnimation(animation_asset);
+void verifyLevel(const Level &level, const SampleContent &assets) {
+    auto animation = loadPlayerAnimation(assets);
     const auto first_step = require(animation.advance(std::chrono::milliseconds(75)), "Cannot sample player walk");
     if (animation.frame().region != "left" || first_step.events.size() != 1 ||
         animation.clip().frames[first_step.events.front()].event != "Footstep") {
@@ -170,7 +165,7 @@ void verifyLevel(const Level &level, const std::filesystem::path &input_asset,
     auto map = level.makeTileMap(0);
     require(map.rebuildDirty(), "Cannot prepare the level for verification");
     auto game = Game::create(level, map);
-    auto bindings = SampleInput::load(input_asset);
+    auto bindings = SampleInput::read(assets.text("platformer-input.yaml"));
     auto &input = bindings.player;
     for (int step = 0; step < 35; ++step) {
         game.tick(0.0F, false);
@@ -217,7 +212,7 @@ void verifyLevel(const Level &level, const std::filesystem::path &input_asset,
     std::cout << "Scripted player reached the goal and the edited level round-tripped\n";
 }
 
-void run(Level level, const Options &options, const std::filesystem::path &assets) {
+void run(Level level, const Options &options, const SampleContent &assets) {
     auto platform = require(PlatformContext::initialize(), "Platform initialization failed");
     SampleSurface surface({.title = "Star Platformer | A/D Move, Space Jump, Tab Edit",
                            .width = 1280,
@@ -226,8 +221,8 @@ void run(Level level, const Options &options, const std::filesystem::path &asset
                            .gamepads = true},
                           options.validate);
     auto sprite_renderer = require(SpriteRenderer::create(surface.device(), surface.colorFormat(),
-                                                          loadShader(assets / "sprite-vertex.spv"),
-                                                          loadShader(assets / "sprite-fragment.spv")),
+                                                          assets.shader("sprite-vertex.spv"),
+                                                          assets.shader("sprite-fragment.spv")),
                                    "Cannot initialize the sprite renderer");
     const auto pixels = makeAtlasPixels();
     const auto atlas =
@@ -240,7 +235,7 @@ void run(Level level, const Options &options, const std::filesystem::path &asset
             uploadTileChunk(sprite_renderer, map, chunks, x, y);
         }
     }
-    auto animation = loadPlayerAnimation(assets / "player-animation.yaml");
+    auto animation = loadPlayerAnimation(assets);
     auto animation_graph =
         require(AnimationGraphPlayer::create({{"Idle", "Walk"},
                                               0,
@@ -269,7 +264,7 @@ void run(Level level, const Options &options, const std::filesystem::path &asset
     }
 
     auto game = Game::create(level, map);
-    auto bindings = SampleInput::load(assets / "platformer-input.yaml", options.profile_path);
+    auto bindings = SampleInput::read(assets.text("platformer-input.yaml"), options.profile_path);
     auto &player_input = bindings.player;
     auto *native = static_cast<SDL_Window *>(surface.window().getNativeHandle());
     std::optional<std::uint32_t> gamepad;
@@ -412,11 +407,21 @@ void run(Level level, const Options &options, const std::filesystem::path &asset
 
 int main(int argc, char **argv) {
     try {
-        const auto assets = std::filesystem::canonical(argv[0]).parent_path();
-        const auto options = parseOptions(argc, argv, assets);
-        auto level = Level::load(options.level_path);
+        const SampleContent assets(std::filesystem::canonical(argv[0]).parent_path(), "star-platformer");
+        const auto options = parseOptions(argc, argv);
+        auto level = [&] {
+            if (!options.level_path.empty()) {
+#if defined(STAR_SHIPPING)
+                throw std::runtime_error("External maps are only available in Development builds");
+#else
+                return Level::load(options.level_path);
+#endif
+            }
+            std::istringstream stream(assets.text("platformer.map"));
+            return Level::read(stream);
+        }();
         if (options.verify) {
-            verifyLevel(level, assets / "platformer-input.yaml", assets / "player-animation.yaml");
+            verifyLevel(level, assets);
         } else {
             run(std::move(level), options, assets);
         }

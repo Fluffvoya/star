@@ -46,6 +46,10 @@ Level Level::load(const std::filesystem::path &path) {
     if (!stream) {
         throw std::runtime_error("Cannot open level: " + path.string());
     }
+    return read(stream);
+}
+
+Level Level::read(std::istream &stream) {
     Level level;
     int spawn_count = 0;
     int goal_count = 0;

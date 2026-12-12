@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../sample_content.hpp"
 #include "core/math.hpp"
 #include "rhi/rhi.hpp"
 
@@ -16,7 +17,7 @@ struct Box {
 
 class BoxPainter {
   public:
-    BoxPainter(rhi::Device &device, rhi::TextureFormat format, const std::filesystem::path &assets);
+    BoxPainter(rhi::Device &device, rhi::TextureFormat format, const SampleContent &assets);
     ~BoxPainter();
     BoxPainter(const BoxPainter &) = delete;
     BoxPainter &operator=(const BoxPainter &) = delete;
