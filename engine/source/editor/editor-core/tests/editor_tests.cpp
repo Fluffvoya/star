@@ -427,6 +427,29 @@ STAR_TEST(projectCookPlansContentRootsAndRejectsMissingReferences) {
     const auto wrong_clip = cookProjectAssets(**project, CookPlatform::Windows);
     STAR_CHECK(!wrong_clip && wrong_clip.error().target == extra &&
                wrong_clip.error().field.contains("expected AnimationClip"));
+
+    const auto base = Guid::generate();
+    const auto surface = Guid::generate();
+    write_asset("base.mat", base, "Material",
+                "Type: star::Material\nProperties:\n  Shader: 6cab949113d24a3db5bb89eadb57769b\n"
+                "  Parameters: {Metallic: 0.25, Roughness: 0.5}\n");
+    write_asset("surface.mat", surface, "MaterialInstance",
+                "Type: star::MaterialInstance\nProperties:\n  Parent: \"" + base.toString() +
+                "\"\n  Overrides: {Roughness: 0.75, BaseColorTexture: \"" + extra.toString() + "\"}\n");
+    settings.always_cook = {surface};
+    STAR_CHECK((*project)->save(settings));
+    const auto materials = cookProjectAssets(**project, CookPlatform::Windows);
+    STAR_CHECK(materials && materials->assets.at(surface).type == "Material");
+    STAR_CHECK(materials->plan.reachable.at(surface).dependencies.size() == 2);
+    const auto flattened = serialization::readBinary(materials->assets.at(surface).bytes);
+    STAR_CHECK(flattened);
+    const auto resolved = readMaterial(*flattened, serialization::LoadPolicy::Strict).and_then(resolveMaterial);
+    STAR_CHECK(resolved && resolved->metallic == 0.25F && resolved->roughness == 0.75F &&
+               resolved->base_color_texture == extra);
+    write_asset("surface.mat", surface, "MaterialInstance",
+                "Type: star::MaterialInstance\nProperties:\n  Parent: \"" + extra.toString() + "\"\n");
+    const auto bad_parent = cookProjectAssets(**project, CookPlatform::Windows);
+    STAR_CHECK(!bad_parent && bad_parent.error().target == extra && bad_parent.error().field == "/Parent");
 }
 #endif
 
