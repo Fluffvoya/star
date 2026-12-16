@@ -1,5 +1,3 @@
-find_package(SDL3 3.2 REQUIRED CONFIG)
-
 star_add_module(RHI rhi
     include/rhi/rhi.hpp
     include/rhi/d3d12.hpp
@@ -46,9 +44,6 @@ if(STAR_BUILD_D3D12)
     if(MINGW)
         find_library(D3D12_LIB NAMES d3d12 HINTS ${CMAKE_CXX_IMPLICIT_LINK_DIRECTORIES} REQUIRED)
     endif()
-    find_package(directx-headers CONFIG REQUIRED)
-    find_package(directx12-agility CONFIG REQUIRED)
-    find_package(D3D12MemoryAllocator CONFIG REQUIRED)
     set_target_properties(Microsoft::DirectX12-Core Microsoft::DirectX12-Layers GPUOpen::D3D12MemoryAllocator
         PROPERTIES MAP_IMPORTED_CONFIG_DEVELOPMENT Release MAP_IMPORTED_CONFIG_PROFILE Release
                    MAP_IMPORTED_CONFIG_SHIPPING Release)
@@ -64,11 +59,14 @@ if(STAR_BUILD_D3D12)
     if(is_multi_config)
         string(APPEND d3d12_output_dir "/$<CONFIG>")
     endif()
+    set(agility_files "$<TARGET_FILE:Microsoft::DirectX12-Core>")
+    if(NOT STAR_SHIPPING_DEPS)
+        list(APPEND agility_files "$<TARGET_FILE:Microsoft::DirectX12-Layers>")
+    endif()
     add_custom_command(TARGET StarRHI POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${d3d12_output_dir}/D3D12"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-            "$<TARGET_FILE:Microsoft::DirectX12-Core>"
-            "$<TARGET_FILE:Microsoft::DirectX12-Layers>"
+            ${agility_files}
             "${d3d12_output_dir}/D3D12"
         VERBATIM)
     get_target_property(d3d12ma_type GPUOpen::D3D12MemoryAllocator TYPE)

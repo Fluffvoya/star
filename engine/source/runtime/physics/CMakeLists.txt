@@ -1,5 +1,3 @@
-find_package(box2d 3.1 CONFIG REQUIRED)
-find_package(Jolt CONFIG REQUIRED)
 set_target_properties(Jolt::Jolt PROPERTIES
     MAP_IMPORTED_CONFIG_DEVELOPMENT Release
     MAP_IMPORTED_CONFIG_PROFILE Release

@@ -1,4 +1,3 @@
-find_package(SDL3 3.2 REQUIRED CONFIG)
 add_executable(StarTool main.cpp)
 target_link_libraries(StarTool PRIVATE Star::EditorCore SDL3::SDL3)
 set_target_properties(StarTool PROPERTIES OUTPUT_NAME star)

@@ -21,7 +21,6 @@ if(NOT TARGET StarImGui)
     )
 endif()
 
-find_package(SDL3 3.2 REQUIRED CONFIG)
 
 set(star_imguizmo_dir "${PROJECT_SOURCE_DIR}/engine/source/third-party/imguizmo")
 add_library(StarImGuizmo STATIC "${star_imguizmo_dir}/ImGuizmo.cpp")

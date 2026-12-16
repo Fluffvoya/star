@@ -1,8 +1,3 @@
-if(STAR_SHIPPING_DEPS)
-    message(STATUS "Star: supply shipping dependencies through the configured toolchain")
-endif()
-
-find_package(SDL3 3.2 REQUIRED CONFIG)
 find_package(Threads REQUIRED)
 
 star_add_module(Platform platform
