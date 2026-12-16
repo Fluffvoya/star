@@ -42,6 +42,9 @@ struct ShapedText {
 
 class STAR_UI_API FontAtlas {
   public:
+    // Includes a prewarmed MSDF atlas and font data for shaping and adding new glyphs.
+    [[nodiscard]] static std::expected<std::vector<std::byte>, TextError> cookFont(std::span<const std::byte> bytes);
+    [[nodiscard]] static std::expected<FontAtlas, TextError> loadCooked(std::span<const std::byte> bytes);
     [[nodiscard]] static std::expected<FontAtlas, TextError> create(std::uint32_t width = 1024,
                                                                     std::uint32_t height = 1024);
     ~FontAtlas();

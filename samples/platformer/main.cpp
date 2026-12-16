@@ -98,8 +98,7 @@ std::array<std::uint8_t, atlas_width * 8 * 4> makeAtlasPixels() {
 }
 
 SpriteAnimator loadPlayerAnimation(const SampleContent &assets) {
-    const auto document =
-        require(serialization::readYaml(assets.text("player-animation.yaml")), "Invalid player animation YAML");
+    const auto document = assets.document("player-animation.yaml");
     return require(SpriteAnimator::create(require(readSpriteAnimation(document), "Invalid player animation asset")),
                    "Cannot create player animator");
 }
@@ -212,7 +211,7 @@ void verifyLevel(const Level &level, const SampleContent &assets) {
     auto map = level.makeTileMap(0);
     require(map.rebuildDirty(), "Cannot prepare the level for verification");
     auto game = Game::create(level, map);
-    auto bindings = SampleInput::read(assets.text("platformer-input.yaml"));
+    auto bindings = SampleInput::read(assets.document("platformer-input.yaml"));
     auto &input = bindings.player;
     for (int step = 0; step < 35; ++step) {
         game.tick(0.0F, false);
@@ -326,7 +325,7 @@ void run(Level level, const Options &options, const SampleContent &assets) {
     }
 
     auto game = Game::create(level, map);
-    auto bindings = SampleInput::read(assets.text("platformer-input.yaml"), options.profile_path);
+    auto bindings = SampleInput::read(assets.document("platformer-input.yaml"), options.profile_path);
     auto &player_input = bindings.player;
     auto *native = static_cast<SDL_Window *>(surface.window().getNativeHandle());
     std::optional<std::uint32_t> gamepad;

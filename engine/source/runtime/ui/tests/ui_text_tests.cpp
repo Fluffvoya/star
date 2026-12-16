@@ -18,6 +18,24 @@ void addFont(FontAtlas &atlas, const std::filesystem::path &path) {
     STAR_CHECK(atlas.addFont(std::as_bytes(std::span(bytes))));
 }
 
+STAR_TEST(cookedFontKeepsPrewarmedGlyphsAndSupportsNewSizes) {
+    std::ifstream font(STAR_UI_TEST_FONT, std::ios::binary);
+    const std::vector<char> bytes{std::istreambuf_iterator<char>(font), {}};
+    const auto cooked = FontAtlas::cookFont(std::as_bytes(std::span(bytes)));
+    STAR_CHECK(cooked);
+    auto atlas = FontAtlas::loadCooked(*cooked);
+    STAR_CHECK(atlas);
+    const auto revision = atlas->revision();
+    STAR_CHECK(atlas->shape("Star", 24) && revision == atlas->revision());
+    STAR_CHECK(atlas->shape("Star", 32) && revision < atlas->revision());
+    STAR_CHECK(!FontAtlas::loadCooked(std::span(*cooked).first(20)));
+    auto corrupted = *cooked;
+    for (std::size_t i = 12; i < 16; ++i) {
+        corrupted[i] = std::byte{0xff};
+    }
+    STAR_CHECK(!FontAtlas::loadCooked(corrupted));
+}
+
 STAR_TEST(uiStringTableLoadsAndResolvesWithFallback) {
     const auto yaml = serialization::readYaml(R"(
 Type: StringTable

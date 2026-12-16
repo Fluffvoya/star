@@ -107,6 +107,10 @@ struct NodeView {
 };
 
 [[nodiscard]] STAR_UI_API std::expected<std::vector<StyleRule>, UiError> readStyleSheet(std::string_view source);
+[[nodiscard]] STAR_UI_API std::expected<serialization::ArchiveDocument, UiError>
+cookStyleSheet(std::string_view source);
+[[nodiscard]] STAR_UI_API std::expected<std::vector<StyleRule>, UiError>
+readStyleArchive(const serialization::ArchiveDocument &document);
 [[nodiscard]] STAR_UI_API std::expected<std::vector<Element>, UiError>
 readDocument(const serialization::ArchiveDocument &document);
 

@@ -192,6 +192,16 @@ Properties:
 )yaml";
 
 STAR_TEST(inputAssetsLoadNamedControlsAndValidateBindings) {
+    const auto document = star::serialization::readYaml(input_asset);
+    STAR_CHECK(document);
+    const auto bytes = star::serialization::writeBinary(*document);
+    STAR_CHECK(bytes);
+    const auto loaded = star::serialization::readBinary(*bytes).and_then(InputActions::readArchive);
+    STAR_CHECK(loaded && loaded->createPlayer());
+    auto unknown = *document;
+    unknown.fields["Unknown"] = {std::string("value")};
+    const auto rejected = InputActions::readArchive(unknown);
+    STAR_CHECK(!rejected && rejected.error().path == "/Unknown");
     const auto actions = InputActions::readYaml(input_asset);
     STAR_CHECK(actions);
     auto input = actions->createPlayer();

@@ -14,8 +14,8 @@ class SampleInput {
         return fromDefinitions(input::InputActions::load(asset), profile);
     }
 
-    static SampleInput read(std::string_view source, const std::filesystem::path &profile = {}) {
-        return fromDefinitions(input::InputActions::readYaml(source), profile);
+    static SampleInput read(const serialization::ArchiveDocument &document, const std::filesystem::path &profile = {}) {
+        return fromDefinitions(input::InputActions::readArchive(document), profile);
     }
 
   private:
