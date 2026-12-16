@@ -10,7 +10,6 @@
     "vulkan-memory-allocator": {"module": "RHI", "policy": "SYSTEM_THEN_VCPKG", "pkg": "VulkanMemoryAllocator", "min": "3.1", "license": "share/vulkan-memory-allocator/copyright"},
     "freetype": {"module": "UI", "policy": "SYSTEM_THEN_VCPKG", "pkg": "freetype", "min": "2.12", "license": "share/freetype/copyright"},
     "harfbuzz": {"module": "UI", "policy": "SYSTEM_THEN_VCPKG", "pkg": "harfbuzz", "min": "8", "license": "share/harfbuzz/copyright"},
-    "doctest": {"module": "Tests", "policy": "VCPKG_ONLY", "license": "share/doctest/copyright"},
     "yoga": {"module": "UI", "policy": "VCPKG_ONLY", "license": "share/yoga/copyright"},
     "msdfgen": {"module": "UI", "policy": "VCPKG_ONLY", "license": "share/msdfgen/copyright"},
     "box2d": {"module": "Physics", "policy": "VCPKG_ONLY", "license": "share/box2d/copyright"},

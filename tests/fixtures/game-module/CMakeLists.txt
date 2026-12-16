@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.28)
 project(StarGameModuleFixture LANGUAGES CXX)
 
+find_package(StarEngine CONFIG REQUIRED COMPONENTS Scene)
+
 function(add_fixture target output)
     add_library(${target} MODULE game_module_fixture.cpp)
     target_compile_features(${target} PRIVATE cxx_std_23)
@@ -14,10 +16,7 @@ function(add_fixture target output)
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
     )
-    foreach(module IN ITEMS SCENE CORE REFLECTION SERIALIZATION)
-        target_include_directories(${target} PRIVATE "${STAR_${module}_INCLUDE}" "${STAR_${module}_GENERATED}")
-        target_link_libraries(${target} PRIVATE "${STAR_${module}_LINK}")
-    endforeach()
+    target_link_libraries(${target} PRIVATE Star::Scene)
     target_compile_definitions(${target} PRIVATE
         $<$<CONFIG:Debug>:STAR_DEBUG=1>
         $<$<CONFIG:Development>:STAR_DEVELOPMENT=1>
