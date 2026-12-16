@@ -48,7 +48,7 @@ if(STAR_SHIPPING_DEPS AND (CMAKE_PREFIX_PATH OR NOT "$ENV{CMAKE_PREFIX_PATH}" ST
     message(FATAL_ERROR "Remove inherited dependency prefixes for release builds")
 endif()
 
-project(StarEngine VERSION 0.1.0 DESCRIPTION "Star Engine" LANGUAGES C CXX)
+project(StarEngine VERSION 1.0.0 DESCRIPTION "Star Engine" LANGUAGES C CXX)
 
 if(STAR_BUILD_D3D12 AND NOT WIN32)
     message(FATAL_ERROR "STAR_BUILD_D3D12 requires Windows")
