@@ -347,13 +347,17 @@ if(NOT STAR_MONOLITHIC)
     target_compile_definitions(StarGameModuleTests PRIVATE "STAR_GAME_MODULE_PATH=\"${game_fixture_file}\"")
     set_target_properties(StarGameModuleTests PROPERTIES OUTPUT_NAME star-game-module-tests)
     add_dependencies(StarGameModuleTests StarIndependentGameModuleFixture)
-    add_dependencies(StarEditorCoreTests StarIndependentGameModuleFixture)
-    target_compile_definitions(StarEditorCoreTests PRIVATE
-        "STAR_GAME_MODULE_PATH=\"${game_fixture_file}\""
-        "STAR_RELOAD_MODULE_PATH=\"${reload_fixture_file}\""
-        "STAR_FAILING_MODULE_PATH=\"${failing_fixture_file}\""
-        "STAR_AUXILIARY_MODULE_PATH=\"${auxiliary_fixture_file}\""
-        "STAR_FAILING_AUXILIARY_MODULE_PATH=\"${failing_auxiliary_fixture_file}\"")
-    target_link_libraries(StarEditorCoreTests PRIVATE ${CMAKE_DL_LIBS})
+    if(TARGET StarEditorCoreTests)
+        add_dependencies(StarEditorCoreTests StarIndependentGameModuleFixture)
+        target_compile_definitions(StarEditorCoreTests PRIVATE
+            "STAR_GAME_MODULE_PATH=\"${game_fixture_file}\""
+            "STAR_RELOAD_MODULE_PATH=\"${reload_fixture_file}\""
+            "STAR_FAILING_MODULE_PATH=\"${failing_fixture_file}\""
+            "STAR_AUXILIARY_MODULE_PATH=\"${auxiliary_fixture_file}\""
+            "STAR_FAILING_AUXILIARY_MODULE_PATH=\"${failing_auxiliary_fixture_file}\"")
+        target_link_libraries(StarEditorCoreTests PRIVATE ${CMAKE_DL_LIBS})
+    endif()
     add_test(NAME game-module-tests COMMAND StarGameModuleTests)
 endif()
+
+add_test(NAME dependency-audit COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/dependency_audit.cmake")

@@ -26,6 +26,10 @@ if(STAR_BUILD_D3D12 AND NOT "d3d12" IN_LIST VCPKG_MANIFEST_FEATURES)
     list(APPEND VCPKG_MANIFEST_FEATURES d3d12)
 endif()
 
+if(STAR_SHIPPING_DEPS AND (CMAKE_PREFIX_PATH OR NOT "$ENV{CMAKE_PREFIX_PATH}" STREQUAL ""))
+    message(FATAL_ERROR "Remove inherited dependency prefixes for release builds")
+endif()
+
 project(StarEngine VERSION 0.1.0 DESCRIPTION "Star Engine" LANGUAGES C CXX)
 
 if(STAR_BUILD_D3D12 AND NOT WIN32)
@@ -43,8 +47,16 @@ option(STAR_BUILD_HEADER_TOOL "Build StarHeaderTool" ON)
 option(STAR_MONOLITHIC "Build engine modules as static libraries" OFF)
 option(STAR_SHIPPING_DEPS "Use shipping dependency policy" OFF)
 
-if(STAR_SHIPPING_DEPS AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
-    message(STATUS "Star: shipping dependency policy requested without a vcpkg toolchain; using discovered packages")
+if(CMAKE_BUILD_TYPE MATCHES "^(Profile|Shipping)$" AND
+   (NOT STAR_MONOLITHIC OR NOT STAR_SHIPPING_DEPS OR STAR_BUILD_EDITOR))
+    message(FATAL_ERROR "Profile/Shipping require monolithic, locked dependencies and no editor")
+endif()
+if(STAR_SHIPPING_DEPS)
+    if(NOT VCPKG_MANIFEST_MODE OR NOT VCPKG_MANIFEST_INSTALL OR STAR_SYSTEM_PORTS OR
+       NOT VCPKG_TARGET_TRIPLET MATCHES "^(x64-windows-static-md|x64-mingw-static|x64-linux|arm64-osx)$" OR
+       NOT VCPKG_MANIFEST_DIR STREQUAL CMAKE_SOURCE_DIR)
+        message(FATAL_ERROR "Use the pinned vcpkg manifest and platform static triplet for release")
+    endif()
 endif()
 
 get_property(is_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
@@ -129,6 +141,7 @@ endif()
 
 include(cmake/StarModule.cmake)
 include(cmake/StarReflection.cmake)
+include(cmake/dependencies/Providers.cmake)
 include(cmake/Dependencies.cmake)
 add_subdirectory(engine/source/runtime/core)
 add_subdirectory(engine/source/runtime/reflection)
@@ -190,4 +203,8 @@ endif()
 
 if(STAR_BUILD_TESTS AND BUILD_TESTING)
     add_subdirectory(tests)
+endif()
+
+if(STAR_SHIPPING_DEPS)
+    starValidateImports("${CMAKE_SOURCE_DIR}")
 endif()

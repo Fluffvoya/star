@@ -20,7 +20,6 @@ if(STAR_BUILD_ASSET_PIPELINE)
     include("${PROJECT_SOURCE_DIR}/cmake/StarSlang.cmake")
     option(STAR_COOK_D3D12 "Package native DXIL shaders with Windows games" ${STAR_BUILD_D3D12})
     if(STAR_SLANGC)
-        find_package(SDL3 3.2 REQUIRED CONFIG)
         target_link_libraries(StarEditorCore PRIVATE SDL3::SDL3)
         target_compile_definitions(StarEditorCore PRIVATE STAR_COOK_SLANGC="${STAR_SLANGC}"
             $<$<BOOL:${STAR_COOK_D3D12}>:STAR_COOK_DXIL=1>)
