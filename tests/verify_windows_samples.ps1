@@ -38,6 +38,25 @@ try {
         if (!(Test-Path -LiteralPath $pak -PathType Leaf)) {
             throw "Missing $pak"
         }
+        $root = Join-Path $work $game
+        $inventory = Get-Content -LiteralPath (Join-Path $root 'runtime-files.json') -Raw | ConvertFrom-Json
+        $files = @(Get-ChildItem -LiteralPath $root -File -Recurse)
+        if ($files.Count -ne (@($inventory.PSObject.Properties).Count + 1)) {
+            throw "Unexpected file count in $game"
+        }
+        foreach ($item in $files) {
+            $relative = $item.FullName.Substring($root.Length + 1).Replace('\', '/')
+            if ($relative -eq 'runtime-files.json') { continue }
+            $expected = $inventory.PSObject.Properties[$relative].Value
+            if (!$expected -or (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash -ne $expected) {
+                throw "Invalid payload hash for $relative"
+            }
+        }
+        foreach ($notice in 'ThirdPartyLicenses.txt', 'Licenses/sdl3.txt', 'Licenses/entt.txt', 'dependencies.json') {
+            if (!(Test-Path -LiteralPath (Join-Path $root $notice) -PathType Leaf)) {
+                throw "Missing $notice"
+            }
+        }
         & $exe --verify
         if ($LASTEXITCODE -ne 0) {
             throw "$game gameplay check failed with $LASTEXITCODE"

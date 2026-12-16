@@ -351,3 +351,4 @@ if(NOT STAR_MONOLITHIC)
 endif()
 
 add_test(NAME dependency-audit COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/dependency_audit.cmake")
+add_test(NAME package-notices COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/package_notices.cmake")
