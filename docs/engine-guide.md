@@ -71,10 +71,10 @@ StartupScene: Content/start.scene
 cmake -S ./game-module -B ./module-build -G Ninja -DCMAKE_BUILD_TYPE=Development `
     "-DStarEngine_DIR=$PWD/sdk/lib/cmake/StarEngine" "-DSTAR_MODULE_SUFFIX=.dll"
 cmake --build ./module-build --target fixture
-Copy-Item ./module-build/star-m3-game-module.dll ./my-game/
+Copy-Item ./module-build/star-game-module.dll ./my-game/
 ```
 
-关闭编辑器，在副本的项目文件顶层加入 `Modules: ["star-m3-game-module.dll"]`，重开后检查模块日志。
+关闭编辑器，在副本的项目文件顶层加入 `Modules: ["star-game-module.dll"]`，重开后检查模块日志。
 模块仅注册类型，不会自动在场景中创建 Actor。修改代码后停止 Play，重新构建并更新项目中的 DLL，
 使用 **Project → Reload Game Modules**。项目已配置编译命令时也可用 **Build and Reload**。
 

@@ -31,7 +31,7 @@ constexpr std::array beacons{1.7F, 4.1F, 6.8F, 9.4F};
 constexpr math::Vec2 reference_size{960.0F, 640.0F};
 
 struct Options {
-    std::filesystem::path font = STAR_M8_DEFAULT_FONT;
+    std::filesystem::path font = STAR_SIGNAL_RUN_DEFAULT_FONT;
     std::filesystem::path cjk_font;
     unsigned frames = 0;
     bool verify = false;
@@ -68,7 +68,7 @@ Options parseOptions(int argc, char **argv) {
                 throw std::runtime_error("Invalid frame limit");
             }
         } else {
-            throw std::runtime_error("Usage: star-m8-showcase [--frames=N] [--verify] [--demo] [--validation] "
+            throw std::runtime_error("Usage: star-signal-run [--frames=N] [--verify] [--demo] [--validation] "
                                      "[--font=path] [--cjk-font=path]");
         }
     }
@@ -506,7 +506,7 @@ void run(Showcase &game, const std::filesystem::path &assets, const Options &opt
 int main(int argc, char **argv) {
     try {
         const auto options = parseOptions(argc, argv);
-        const auto assets = std::filesystem::canonical(argv[0]).parent_path() / "m8";
+        const auto assets = std::filesystem::canonical(argv[0]).parent_path() / "signal-run";
         Showcase game(assets, options);
         if (options.verify) {
             verify(game);

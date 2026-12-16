@@ -88,9 +88,9 @@ ctest --test-dir $buildDir -L windows-vulkan --output-on-failure
 
 开启选项后，完整 CTest 也会运行 `windows-vulkan-rhi` 和 `windows-vulkan-present`。若构建生成了前向渲染样例，
 `windows-vulkan-forward` 会在同步验证下渲染三帧，并将 PPM 写到构建目录的 `tests/`。Vulkan 实机结果和抓帧步骤见
-[M2 Windows 验收阶段报告](progress/m2/10-windows-acceptance.md)。
+[Windows 平台验收报告](progress/m2/10-windows-acceptance.md)。
 
-## 运行 M4 渲染样例
+## 运行渲染样例
 
 同时启用资产管线和 Slang 的构建会生成 `bin/star-vulkan-forward.exe`。它离屏渲染静态模型并写出 PPM，默认读取构建目录中的 `forward-scene.obj`。
 
@@ -99,9 +99,9 @@ ctest --test-dir $buildDir -L windows-vulkan --output-on-failure
 & "$buildDir/bin/star-vulkan-forward.exe" MetalRoughSpheresNoTextures.glb metal-rough-values.ppm 30 --front
 ```
 
-`--material=` 指定材质文件，`.smdl` 参数按派生数据路径加载模型。标准场景来源、帧时和派生数据复验步骤见 [M4 Windows 验收阶段报告](progress/m4/19-windows-acceptance.md)。
+`--material=` 指定材质文件，`.smdl` 参数按派生数据路径加载模型。标准场景来源、帧时和派生数据复验步骤见 [Windows 渲染验收报告](progress/m4/19-windows-acceptance.md)。
 
-## 运行 M5 编辑器
+## 运行编辑器
 
 具有 Vulkan 1.3 GPU 的 Windows 桌面会话可运行 `star-editor.exe`。开发配置需启用编辑器构建并能找到 `slangc.exe`，运行时沿用上文的依赖 DLL 路径。以下命令启用 Vulkan 同步验证并保存一张界面截图。
 
@@ -113,9 +113,9 @@ $env:VK_LAYER_VALIDATE_SYNC = '1'
 
 日常编辑时可省略 `--frames`。传入 `--project=<文件.starproject>` 以打开项目，或用 `--single-window` 将面板限制在主窗口内。`View > Reset Layout` 可恢复默认停靠布局。
 
-同时设置 `STAR_TEST_WINDOWS_VULKAN=ON` 和 `STAR_TEST_VULKAN=ON` 可运行 Windows Vulkan 专项及通用 Vulkan 场景和三角形样例测试。实机覆盖范围见 [M5 Windows 验收阶段报告](progress/m5/18-windows-acceptance.md)。
+同时设置 `STAR_TEST_WINDOWS_VULKAN=ON` 和 `STAR_TEST_VULKAN=ON` 可运行 Windows Vulkan 专项及通用 Vulkan 场景和三角形样例测试。实机覆盖范围见 [Windows 编辑器验收报告](progress/m5/18-windows-acceptance.md)。
 
-## 运行 M10 D3D11 Basic
+## 运行 D3D11 Basic
 
 在 Windows x64 使用支持 DXBC 的 Slang 和 Windows SDK。编辑器需要 `STAR_BUILD_EDITOR=ON`。
 两个原生示例需要 `STAR_BUILD_SAMPLES=ON`、`STAR_BUILD_PHYSICS=ON` 和 `STAR_PORTABLE_SAMPLES=OFF`。
