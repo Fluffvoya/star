@@ -22,6 +22,9 @@ struct SpriteOutput {
 SpriteOutput vertexMain(SpriteInput input) {
     SpriteOutput output;
     output.position = float4(input.position * view.scale + view.bias, 0.0F, 1.0F);
+#ifdef STAR_D3D11
+    output.position.y = -output.position.y;
+#endif
     output.uv = input.uv;
     output.tint = input.tint;
     return output;

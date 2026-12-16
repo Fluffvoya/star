@@ -1,6 +1,7 @@
 #include "test_support.hpp"
 
 #include "renderer/sprite_renderer.hpp"
+#include "rhi/d3d11.hpp"
 #include "rhi/vulkan.hpp"
 
 #include <array>
@@ -31,13 +32,22 @@ int main(int argc, char **argv) {
         using namespace star::renderer;
         using namespace star::rhi;
 
-        STAR_CHECK(argc == 3 || (argc == 4 && std::string_view(argv[3]) == "--validation"));
-        const bool validation = argc == 4;
-        auto device = createVulkanDevice({.enableValidation = validation});
-        if (!device && device.error() == DeviceError::BackendUnavailable && !validation) {
+        const bool basic = argc == 4 && std::string_view(argv[3]) == "--d3d11";
+        STAR_CHECK(basic || argc == 3 || (argc == 4 && std::string_view(argv[3]) == "--validation"));
+        const bool validation = !basic && argc == 4;
+        auto device = basic ? createD3D11Device() : createVulkanDevice({.enableValidation = validation});
+        if (!basic && !device && device.error() == DeviceError::BackendUnavailable && !validation) {
             return 77;
         }
         STAR_CHECK(device);
+        STAR_CHECK((*device)->getCapabilities().basic == basic);
+        if (basic) {
+            STAR_CHECK(!(*device)->beginCommandList(QueueType::Compute));
+            STAR_CHECK(!(*device)->createShaderModule({ShaderStage::Vertex, {}, "Invalid"}));
+            auto buffer = (*device)->createBuffer({16, BufferUsage::Vertex, MemoryType::Upload, "Generation"});
+            STAR_CHECK(buffer && (*device)->destroy(*buffer) && !(*device)->isAlive(*buffer));
+            STAR_CHECK(!(*device)->destroy(*buffer));
+        }
         if (validation) {
             STAR_CHECK((*device)->getCapabilities().supportsValidation);
         }

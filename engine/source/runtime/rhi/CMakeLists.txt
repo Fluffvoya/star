@@ -12,6 +12,8 @@ star_add_module(RHI rhi
     src/shader_compiler.cpp
     src/device_selection.cpp
     src/d3d12_device.cpp
+    src/d3d11_device.cpp
+    include/rhi/d3d11.hpp
     src/metal_device.cpp
     src/presentation_device.hpp
     src/vulkan_device.cpp
@@ -19,6 +21,9 @@ star_add_module(RHI rhi
 )
 
 target_link_libraries(StarRHI PUBLIC Star::Core PRIVATE SDL3::SDL3)
+if(WIN32)
+    target_link_libraries(StarRHI PRIVATE d3d11 dxgi d3dcompiler dxguid)
+endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     set(metal_cpp_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../third-party/metal-cpp")

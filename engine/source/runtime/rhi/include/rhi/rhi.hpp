@@ -137,6 +137,7 @@ struct Capabilities {
     bool supportsPresentation = false;
     bool supportsBindlessBuffers = false;
     bool supportsIndirectDraw = false;
+    bool basic = false;
 };
 
 struct DeviceCreateInfo {
@@ -196,6 +197,18 @@ struct ShaderModuleDesc {
     std::span<const std::byte> dxil{};
     std::string_view msl{};
     std::string_view entry_point = "main";
+    std::span<const std::byte> dxbc{};
+
+    static ShaderModuleDesc fromWords(ShaderStage stage, std::span<const std::uint32_t> words,
+                                      std::string_view name, const Capabilities &caps) {
+        ShaderModuleDesc desc{stage, {}, name};
+        if (caps.basic) {
+            desc.dxbc = std::as_bytes(words);
+        } else {
+            desc.spirv = words;
+        }
+        return desc;
+    }
 };
 
 enum class FilterMode : std::uint8_t { Nearest, Linear };
