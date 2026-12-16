@@ -1,6 +1,7 @@
 param(
     [string]$PackageDirectory = $PSScriptRoot,
-    [switch]$RequireHashes
+    [switch]$RequireHashes,
+    [switch]$CheckD3D11
 )
 
 $ErrorActionPreference = 'Stop'
@@ -46,6 +47,38 @@ try {
         Write-Output $frames
         if ($status -ne 0 -or ($frames -join ' ') -notmatch 'Presented 12 (platformer )?frames on ') {
             throw "$game presentation check failed with $status"
+        }
+        if ($CheckD3D11) {
+            $drivers = $env:VK_DRIVER_FILES
+            $legacyDrivers = $env:VK_ICD_FILENAMES
+            try {
+                foreach ($mode in 'explicit', 'fallback') {
+                    $options = @('--frames=12')
+                    if ($mode -eq 'explicit') {
+                        $options += '--d3d11'
+                    } else {
+                        $env:VK_DRIVER_FILES = Join-Path $work 'absent-driver.json'
+                        $env:VK_ICD_FILENAMES = $env:VK_DRIVER_FILES
+                    }
+                    $log = Join-Path $work "$game-$mode.log"
+                    $frames = & $exe @options 2> $log
+                    $status = $LASTEXITCODE
+                    $diagnostics = Get-Content -LiteralPath $log
+                    Write-Output $diagnostics
+                    Write-Output $frames
+                    if ($status -ne 0 -or ($frames -join ' ') -notmatch 'RHI=d3d11 tier=Basic' -or
+                        ($frames -join ' ') -notmatch 'Presented 12 (platformer )?frames on D3D11 Basic') {
+                        throw "$game failed D3D11 $mode"
+                    }
+                    if ($mode -eq 'fallback' -and
+                        ($diagnostics -join ' ') -notmatch '--d3d12 .*unavailable.*--vulkan .*unavailable') {
+                        throw "$game fallback order was not verified"
+                    }
+                }
+            } finally {
+                $env:VK_DRIVER_FILES = $drivers
+                $env:VK_ICD_FILENAMES = $legacyDrivers
+            }
         }
         Rename-Item -LiteralPath $pak -NewName 'Game.pak.disabled'
         try {

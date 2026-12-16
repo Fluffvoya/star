@@ -133,6 +133,22 @@ struct Game {
     float sound_cooldown = 0.0F;
     float audio_peak = 0.0F;
     unsigned effects = 0;
+    math::Vec3 dust_origin{};
+
+    // The next impact cannot occur until this burst has expired.
+    void appendDust(std::vector<Box> &boxes) const {
+        const float t = 0.55F - sound_cooldown;
+        if (!effects || t >= 0.4F) {
+            return;
+        }
+        const float radius = 0.045F * (1.0F - t / 0.4F);
+        for (float side : {-1.0F, 1.0F}) {
+            for (float speed : {-0.8F, -0.3F, 0.4F, 0.9F}) {
+                const math::Vec3 offset{speed * t, 0.06F + t * (1.9F - 4.5F * t), side * (0.52F + 0.7F * t)};
+                boxes.push_back({dust_origin + offset, {radius, radius, radius}, {}, {0.86F, 0.72F, 0.52F}});
+            }
+        }
+    }
 
     static Game create() {
         auto world = require(physics3d::PhysicsScene::create(), "Cannot create the 3D physics world");
@@ -179,6 +195,7 @@ struct Game {
             settings.gain = 0.45F;
             settings.position = crate_state.position;
             require(audio_engine.play(sound.path, settings), "Cannot play the crate sound");
+            dust_origin = crate_state.position - math::Vec3{0, 0.5F, 0};
             sound_cooldown = 0.55F;
             ++effects;
         }
@@ -202,9 +219,14 @@ void verify(const ImpactSound &sound, const SampleContent &assets) {
         game.tick({}, false, audio_engine, sound, true);
     }
     input.update(std::array{WindowEvent{.type = WindowEventType::KeyDown, .code = SDL_SCANCODE_D}});
+    std::vector<Box> particles;
     for (int step = 0; step < 240 && game.crateState().position.x < goal_x; ++step) {
         game.tick(input.read("Gameplay", "Move").value, false, audio_engine, sound, true);
+        if (particles.empty())
+            game.appendDust(particles);
     }
+    if (particles.size() != 8)
+        throw std::runtime_error("Expected one CPU dust burst");
     if (game.playerState().position.x < 1.0F || game.crateState().position.x < goal_x || game.effects == 0 ||
         game.audio_peak <= 0.01F) {
         throw std::runtime_error("The scripted character did not push the crate to the goal with audible PCM");
@@ -244,6 +266,8 @@ void run(const Options &options, const SampleContent &assets, const ImpactSound 
     double elapsed = 0.0;
     bool jump_queued = false;
     bool won = false;
+    std::vector<Box> boxes;
+    boxes.reserve(level.size() + 4 + 8);
     unsigned presented = 0;
     while (options.frames == 0 || presented < options.frames) {
         const auto events = surface.window().pollEvents();
@@ -284,7 +308,8 @@ void run(const Options &options, const SampleContent &assets, const ImpactSound 
 
         const auto player = game.playerState().position;
         const auto crate = game.crateState();
-        std::vector<Box> boxes(level.begin(), level.end());
+        boxes.assign(level.begin(), level.end());
+        game.appendDust(boxes);
         boxes.push_back({{goal_x + 0.5F, 0.01F, 0.0F}, {0.55F, 0.01F, 1.25F}, {}, {0.23F, 0.66F, 0.39F}});
         boxes.push_back({crate.position, {0.5F, 0.5F, 0.5F}, crate.rotation, {0.93F, 0.50F, 0.20F}});
         boxes.push_back({player + math::Vec3{0, 0.63F, 0}, {0.30F, 0.60F, 0.25F}, {}, {0.21F, 0.76F, 0.79F}});

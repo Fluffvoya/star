@@ -11,6 +11,10 @@ The current runtime modules provide Core utilities, an SDL3-backed Platform laye
 asynchronous runs, priority queues, parallel-for helpers, and nested-safe job waiting. See the
 [M0 Jobs progress report](docs/progress/m0/02-jobs.md) for its API constraints and validation status.
 
+On Windows, the editor and native Shipping samples accept `--d3d11` for the Basic renderer.
+See the [Windows verification guide](docs/windows-build.md#运行-m10-d3d11-basic) and
+[M10 results](docs/progress/m10/README.md) for fallback behavior and release checks.
+
 ## Prerequisites
 
 - CMake 3.28 or newer
