@@ -69,8 +69,17 @@ if(CMAKE_BUILD_TYPE MATCHES "^(Profile|Shipping)$" AND
     message(FATAL_ERROR "Profile/Shipping require monolithic, locked dependencies and no editor")
 endif()
 if(STAR_SHIPPING_DEPS)
+    if(MINGW)
+        set(star_expected_triplet x64-mingw-static)
+    elseif(WIN32)
+        set(star_expected_triplet x64-windows-static-md)
+    elseif(APPLE)
+        set(star_expected_triplet arm64-osx)
+    else()
+        set(star_expected_triplet x64-linux)
+    endif()
     if(NOT VCPKG_MANIFEST_MODE OR NOT VCPKG_MANIFEST_INSTALL OR STAR_SYSTEM_PORTS OR
-       NOT VCPKG_TARGET_TRIPLET MATCHES "^(x64-windows-static-md|x64-mingw-static|x64-linux|arm64-osx)$" OR
+       NOT VCPKG_TARGET_TRIPLET STREQUAL star_expected_triplet OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR
        NOT VCPKG_MANIFEST_DIR STREQUAL CMAKE_SOURCE_DIR)
         message(FATAL_ERROR "Use the pinned vcpkg manifest and platform static triplet for release")
     endif()

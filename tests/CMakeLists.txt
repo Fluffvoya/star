@@ -149,6 +149,11 @@ if(TARGET StarTool)
             "-Dplatform=windows" "-Dcrash_launcher=$<TARGET_FILE:StarGameCrashTest>"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cook_project_cli.cmake")
         set_tests_properties(windows-game-crash-dump PROPERTIES TIMEOUT 30)
+        if(NOT STAR_MONOLITHIC)
+            # These fixtures copy the launcher out of the development DLL directory.
+            set_tests_properties(windows-game-settings windows-game-crash-dump PROPERTIES
+                ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:StarGame>")
+        endif()
     elseif(TARGET StarGameCrashTest AND UNIX)
         add_test(NAME unix-game-crash-report COMMAND "${CMAKE_COMMAND}"
             "-Dtool=$<TARGET_FILE:StarTool>" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/cook-cli"
@@ -352,3 +357,6 @@ endif()
 
 add_test(NAME dependency-audit COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/dependency_audit.cmake")
 add_test(NAME package-notices COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/package_notices.cmake")
+add_test(NAME dependency-presets COMMAND "${CMAKE_COMMAND}" -DSTAR_CHECK_ONLY=ON
+    -P "${PROJECT_SOURCE_DIR}/tools/verify_dependency_matrix.cmake")
+add_test(NAME dependency-system-packages COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/system_packages.cmake")

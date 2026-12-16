@@ -30,3 +30,17 @@ cmake -DSTAR_PRESET=mac-shipping -DSTAR_SET=game -P tools/bootstrap.cmake
 示例包的 dependencies.json 按目标 triplet 已安装的运行库候选汇总，排除已卸载记录、已知工具包和 Platformer 不使用的 GLM。它可能包含未进入最终二进制的组件。Licenses 与 ThirdPartyLicenses.txt 还包括固定源码和附加声明。runtime-files.json 记录 Windows 和 Linux 包内文件的 SHA256，不含清单自身；macOS 记录签名前 Resources 的内容，签名交由 codesign 验证。
 
 WinLibs GCC 16.2.0 / MinGW-w64 14.0.0 使用校验后的原始声明，首次联网打包缓存到 .local/notices。其他 MinGW 组合通过 STAR_SAMPLE_LICENSE_FILES 提供 gcc-gpl3、gcc-runtime、mingw-w64 和 winpthreads 四项。Linux 额外分发的编译器运行库及平台再分发条款需在正式发布前另行核对。
+
+## 本地验收
+
+`cmake -DSTAR_CHECK_ONLY=ON -P tools/verify_dependency_matrix.cmake` 只检查三平台 12 组预设的名称和映射。省略 STAR_CHECK_ONLY 才会依次运行当前主机的 Debug minimal、Development full、Profile game 和 Shipping game。MinGW 单独指定 STAR_MINGW=ON。完整运行前先准备 libclang 和平台开发环境，选择没有同名历史归档的输出目录。矩阵脚本不会在其他主机执行，也不替代 GPU、干净机器和签名验证。
+
+审计在 dependencies/versions.json 写出目标 triplet 的已安装版本和 feature。WinLibs 多后端 Shipping 游戏的[参考清单](../../cmake/dependencies/references/win-shipping-x64-mingw-game.json)由 bootstrap 自动对比。升级时先在单独目录通过 Audit.cmake 导出实际版本，复查差异、补丁、许可和两个游戏包后，再更新参考文件。其他平台需完成各自验收后建立参考，不能直接复制 Windows 结果。
+
+### 工具与平台配置
+
+- Windows 的 MSVC 示例按 /MD 部署。脚本在 VCToolsRedistDir 查找 x64 安装包，或由 `-DSTAR_VC_REDIST=...` 指定，缺失时停止打包。第三方库的静态链接方式和 CRT 模式分别检查。Windows SDK、Apple SDK、编译器和 libclang 仍需在宿主安装。
+- STAR_SET=full 或 tools 显式要求 StarHeaderTool。找不到 libclang 时可用 STAR_LIBCLANG_INCLUDE_DIR、STAR_LIBCLANG_LIBRARY 和 STAR_CLANG_DRIVER 指定同一 LLVM 安装。STAR_SPIRV_VAL 可选指定验证器。这些参数通过 bootstrap 和矩阵入口转发。未自动锁定 LLVM、DXC、SPIR-V Tools 或平台 SDK 的全部版本。
+- 每个构建目录单独加锁，工具下载阶段使用共享锁。STAR_SAMPLE_PACKAGE_DIR 可指定新的绝对发布目录。不得将不同编译器、目标架构或 SDK 混入旧的 CMake 缓存。
+- macOS arm64 通过仓库的 arm64-osx triplet 和预设传入 13.0 部署目标。Linux 的发布环境需自行准备包含目标编译器的固定容器，记录镜像摘要并验证符号需求。
+- 开发版的系统包探测以 Config 包和最小编译链接为准。系统提供的 FreeType 和 HarfBuzz 必须成组满足检查，Vulkan 相关三项同理。部分发行版仅提供 pkg-config 时会多构建一些 vcpkg 依赖。

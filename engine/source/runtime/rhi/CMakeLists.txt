@@ -41,9 +41,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
 endif()
 
 if(STAR_BUILD_D3D12)
-    if(MINGW)
-        find_library(D3D12_LIB NAMES d3d12 HINTS ${CMAKE_CXX_IMPLICIT_LINK_DIRECTORIES} REQUIRED)
-    endif()
     set_target_properties(Microsoft::DirectX12-Core Microsoft::DirectX12-Layers GPUOpen::D3D12MemoryAllocator
         PROPERTIES MAP_IMPORTED_CONFIG_DEVELOPMENT Release MAP_IMPORTED_CONFIG_PROFILE Release
                    MAP_IMPORTED_CONFIG_SHIPPING Release)
