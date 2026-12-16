@@ -1,21 +1,22 @@
-# Star Engine
+# Star Engine 1.0
 
-Star Engine is a C++23 game engine under development. Local validation covers Linux x64 and Windows x64
-(MinGW-w64) for the M0 infrastructure, M1 reflection and serialization, and M2 RHI and Vulkan milestones.
-See the [milestone reports](docs/progress/README.md) for stage-by-stage results and platform coverage.
+Star Engine is a C++23 game engine with a scene editor, native game modules, asset cooking and standalone
+game packaging. Start with the [engine guide](docs/engine-guide.md) or the [full build guide](docs/build.md).
+The Windows x64 development kit includes a starter project, the SDK, and two playable Shipping samples.
 
-Architecture decisions are recorded under [docs/adr/](docs/adr/README.md), and the implementation baseline that
-they summarize lives in [docs/architecture/implementation-plan.md](docs/architecture/implementation-plan.md).
+- Open the extracted kit with `start.cmd` to edit the starter scene on D3D11 Basic.
+- For source builds, use Development `full` for the editor and Shipping `game` for standalone games.
+  See the [dependency bootstrap guide](docs/architecture/dependency-bootstrap.md) for locked tools and presets.
+- Check the [milestone reports](docs/progress/README.md) for platform coverage and
+  [Windows verification guide](docs/windows-build.md#运行-m10-d3d11-basic) for renderer checks.
+- See the [implementation plan](docs/architecture/implementation-plan.md) and
+  [architecture decisions](docs/adr/README.md) for the design baseline.
 
-The current runtime modules provide Core utilities, an SDL3-backed Platform layer, and a Jobs scheduler with
-asynchronous runs, priority queues, parallel-for helpers, and nested-safe job waiting. See the
-[M0 Jobs progress report](docs/progress/m0/02-jobs.md) for its API constraints and validation status.
+## Manual configuration
 
-On Windows, the editor and native Shipping samples accept `--d3d11` for the Basic renderer.
-See the [Windows verification guide](docs/windows-build.md#运行-m10-d3d11-basic) and
-[M10 results](docs/progress/m10/README.md) for fallback behavior and release checks.
+The following notes cover individual targets and local development without the full bootstrap workflow.
 
-## Prerequisites
+### Prerequisites
 
 - CMake 3.28 or newer
 - Ninja
@@ -53,7 +54,7 @@ cmake --build --preset linux-dev
 ctest --preset linux-dev --output-on-failure
 ```
 
-Set `-DSTAR_BUILD_ASSET_PIPELINE=OFF` to configure a runtime-only build without the source asset
+Set `-DSTAR_BUILD_ASSET_PIPELINE=OFF` to configure a build without the source asset
 importers or the forward rendering import sample. The Renderer module consumes derived model and
 texture assets. With the vcpkg toolchain, CMake selects the `asset-pipeline` manifest feature when
 the source asset tools are enabled.

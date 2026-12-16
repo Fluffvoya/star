@@ -1,0 +1,9 @@
+StarFile: Scene
+Version: 1
+Scene: {Name: Start}
+GameObjects:
+  - Guid: "c7c8d64123cf418283733e967645025e"
+    Order: 0
+    Name: Origin
+    Components:
+      - {Type: "star::Transform", position: [0, 0, 0]}

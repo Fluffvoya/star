@@ -1,0 +1,6 @@
+StarFile: Project
+Version: 1
+Name: Starter
+EngineVersion: "1.0.0"
+GameVersion: "0.1.0"
+StartupScene: Content/start.scene

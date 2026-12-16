@@ -2,7 +2,7 @@
 
 本指南沿用验收使用的 MinGW-w64 x64、vcpkg、Ninja 和 CMake。在仓库根目录打开 PowerShell。确认 `g++.exe`、`cmake.exe`（3.28 或更新版本）和 `ninja.exe` 可从 `PATH` 找到，`VCPKG_ROOT` 指向包含 `scripts/buildsystems/vcpkg.cmake` 的 vcpkg 安装目录。
 
-新构建优先使用[跨平台依赖入口](architecture/dependency-bootstrap.md)。MinGW 示例可执行 `cmake -DSTAR_PRESET=win-shipping -DSTAR_SET=game -DSTAR_MINGW=ON -DSTAR_PACKAGE=ON -P tools/bootstrap.cmake`。本页历史验收中的混合前缀和未锁定发布配置仅用于解释旧报告，当前 Profile 和 Shipping 会拒绝这些配置。
+1.0 编辑器、SDK 和单体游戏请按[完整构建指南](build.md)构建。下方分项命令供历史验收参考。新构建优先使用[跨平台依赖入口](architecture/dependency-bootstrap.md)。MinGW 示例可执行 `cmake -DSTAR_PRESET=win-shipping -DSTAR_SET=game -DSTAR_MINGW=ON -DSTAR_PACKAGE=ON -P tools/bootstrap.cmake`。本页历史验收中的混合前缀和未锁定发布配置仅用于解释旧报告，当前 Profile 和 Shipping 会拒绝这些配置。
 
 ## 配置和构建
 
