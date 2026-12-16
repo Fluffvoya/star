@@ -11,7 +11,7 @@
 | M6 | [物理、音频、输入、2D](m6/README.md) | [物理、音频与两个示例](m8/10-linux-acceptance.md#m6-物理音频与-2d) | [M6 收尾与 Windows 复验](m6/24-m6-completion.md) |
 | M7 | [图形后端](m7/README.md) | [Vulkan 呈现与 GPU 剔除](m7/06-vulkan-gpu-culling.md) | [Windows 双后端验收](m7/08-windows-acceptance.md) |
 | M8 | [动画与游戏 UI](m8/README.md) | [动画、游戏 UI 与 Signal Run](m8/10-linux-acceptance.md#m8-动画与游戏-ui) | [混合节点与 Windows 总验收](m8/09-authored-blends-and-acceptance.md) |
-| M9 | [打包与发布](m9/README.md) | [输入、UI 与双示例发布包](m9/28-input-ui-shipping.md) | Windows 本机通过，干净机器与其他平台待验收 |
+| M9 | [打包与发布](m9/README.md) | [输入、UI 与双示例发布包](m9/28-input-ui-shipping.md) | 主要功能完成，发布验收待关闭 |
 
 各报告记录对应阶段的交付范围和实测结果。Windows 上复验时参照 [构建与测试指南](../windows-build.md)。
 
