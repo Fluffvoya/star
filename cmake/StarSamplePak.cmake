@@ -74,11 +74,46 @@ function(star_sample_pak target)
         set(STAR_SAMPLE_RUNTIME_DIRS "" CACHE STRING "Extra runtime search directories for release samples")
         set(STAR_SAMPLE_LICENSE_FILES "" CACHE STRING "Third-party sample licenses as Name=path entries")
         set(STAR_SAMPLE_PACKAGE_DIR "${CMAKE_BINARY_DIR}/packages" CACHE PATH "Sample release directory")
+        set(required_ports)
+        set(extra_sources)
+        if(target STREQUAL "StarPushBoxes")
+            list(APPEND required_ports glm)
+        endif()
+        if(TARGET StarVulkanRuntime)
+            list(APPEND required_ports volk vulkan-headers vulkan-memory-allocator)
+        endif()
+        if(STAR_BUILD_D3D12)
+            list(APPEND required_ports directx-headers directx12-agility d3d12-memory-allocator)
+        endif()
+        if(STAR_MIMALLOC_AVAILABLE)
+            list(APPEND required_ports mimalloc)
+        endif()
+        if(STAR_BUILD_SKELETAL_ANIMATION)
+            list(APPEND required_ports ozz-animation)
+        endif()
+        if(APPLE)
+            list(APPEND extra_sources metal-cpp)
+        endif()
+        set(runtime_dirs "${STAR_SAMPLE_RUNTIME_DIRS}")
+        if(MINGW)
+            get_filename_component(compiler_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+            list(APPEND runtime_dirs "${compiler_bin}")
+            if(CMAKE_CXX_COMPILER_VERSION STREQUAL "16.2.0" AND EXISTS "${compiler_bin}/../version_info.txt")
+                file(STRINGS "${compiler_bin}/../version_info.txt" winlibs LIMIT_COUNT 1)
+                if(winlibs MATCHES "gcc-16[.]2[.]0-mingw-w64ucrt-14[.]0[.]0")
+                    list(APPEND package_args "-Dwinlibs_notices=${PROJECT_SOURCE_DIR}/.local/notices")
+                endif()
+            endif()
+            list(APPEND package_args "-Dmingw_runtime=ON")
+        endif()
         add_custom_target(${target}Package
             COMMAND "${CMAKE_COMMAND}" "-Dlauncher=$<TARGET_FILE:${target}>" "-Dpak=${pak}"
                 "-Doutput_dir=${STAR_SAMPLE_PACKAGE_DIR}" "-Dgame_name=${package_name}"
                 "-Dgame_version=${PROJECT_VERSION}" "-Dstar_license=${PROJECT_SOURCE_DIR}/LICENSE"
-                "-Druntime_dirs=${STAR_SAMPLE_RUNTIME_DIRS}" "-Dlicense_files=${STAR_SAMPLE_LICENSE_FILES}"
+                "-Druntime_dirs=${runtime_dirs}" "-Dlicense_files=${STAR_SAMPLE_LICENSE_FILES}"
+                "-Dstar_prefix=${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}"
+                "-Drequired_ports=${required_ports}" "-Dextra_sources=${extra_sources}"
+                "-DSTAR_OFFLINE=${STAR_OFFLINE}"
                 "-Dsample_config=$<CONFIG>" ${package_args} -P "${PROJECT_SOURCE_DIR}/cmake/${packager}"
             DEPENDS ${target} ${target}Pak
             VERBATIM)
