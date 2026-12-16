@@ -9,6 +9,7 @@
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 
 namespace star::sample::push_boxes {
@@ -97,6 +98,16 @@ void renderBoxes(SDL_Renderer *renderer, float width, float height, math::Vec3 c
     }
 }
 #else
+// Test the support vertex of the local unit cube against each clip plane.
+static bool outsideFrustum(const glm::mat4 &clip) {
+    const auto rows = glm::transpose(clip);
+    const auto outside = [](glm::vec4 plane) {
+        return plane.w + std::abs(plane.x) + std::abs(plane.y) + std::abs(plane.z) < 0.0F;
+    };
+    return outside(rows[3] + rows[0]) || outside(rows[3] - rows[0]) || outside(rows[3] + rows[1]) ||
+           outside(rows[3] - rows[1]) || outside(rows[2]) || outside(rows[3] - rows[2]);
+}
+
 BoxPainter::BoxPainter(rhi::Device &device, rhi::TextureFormat format, const SampleContent &assets) : m_device(device) {
     const auto vert =
         assets.shader(device.getCapabilities().basic ? "push-boxes-vertex.dxbc" : "push-boxes-vertex.spv");
@@ -188,9 +199,12 @@ void BoxPainter::render(rhi::CommandList &commands, rhi::TextureHandle target, s
         const auto rotation = glm::mat4_cast(glm::quat(q.w, q.x, q.y, q.z));
         const auto model =
             glm::scale(glm::translate(glm::mat4(1.0F), toGlm(box.position)) * rotation, toGlm(box.half_size));
-        const BoxConstants constants{camera_clip * model,
-                                     {rotation[0], rotation[1], rotation[2]},
-                                     {box.color.x, box.color.y, box.color.z, 1.0F}};
+        const auto clip = camera_clip * model;
+        if (outsideFrustum(clip)) {
+            continue;
+        }
+        const BoxConstants constants{
+            clip, {rotation[0], rotation[1], rotation[2]}, {box.color.x, box.color.y, box.color.z, 1.0F}};
         commands.pushConstants(&constants, sizeof(constants));
         commands.drawIndexed(36);
     }

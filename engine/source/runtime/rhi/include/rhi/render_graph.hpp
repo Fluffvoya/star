@@ -82,6 +82,8 @@ struct RenderTextureReuse {
 
 struct CompiledRenderGraph {
     std::vector<RenderPassHandle> passOrder;
+    // Parallel to passOrder. A graphics fallback still needs a Basic-compatible pass body.
+    std::vector<QueueType> queues;
     std::vector<RenderBarrier> barriers;
     std::vector<RenderResourceLifetime> lifetimes;
     std::vector<RenderTransientTexture> transientTextures;
@@ -101,7 +103,7 @@ class STAR_RHI_API RenderGraph final {
     createTexture(std::string_view name, const RenderTextureDesc &description);
     [[nodiscard]] std::expected<RenderPassHandle, RenderGraphError> addPass(const RenderPassDesc &description);
     [[nodiscard]] std::expected<CompiledRenderGraph, RenderGraphError>
-    compile(std::span<const RenderTextureHandle> outputs = {}) const;
+    compile(std::span<const RenderTextureHandle> outputs = {}, const Capabilities &caps = {}) const;
     [[nodiscard]] std::string_view getPassName(RenderPassHandle pass) const noexcept;
     void clear() noexcept;
 

@@ -12,6 +12,7 @@
 #include <deque>
 #include <exception>
 #include <functional>
+#include <latch>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -112,9 +113,9 @@ namespace {
 
 class Scheduler final {
   public:
-    Scheduler() {
-        const std::uint32_t worker_count = configuredWorkerCount();
+    Scheduler() : Scheduler(configuredWorkerCount()) {}
 
+    explicit Scheduler(std::uint32_t worker_count) : m_ready(worker_count) {
         m_queues.reserve(worker_count);
         for (std::uint32_t index = 0; index < worker_count; ++index) {
             m_queues.push_back(std::make_unique<WorkerQueue>());
@@ -125,6 +126,8 @@ class Scheduler final {
             for (std::uint32_t index = 0; index < worker_count; ++index) {
                 m_workers.emplace_back(&Scheduler::workerLoop, this, index);
             }
+            // Do not publish the scheduler while workers are still entering the CRT.
+            m_ready.wait();
         } catch (...) {
             requestStop();
             m_workers.clear();
@@ -296,6 +299,7 @@ class Scheduler final {
 
     void workerLoop(std::size_t worker_index) {
         g_current_scheduler = this;
+        m_ready.count_down();
 
         while (true) {
             if (std::optional<Task> task = tryTake(worker_index)) {
@@ -315,6 +319,7 @@ class Scheduler final {
     }
 
     std::vector<std::unique_ptr<WorkerQueue>> m_queues;
+    std::latch m_ready;
     std::vector<std::jthread> m_workers;
     std::mutex m_submission_mutex;
     std::mutex m_idle_mutex;

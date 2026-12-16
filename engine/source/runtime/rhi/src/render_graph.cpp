@@ -40,8 +40,8 @@ std::expected<RenderPassHandle, RenderGraphError> RenderGraph::addPass(const Ren
     }
 }
 
-std::expected<CompiledRenderGraph, RenderGraphError>
-RenderGraph::compile(std::span<const RenderTextureHandle> outputs) const try {
+std::expected<CompiledRenderGraph, RenderGraphError> RenderGraph::compile(std::span<const RenderTextureHandle> outputs,
+                                                                          const Capabilities &caps) const try {
     if (m_passes.size() > std::numeric_limits<std::uint32_t>::max()) {
         return std::unexpected(RenderGraphError::AllocationFailed);
     }
@@ -138,6 +138,14 @@ RenderGraph::compile(std::span<const RenderTextureHandle> outputs) const try {
         const std::uint32_t passIndex = ready.top();
         ready.pop();
         compiled.passOrder.push_back(RenderPassHandle{passIndex});
+        const auto type = m_passes[passIndex].type;
+        QueueType queue = QueueType::Graphics;
+        if (!caps.basic && type == RenderPassType::Compute && caps.supportsComputeQueue) {
+            queue = QueueType::Compute;
+        } else if (!caps.basic && type == RenderPassType::Copy && caps.supportsCopyQueue) {
+            queue = QueueType::Copy;
+        }
+        compiled.queues.push_back(queue);
         for (const std::uint32_t dependent : dependents[passIndex]) {
             if (--indegree[dependent] == 0) {
                 ready.push(dependent);

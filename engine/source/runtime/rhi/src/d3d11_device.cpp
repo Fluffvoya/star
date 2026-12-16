@@ -39,6 +39,7 @@ struct Chain {
     ComPtr<IDXGISwapChain1> swap;
     SwapchainInfo info{};
     TextureHandle image;
+    Texture back_buffer;
     bool vsync = false;
 };
 struct Shader {
@@ -77,7 +78,7 @@ struct Pipeline {
 struct EndPass {};
 struct Bind {
     GraphicsPipelineHandle pipeline;
-    std::vector<BindGroupHandle> groups;
+    size_t offset, count;
 };
 struct Vertex {
     BufferHandle buffer;
@@ -105,12 +106,17 @@ struct Copy {
     BufferHandle src, dst;
     UINT bytes;
 };
-using Bytes = std::vector<std::byte>;
+struct Constants {
+    size_t offset, size;
+};
 using Command = std::variant<RenderPassBeginInfo, EndPass, D3D11_VIEWPORT, D3D11_RECT, Bind, Vertex, Index, Draw,
-                             Upload, Download, Copy, Bytes>;
+                             Upload, Download, Copy, Constants>;
 class List final : public CommandList {
   public:
     std::vector<Command> stream;
+    // Offsets survive vector growth. Retain capacity between submissions.
+    std::vector<BindGroupHandle> bindings;
+    std::vector<std::byte> constants;
     std::optional<DeviceError> error;
     bool active = false;
     template <class T> void record(T cmd) noexcept {
@@ -136,7 +142,9 @@ class List final : public CommandList {
     }
     void bindGraphicsPipeline(GraphicsPipelineHandle p, std::span<const BindGroupHandle> groups) noexcept override {
         try {
-            record(Bind{p, {groups.begin(), groups.end()}});
+            const auto offset = bindings.size();
+            bindings.insert(bindings.end(), groups.begin(), groups.end());
+            record(Bind{p, offset, groups.size()});
         } catch (...) {
             error = DeviceError::OutOfMemory;
         }
@@ -150,7 +158,9 @@ class List final : public CommandList {
         }
         auto ptr = static_cast<const std::byte *>(data);
         try {
-            record(Bytes(ptr, ptr + size));
+            const auto offset = constants.size();
+            constants.insert(constants.end(), ptr, ptr + size);
+            record(Constants{offset, size});
         } catch (...) {
             error = DeviceError::OutOfMemory;
         }
@@ -582,15 +592,16 @@ class BasicDevice final : public Device {
             return stale;
         if (c->image.isValid())
             return stateError;
-        Texture t;
+        auto &t = c->back_buffer;
         t.back = true;
         t.desc.width = c->info.width;
         t.desc.height = c->info.height;
         t.desc.format = c->info.format;
-        if (FAILED(c->swap->GetBuffer(0, IID_PPV_ARGS(&t.gpu))) ||
-            FAILED(m_device->CreateRenderTargetView(t.gpu.Get(), nullptr, &t.color)))
+        // D3D11 flip chains keep buffer zero stable until ResizeBuffers.
+        if (!t.color && (FAILED(c->swap->GetBuffer(0, IID_PPV_ARGS(&t.gpu))) ||
+                         FAILED(m_device->CreateRenderTargetView(t.gpu.Get(), nullptr, &t.color))))
             return failure;
-        auto image = m_textures.emplace(std::move(t));
+        auto image = m_textures.emplace(t);
         if (image)
             c->image = *image;
         return image;
@@ -604,6 +615,7 @@ class BasicDevice final : public Device {
         if (c->image.isValid())
             return stateError;
         m_context->ClearState();
+        c->back_buffer = {};
         if (FAILED(c->swap->ResizeBuffers(0, w, height, DXGI_FORMAT_UNKNOWN, 0)))
             return failure;
         c->info.width = w;
@@ -649,6 +661,7 @@ class BasicDevice final : public Device {
 
   private:
     struct Playback {
+        const List *list = nullptr;
         Texture *target = nullptr;
         Pipeline *pipeline = nullptr;
         Vertex vertex{};
@@ -680,7 +693,7 @@ class BasicDevice final : public Device {
         if (!s.target)
             return stateError;
         m_context->ClearState();
-        s = {};
+        s = Playback{s.list};
         return {};
     }
     Result<> play(Playback &, const D3D11_VIEWPORT &v) {
@@ -695,10 +708,10 @@ class BasicDevice final : public Device {
         auto p = m_pipelines.get(cmd.pipeline);
         if (!p)
             return stale;
-        if (cmd.groups.size() != p->layout.groups.size())
+        if (cmd.count != p->layout.groups.size())
             return invalid;
         for (auto &slot : p->slots) {
-            auto g = m_groups.get(cmd.groups[slot.group]);
+            auto g = m_groups.get(s.list->bindings[cmd.offset + slot.group]);
             if (!g)
                 return stale;
             if (g->layout != p->layout.groups[slot.group])
@@ -740,7 +753,8 @@ class BasicDevice final : public Device {
         }
         return {};
     }
-    Result<> play(Playback &s, const Bytes &data) {
+    Result<> play(Playback &s, Constants cmd) {
+        const auto data = std::span(s.list->constants).subspan(cmd.offset, cmd.size);
         auto p = s.pipeline;
         if (!p || data.size() != p->layout.size)
             return invalid;
@@ -887,7 +901,7 @@ class BasicDevice final : public Device {
                 return stateError;
             auto &list = **it;
             list.active = false;
-            Playback playback;
+            Playback playback{&list};
             Result<> result;
             if (list.error)
                 result = std::unexpected(*list.error);
@@ -897,6 +911,8 @@ class BasicDevice final : public Device {
                 result = std::visit([&](const auto &op) { return play(playback, op); }, item);
             }
             list.stream.clear();
+            list.constants.clear();
+            list.bindings.clear();
             list.error.reset();
             if (!result || playback.target) {
                 m_context->ClearState();
