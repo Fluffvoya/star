@@ -256,6 +256,12 @@ STAR_TEST(renderGraphOrdersDependenciesAndCullsUnusedPasses) {
     STAR_CHECK(graph.addPass({"Unused", star::rhi::RenderPassType::Compute, write_unused}));
 
     const std::array<star::rhi::RenderTextureHandle, 1> outputs{*output};
+    star::rhi::Capabilities caps{.supportsComputeQueue = true, .supportsCopyQueue = true};
+    const auto modern = graph.compile({}, caps);
+    STAR_CHECK(modern && modern->queues.size() == 3 && modern->queues.back() == star::rhi::QueueType::Compute);
+    caps.basic = true;
+    const auto basic = graph.compile({}, caps);
+    STAR_CHECK(basic && basic->queues.size() == 3 && basic->queues.back() == star::rhi::QueueType::Graphics);
     const auto compiled = graph.compile(outputs);
     STAR_CHECK(compiled);
     STAR_CHECK(compiled->passOrder.size() == 2);
