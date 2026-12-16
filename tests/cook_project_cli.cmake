@@ -1,3 +1,8 @@
+get_filename_component(tool_dir "${tool}" DIRECTORY)
+if(NOT EXISTS "${tool_dir}/star-package/dependencies/PackageManifest.cmake")
+    message(FATAL_ERROR "Missing package manifest script next to StarTool")
+endif()
+
 string(RANDOM LENGTH 12 ALPHABET 0123456789abcdef suffix)
 set(root "${work}/${suffix}")
 set(project "${root}/game.starproject")
