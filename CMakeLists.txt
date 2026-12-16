@@ -179,6 +179,13 @@ if(STAR_BUILD_SAMPLES)
     add_subdirectory(samples/platformer)
     add_subdirectory(samples/m8-showcase)
     add_subdirectory(samples/push-boxes)
+    if(WIN32 AND TARGET StarPlatformerPackage AND TARGET StarPushBoxesPackage)
+        add_custom_target(StarWindowsSampleKit
+            COMMAND "${CMAKE_COMMAND}" "-Doutput_dir=${STAR_SAMPLE_PACKAGE_DIR}"
+                -P "${PROJECT_SOURCE_DIR}/cmake/WindowsSampleKit.cmake"
+            DEPENDS StarPlatformerPackage StarPushBoxesPackage
+            VERBATIM)
+    endif()
 endif()
 
 if(STAR_BUILD_TESTS AND BUILD_TESTING)
