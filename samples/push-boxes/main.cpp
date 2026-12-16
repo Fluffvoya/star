@@ -37,6 +37,7 @@ constexpr math::Vec3 crate_start{-1.0F, 0.55F, 0.0F};
 constexpr float goal_x = 4.0F;
 
 struct Options {
+    std::string_view backend;
     std::filesystem::path profile_path = "push-boxes-bindings.yaml";
     bool verify = false;
     bool demo = false;
@@ -48,6 +49,16 @@ Options parseOptions(int argc, char **argv) {
     Options options;
     for (int index = 1; index < argc; ++index) {
         const std::string_view argument(argv[index]);
+        if (argument == "--d3d11" || argument == "--vulkan" || argument == "--d3d12") {
+#if defined(STAR_PORTABLE_SAMPLES)
+            throw std::runtime_error("Native RHI selection requires STAR_PORTABLE_SAMPLES=OFF");
+#else
+            if (!options.backend.empty())
+                throw std::runtime_error("Select only one RHI");
+            options.backend = argument;
+            continue;
+#endif
+        }
         if (argument == "--verify") {
             options.verify = true;
         } else if (argument == "--demo") {
@@ -63,8 +74,8 @@ Options parseOptions(int argc, char **argv) {
                 throw std::runtime_error("Frame limit must be a positive integer");
             }
         } else {
-            throw std::runtime_error(
-                "Usage: star-push-boxes [--bindings=path] [--verify] [--demo] [--validation] [--frames=N]");
+            throw std::runtime_error("Usage: star-push-boxes [--bindings=path] [--verify] [--demo] [--validation] "
+                                     "[--d3d11|--vulkan|--d3d12] [--frames=N]");
         }
     }
     return options;
@@ -214,7 +225,7 @@ void run(const Options &options, const SampleContent &assets, const ImpactSound 
                            .height = 720,
                            .vulkan = true,
                            .gamepads = true},
-                          options.validation);
+                          options.validation, options.backend);
     BoxPainter painter(surface.device(), surface.colorFormat(), assets);
 #endif
     auto output = audio::AudioEngine::create();

@@ -10,6 +10,9 @@ struct GridFragment {
 
 [shader("vertex")]
 GridFragment vertexMain(GridVertex vertex) {
+#ifdef STAR_D3D11
+    vertex.position.y = -vertex.position.y;
+#endif
     return {vertex.position, vertex.color};
 }
 

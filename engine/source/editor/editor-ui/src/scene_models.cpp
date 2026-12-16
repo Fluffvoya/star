@@ -46,7 +46,10 @@ static_assert(sizeof(DrawConstants) == 20 * sizeof(float));
     const auto bytes = file->getBytes();
     std::vector<std::uint32_t> words(bytes.size() / sizeof(std::uint32_t));
     std::memcpy(words.data(), bytes.data(), bytes.size());
-    return device.createShaderModule({stage, words, "Scene Model Shader"}).value_or(rhi::ShaderModuleHandle{});
+    return device
+        .createShaderModule(
+            rhi::ShaderModuleDesc::fromWords(stage, words, "Scene Model Shader", device.getCapabilities()))
+        .value_or(rhi::ShaderModuleHandle{});
 }
 
 } // namespace
@@ -223,9 +226,14 @@ SceneModels::SceneModels(rhi::Device &device, const std::filesystem::path &shade
     : m_impl(std::make_unique<Impl>(device)) {
 #if defined(STAR_EDITOR_MODEL_IMPORT)
     auto &impl = *m_impl;
-    impl.vertex_shader = loadShader(device, shader_directory / "scene-model-vertex.spv", rhi::ShaderStage::Vertex);
-    impl.fragment_shader =
-        loadShader(device, shader_directory / "scene-model-fragment.spv", rhi::ShaderStage::Fragment);
+    impl.vertex_shader = loadShader(
+        device,
+        shader_directory / (device.getCapabilities().basic ? "scene-model-vertex.dxbc" : "scene-model-vertex.spv"),
+        rhi::ShaderStage::Vertex);
+    impl.fragment_shader = loadShader(
+        device,
+        shader_directory / (device.getCapabilities().basic ? "scene-model-fragment.dxbc" : "scene-model-fragment.spv"),
+        rhi::ShaderStage::Fragment);
     const auto layout = device.createPipelineLayout({
         .bind_groups = {},
         .push_constant_size = sizeof(DrawConstants),

@@ -75,7 +75,7 @@ class SampleContent {
     [[nodiscard]] std::vector<std::uint32_t> shader(std::string_view name) const {
         const auto bytes = read(name);
         if (bytes.empty() || bytes.size() % sizeof(std::uint32_t) != 0) {
-            throw std::runtime_error("Invalid SPIR-V asset: " + std::string(name));
+            throw std::runtime_error("Invalid shader asset: " + std::string(name));
         }
         std::vector<std::uint32_t> words(bytes.size() / sizeof(std::uint32_t));
         std::memcpy(words.data(), bytes.data(), bytes.size());

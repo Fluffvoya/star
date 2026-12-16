@@ -96,7 +96,7 @@ struct UiUniforms {
 static_assert(sizeof(UiVertex) == 20, "ImGui vertex layout must match the pipeline description");
 static_assert(sizeof(UiUniforms) == 16, "Uniform size must match the shader constant buffer");
 
-[[nodiscard]] std::vector<std::uint32_t> load_spirv(const std::filesystem::path &path) {
+[[nodiscard]] std::vector<std::uint32_t> loadShaderWords(const std::filesystem::path &path) {
     std::ifstream file(path, std::ios::binary);
     if (!file) {
         return {};
@@ -315,22 +315,20 @@ std::expected<std::unique_ptr<ImGuiLayer>, UiError> ImGuiLayer::create(const ImG
     implementation->device = options.device;
     implementation->color_format = options.color_format;
 
-    const std::vector<std::uint32_t> vertex_spirv = load_spirv(options.shader_directory / "imgui-ui-vertex.spv");
-    const std::vector<std::uint32_t> fragment_spirv = load_spirv(options.shader_directory / "imgui-ui-fragment.spv");
-    if (vertex_spirv.empty() || fragment_spirv.empty()) {
+    const std::vector<std::uint32_t> vertex_words =
+        loadShaderWords(options.shader_directory /
+                        (options.device->getCapabilities().basic ? "imgui-ui-vertex.dxbc" : "imgui-ui-vertex.spv"));
+    const std::vector<std::uint32_t> fragment_words =
+        loadShaderWords(options.shader_directory /
+                        (options.device->getCapabilities().basic ? "imgui-ui-fragment.dxbc" : "imgui-ui-fragment.spv"));
+    if (vertex_words.empty() || fragment_words.empty()) {
         return std::unexpected(UiError{"Missing ImGui shaders in " + options.shader_directory.string()});
     }
 
-    auto vertex_shader = options.device->createShaderModule(rhi::ShaderModuleDesc{
-        .stage = rhi::ShaderStage::Vertex,
-        .spirv = vertex_spirv,
-        .debugName = "ImGui Vertex",
-    });
-    auto fragment_shader = options.device->createShaderModule(rhi::ShaderModuleDesc{
-        .stage = rhi::ShaderStage::Fragment,
-        .spirv = fragment_spirv,
-        .debugName = "ImGui Fragment",
-    });
+    auto vertex_shader = options.device->createShaderModule(rhi::ShaderModuleDesc::fromWords(
+        rhi::ShaderStage::Vertex, vertex_words, "imgui-ui vertex", options.device->getCapabilities()));
+    auto fragment_shader = options.device->createShaderModule(rhi::ShaderModuleDesc::fromWords(
+        rhi::ShaderStage::Fragment, fragment_words, "imgui-ui fragment", options.device->getCapabilities()));
     if (!vertex_shader || !fragment_shader) {
         return std::unexpected(UiError{"Failed to create ImGui shader modules"});
     }
@@ -500,7 +498,9 @@ std::expected<std::unique_ptr<ImGuiLayer>, UiError> ImGuiLayer::create(const ImG
     io.Fonts->SetTexID((ImTextureID)(std::uintptr_t)1);
     io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
     if (options.native_window) {
-        implementation->sdl_backend = ImGui_ImplSDL3_InitForVulkan(static_cast<SDL_Window *>(options.native_window));
+        implementation->sdl_backend =
+            (options.device->getCapabilities().basic ? ImGui_ImplSDL3_InitForD3D : ImGui_ImplSDL3_InitForVulkan)(
+                static_cast<SDL_Window *>(options.native_window));
         if (implementation->sdl_backend && options.enable_platform_viewports &&
             (io.BackendFlags & ImGuiBackendFlags_PlatformHasViewports) != 0) {
             io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;

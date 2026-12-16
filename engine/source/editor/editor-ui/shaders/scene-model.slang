@@ -27,6 +27,9 @@ ModelFragment vertexMain(ModelVertex vertex) {
                       vertex.position.z * instance.positionZ + instance.positionW;
     output.normal = vertex.normal;
     output.color = instance.baseColor.rgb;
+#ifdef STAR_D3D11
+    output.position.y = -output.position.y;
+#endif
     return output;
 }
 
