@@ -1,5 +1,9 @@
 # M9 打包与发布
 
+**主要功能完成，发布验收待关闭。**
+
+两个 Shipping 示例已通过 Windows 开发机独立目录验证，仍需在未安装开发环境的 Windows 机器上验收。Linux 和 macOS 实机验收暂缓。Windows 数字签名为可选项，已接入，尚未实测。
+
 验收依据为[实现方案 §20](../../architecture/implementation-plan.md#m9-打包与发布)、[资产格式 ADR](../../adr/0011-asset-formats.md)及[构建产物 ADR](../../adr/0017-build-artifacts.md)。
 
 | 阶段 | 交付 | 状态 |
@@ -13,5 +17,6 @@
 | 06 | [统一打包命令](13-package-command.md)、[编辑器面板](17-editor-package.md)及 [Windows ZIP 包体](08-windows-package.md) | Windows 本机通过，签名未实测，Linux 与 macOS 已接入包体流程 |
 | 07 | [Windows Shipping 示例发布验证](09-windows-shipping-samples.md) | 两个示例的 [Pak 包体](11-shipping-sample-paks.md)和[跨平台打包目标](27-portable-samples.md)通过本机独立目录验收 |
 | 08 | [输入、UI 与双示例发布包](28-input-ui-shipping.md) | Windows Development 29/29，两个 Shipping ZIP 通过本机复验，干净机器待验收 |
+| 09 | [双示例签名与公证参数](29-sample-signing.md) | Windows 缺失配置、签名工具失败和无签名打包通过检查，真实证书待验证 |
 
-本轮按维护者确认在当前 Windows 机器验收。Linux 和 macOS 实机验收另行执行，相关图形后端记录见 [M7 实机检查](../m7/README.md)。
+相关图形后端记录见 [M7 实机检查](../m7/README.md)。
