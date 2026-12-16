@@ -1,0 +1,6 @@
+include("${VCPKG_ROOT_DIR}/triplets/x64-windows.cmake")
+if(PORT STREQUAL "sdl3")
+    set(VCPKG_LIBRARY_LINKAGE dynamic)
+elseif(PORT MATCHES "^(mimalloc|ozz-animation|coacd|msdfgen)$")
+    set(VCPKG_LIBRARY_LINKAGE static)
+endif()

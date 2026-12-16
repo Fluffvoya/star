@@ -1,0 +1,7 @@
+include("${VCPKG_ROOT_DIR}/triplets/arm64-osx.cmake")
+if(PORT STREQUAL "sdl3")
+    set(VCPKG_LIBRARY_LINKAGE dynamic)
+elseif(PORT MATCHES "^(mimalloc|ozz-animation|coacd|msdfgen)$")
+    set(VCPKG_LIBRARY_LINKAGE static)
+endif()
+set(VCPKG_OSX_DEPLOYMENT_TARGET 13.0)
