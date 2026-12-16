@@ -3,9 +3,11 @@
 #include "core/guid.hpp"
 #include "platform/input_codes.hpp"
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
 #include <optional>
 #include <set>
@@ -24,6 +26,15 @@ constexpr std::array<std::string_view, 3> action_types{"Button", "Axis1D", "Axis
 
 auto invalid(std::string path) {
     return std::unexpected(ArchiveError{ArchiveErrorCode::InvalidInput, std::move(path)});
+}
+
+const std::string *unknownField(const Mapping &mapping, std::initializer_list<std::string_view> names) {
+    for (const auto &[key, value] : mapping) {
+        if (std::ranges::find(names, key) == names.end()) {
+            return &key;
+        }
+    }
+    return nullptr;
 }
 
 template <class T> const T *field(const Mapping &mapping, std::string_view key) {
@@ -108,6 +119,9 @@ std::expected<Binding, ArchiveError> parseBinding(const ArchiveValue &value, con
     if (fields == nullptr || text(*fields, "Id").empty()) {
         return invalid(path + "/Id");
     }
+    if (const auto *key = unknownField(*fields, {"Id", "Control", "Contribution", "DeadZone"})) {
+        return invalid(path + "/" + *key);
+    }
     const auto control = parseControl(text(*fields, "Control"));
     if (!control) {
         return invalid(path + "/Control");
@@ -140,6 +154,9 @@ std::expected<Action, ArchiveError> parseAction(const ArchiveValue &value, const
     if (fields == nullptr || text(*fields, "Name").empty()) {
         return invalid(path + "/Name");
     }
+    if (const auto *key = unknownField(*fields, {"Name", "Type", "Bindings", "Modifiers"})) {
+        return invalid(path + "/" + *key);
+    }
     const auto type = parseEnum<ActionType>(text(*fields, "Type"), action_types);
     if (!type) {
         return invalid(path + "/Type");
@@ -153,6 +170,10 @@ std::expected<Action, ArchiveError> parseAction(const ArchiveValue &value, const
         const auto *modifiers = field<Mapping>(*fields, "Modifiers");
         if (modifiers == nullptr) {
             return invalid(path + "/Modifiers");
+        }
+        if (const auto *key =
+                unknownField(*modifiers, {"SmoothingSeconds", "HoldSeconds", "TapCount", "TapWindowSeconds"})) {
+            return invalid(path + "/Modifiers/" + *key);
         }
         const auto read = [&]<class T>(std::string_view key, T &target) {
             if (modifiers->contains(key)) {
@@ -184,6 +205,9 @@ std::expected<ActionMap, ArchiveError> parseMap(const ArchiveValue &value, const
     const auto *fields = std::get_if<Mapping>(&value.value);
     if (fields == nullptr || text(*fields, "Name").empty()) {
         return invalid(path + "/Name");
+    }
+    if (const auto *key = unknownField(*fields, {"Name", "Enabled", "Actions"})) {
+        return invalid(path + "/" + *key);
     }
     const auto enabled = text(*fields, "Enabled");
     if (fields->contains("Enabled") && enabled != "true" && enabled != "false") {
@@ -246,11 +270,24 @@ std::expected<void, ArchiveError> validateOverrides(std::span<const BindingOverr
 InputActions::InputActions(std::vector<ActionMap> maps) : m_maps(std::move(maps)) {}
 
 std::expected<InputActions, ArchiveError> InputActions::readYaml(std::string_view source) {
-    const auto document = readDocument(source, "InputActions");
+    const auto document = serialization::readYaml(source);
     if (!document) {
         return std::unexpected(document.error());
     }
-    const auto *list = field<Sequence>(document->fields, "Maps");
+    return readArchive(*document);
+}
+
+std::expected<InputActions, ArchiveError> InputActions::readArchive(const ArchiveDocument &document) {
+    if (document.type_name != "InputActions") {
+        return std::unexpected(ArchiveError{ArchiveErrorCode::TypeMismatch, "/Type"});
+    }
+    if (document.version != 1) {
+        return std::unexpected(ArchiveError{ArchiveErrorCode::UnsupportedVersion, "/Version"});
+    }
+    if (const auto *key = unknownField(document.fields, {"Maps"})) {
+        return invalid("/" + *key);
+    }
+    const auto *list = field<Sequence>(document.fields, "Maps");
     if (list == nullptr) {
         return invalid("/Maps");
     }

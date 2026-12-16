@@ -186,6 +186,12 @@ bool readElement(const ArchiveValue &value, ElementIndex parent, std::vector<Ele
     if (!mapping || depth > 64 || elements.size() >= 4096) {
         return false;
     }
+    constexpr std::array<std::string_view, 6> keys{"Type", "Id", "Text", "OnClick", "Class", "Children"};
+    for (const auto &[key, field] : *mapping) {
+        if (std::ranges::find(keys, key) == keys.end()) {
+            return false;
+        }
+    }
     const auto *type_field = member(*mapping, "Type");
     const auto type = type_field ? elementType(scalar(*type_field).value_or("")) : std::nullopt;
     if (!type) {
@@ -228,9 +234,7 @@ bool readElement(const ArchiveValue &value, ElementIndex parent, std::vector<Ele
     return true;
 }
 
-} // namespace
-
-std::expected<std::vector<StyleRule>, UiError> readStyleSheet(std::string_view source) {
+std::expected<std::vector<StyleRule>, UiError> parseStyle(std::string_view source, Sequence *output) {
     using Variables = std::map<std::string, std::string_view, std::less<>>;
     Variables variables;
     std::vector<StyleRule> rules;
@@ -251,6 +255,7 @@ std::expected<std::vector<StyleRule>, UiError> readStyleSheet(std::string_view s
         }
         const auto name = trim(source.substr(0, open));
         const bool root = name == ":root";
+        Sequence declarations;
         StyleRule rule;
         if (!root && !selector(rule, name)) {
             return std::unexpected(UiError::InvalidStyle);
@@ -278,10 +283,18 @@ std::expected<std::vector<StyleRule>, UiError> readStyleSheet(std::string_view s
                 if (root || !declaration(rule.style, key, value)) {
                     return std::unexpected(UiError::InvalidStyle);
                 }
+                if (output) {
+                    declarations.push_back({std::string(key)});
+                    declarations.push_back({std::string(value)});
+                }
             }
             body = end == std::string_view::npos ? std::string_view{} : trim(body.substr(end + 1));
         }
         if (!root) {
+            if (output) {
+                output->push_back(
+                    {Mapping{{"Selector", {std::string(name)}}, {"Declarations", {std::move(declarations)}}}});
+            }
             rules.push_back(std::move(rule));
         }
         source = trim(source.substr(close + 1));
@@ -289,10 +302,50 @@ std::expected<std::vector<StyleRule>, UiError> readStyleSheet(std::string_view s
     return rules;
 }
 
+} // namespace
+
+std::expected<std::vector<StyleRule>, UiError> readStyleSheet(std::string_view source) {
+    return parseStyle(source, nullptr);
+}
+
+std::expected<ArchiveDocument, UiError> cookStyleSheet(std::string_view source) {
+    Sequence rules;
+    if (auto result = parseStyle(source, &rules); !result) {
+        return std::unexpected(result.error());
+    }
+    return ArchiveDocument{"UIStyle", 1, {{"Rules", {std::move(rules)}}}};
+}
+
+std::expected<std::vector<StyleRule>, UiError> readStyleArchive(const ArchiveDocument &document) {
+    const auto *value = member(document.fields, "Rules");
+    const auto *rules = value ? std::get_if<Sequence>(&value->value) : nullptr;
+    if (!rules || document.version != 1 || document.type_name != "UIStyle") {
+        return std::unexpected(UiError::InvalidStyle);
+    }
+    std::vector<StyleRule> result;
+    for (const auto &entry : *rules) {
+        const auto *map = std::get_if<Mapping>(&entry.value);
+        const auto *name = map ? member(*map, "Selector") : nullptr;
+        const auto *list = map ? member(*map, "Declarations") : nullptr;
+        const auto *fields = list ? std::get_if<Sequence>(&list->value) : nullptr;
+        StyleRule rule;
+        if (!name || !selector(rule, scalar(*name).value_or("")) || !fields || fields->size() % 2 != 0) {
+            return std::unexpected(UiError::InvalidStyle);
+        }
+        for (std::size_t i = 0; i < fields->size(); i += 2) {
+            if (!declaration(rule.style, scalar((*fields)[i]).value_or(""), scalar((*fields)[i + 1]).value_or(""))) {
+                return std::unexpected(UiError::InvalidStyle);
+            }
+        }
+        result.push_back(std::move(rule));
+    }
+    return result;
+}
+
 std::expected<std::vector<Element>, UiError> readDocument(const ArchiveDocument &document) {
     const auto *root = member(document.fields, "Root");
     std::vector<Element> result;
-    if (document.type_name != "UIDocument" || document.version != 1 || !root ||
+    if (document.type_name != "UIDocument" || document.version != 1 || document.fields.size() != 1 || !root ||
         !readElement(*root, no_element, result, 0)) {
         return std::unexpected(UiError::InvalidDocument);
     }

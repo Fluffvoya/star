@@ -14,6 +14,11 @@
 #include "asset/skinned_model.hpp"
 #include "asset/sprite_atlas_asset.hpp"
 #include "asset/tilemap_asset.hpp"
+#include "input/input_actions.hpp"
+#if defined(STAR_COOK_UI)
+#include "ui/ui_document.hpp"
+#include "ui/ui_text.hpp"
+#endif
 #include "platform/mapped_file.hpp"
 #include "scene/components.hpp"
 #include "scene/scene_archive.hpp"
@@ -543,6 +548,49 @@ std::expected<ConvertedAsset, CookPlanError> convertAsset(World &world, [[maybe_
     const auto bytes = mapped->getBytes();
     const std::string_view source{reinterpret_cast<const char *>(bytes.data()), bytes.size()};
     const auto extension = location.source.extension();
+    if (!location.sub_asset_index && extension == ".input") {
+        const auto document = readYaml(source);
+        if (!document) {
+            return invalidAsset("InputActions", document.error().path);
+        }
+        const auto actions = input::InputActions::readArchive(*document);
+        if (!actions) {
+            return invalidAsset("InputActions", actions.error().path);
+        }
+        return encodeAsset("InputActions", writeBinary(*document));
+    }
+#if defined(STAR_COOK_UI)
+    if (!location.sub_asset_index && (extension == ".ui" || extension == ".strings")) {
+        const bool layout = extension == ".ui";
+        const auto type = layout ? "UIDocument" : "StringTable";
+        const auto document = readYaml(source);
+        if (!document || (layout ? !ui::readDocument(*document) : !ui::readStringTable(*document))) {
+            return invalidAsset(type, "/Properties");
+        }
+        return encodeAsset(type, writeBinary(*document));
+    }
+    if (!location.sub_asset_index && extension == ".uss") {
+        const auto style = ui::cookStyleSheet(source);
+        if (!style) {
+            return invalidAsset("UIStyle", "/Rules");
+        }
+        return encodeAsset("UIStyle", writeBinary(*style));
+    }
+    if (!location.sub_asset_index && (extension == ".ttf" || extension == ".otf")) {
+        const auto key = makeDerivedDataKey(bytes, meta, std::string(platform) + "-msdf-1");
+        if (!key) {
+            return invalidAsset("Font", "/Settings");
+        }
+        if (auto hit = cache.read(*key); hit && *hit && ui::FontAtlas::loadCooked(**hit)) {
+            return ConvertedAsset{{"Font", std::move(**hit)}, {}};
+        }
+        auto font = encodeAsset("Font", ui::FontAtlas::cookFont(bytes));
+        if (font) {
+            static_cast<void>(cache.store(*key, font->payload.bytes));
+        }
+        return font;
+    }
+#endif
 #if defined(STAR_COOK_SLANGC)
     if (!location.sub_asset_index && extension == ".slang") {
         return cookFragment(content, content / location.source, bytes, meta, platform, cache);

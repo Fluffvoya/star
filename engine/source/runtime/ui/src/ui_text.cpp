@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <new>
@@ -144,7 +145,7 @@ std::expected<StringTable, UiError> readStringTable(const serialization::Archive
     const auto language = document.fields.find("Language");
     const auto strings = document.fields.find("Strings");
     if (document.type_name != "StringTable" || document.version != 1 || language == document.fields.end() ||
-        strings == document.fields.end()) {
+        strings == document.fields.end() || document.fields.size() != 2) {
         return std::unexpected(UiError::InvalidDocument);
     }
     const auto locale = stringValue(language->second);
@@ -277,6 +278,96 @@ struct FontAtlas::State {
     std::uint32_t next_x = 1, next_y = 1, row_height = 0;
     std::uint64_t revision = 1;
 };
+
+std::expected<std::vector<std::byte>, TextError> FontAtlas::cookFont(std::span<const std::byte> bytes) try {
+    auto atlas = create();
+    if (!atlas || !atlas->addFont(bytes)) {
+        return std::unexpected(TextError::InvalidFont);
+    }
+    for (char ch = 32; ch < 127; ++ch) {
+        if (auto shaped = atlas->shape(std::string_view(&ch, 1), 24); !shaped) {
+            return std::unexpected(shaped.error());
+        }
+    }
+    const auto &state = *atlas->m_state;
+    std::vector<std::byte> data;
+    const auto word = [&](std::uint32_t value) {
+        for (unsigned i = 0; i < 4; ++i) {
+            data.push_back(static_cast<std::byte>((value >> (8 * i)) & 255U));
+        }
+    };
+    word(0x31464d53U);
+    word(static_cast<std::uint32_t>(state.glyphs.size()));
+    const auto rows = state.next_y + state.row_height;
+    word(rows);
+    for (const auto &[key, entry] : state.glyphs) {
+        word(std::get<1>(key));
+        for (const auto v :
+             {entry.plane.x, entry.plane.y, entry.atlas.x, entry.atlas.y, entry.atlas.width, entry.atlas.height}) {
+            word(std::bit_cast<std::uint32_t>(v));
+        }
+    }
+    data.insert(data.end(), state.bitmap.begin(),
+                state.bitmap.begin() + static_cast<std::ptrdiff_t>(rows * state.width * 4));
+    data.insert(data.end(), bytes.begin(), bytes.end());
+    return data;
+} catch (const std::bad_alloc &) {
+    return std::unexpected(TextError::AllocationFailed);
+}
+
+std::expected<FontAtlas, TextError> FontAtlas::loadCooked(std::span<const std::byte> bytes) try {
+    const auto invalid = std::unexpected(TextError::InvalidFont);
+    if (bytes.size() < 12) {
+        return invalid;
+    }
+    const auto word = [&] {
+        std::uint32_t value = 0;
+        for (unsigned i = 0; i < 4; ++i) {
+            value |= std::to_integer<std::uint32_t>(bytes[i]) << (8 * i);
+        }
+        bytes = bytes.subspan(4);
+        return value;
+    };
+    if (word() != 0x31464d53U) {
+        return invalid;
+    }
+    const auto count = word();
+    const auto rows = word();
+    if (count == 0 || count > 4096 || rows == 0 || rows >= 1024 || bytes.size() <= count * 28U + rows * 4096U) {
+        return invalid;
+    }
+    auto atlas = create(1024, 1024);
+    if (!atlas) {
+        return std::unexpected(atlas.error());
+    }
+    auto &state = *atlas->m_state;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const auto glyph = word();
+        std::array<float, 6> values{};
+        for (auto &v : values) {
+            v = std::bit_cast<float>(word());
+            if (!std::isfinite(v) || std::abs(v) > 4096.0F) {
+                return invalid;
+            }
+        }
+        const auto [left, top, x, y, w, h] = values;
+        if (x < 0 || y < 0 || w < 0 || h < 0 || x + w > 1024 || y + h > static_cast<float>(rows) ||
+            !state.glyphs.emplace(std::tuple{0U, glyph, 24U}, CachedGlyph{{left, top, w, h}, {x, y, w, h}}).second) {
+            return invalid;
+        }
+    }
+    std::copy_n(bytes.begin(), rows * 4096U, state.bitmap.begin());
+    state.next_y = rows + 1;
+    state.revision += count;
+    if (!atlas->addFont(bytes.subspan(rows * 4096U)) ||
+        std::get<1>(state.glyphs.rbegin()->first) >=
+            static_cast<unsigned long>(state.faces.front()->face->num_glyphs)) {
+        return invalid;
+    }
+    return atlas;
+} catch (const std::bad_alloc &) {
+    return std::unexpected(TextError::AllocationFailed);
+}
 
 FontAtlas::FontAtlas(std::unique_ptr<State> state) : m_state(std::move(state)) {}
 FontAtlas::~FontAtlas() = default;

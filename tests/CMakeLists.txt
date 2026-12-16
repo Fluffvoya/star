@@ -116,6 +116,12 @@ if(TARGET StarTool)
         "-Dtool=$<TARGET_FILE:StarTool>" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/cook-cli"
         "-Dplatform=${star_cook_test_platform}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cook_project_cli.cmake")
+    if(TARGET StarUI)
+        add_test(NAME cook-input-ui COMMAND "${CMAKE_COMMAND}"
+            "-Dtool=$<TARGET_FILE:StarTool>" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/cook-cli"
+            "-Dplatform=${star_cook_test_platform}" "-Dsource=${PROJECT_SOURCE_DIR}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cook_input_ui.cmake")
+    endif()
     if(STAR_TEST_D3D12 AND STAR_COOK_D3D12 AND TARGET StarGame)
         add_test(NAME d3d12-packaged-scene COMMAND "${CMAKE_COMMAND}"
             "-Dtool=$<TARGET_FILE:StarTool>" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/native-game"

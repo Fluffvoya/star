@@ -20,6 +20,8 @@ class STAR_INPUT_API InputActions final {
   public:
     [[nodiscard]] static std::expected<InputActions, serialization::ArchiveError> readYaml(std::string_view source);
     [[nodiscard]] static std::expected<InputActions, serialization::ArchiveError>
+    readArchive(const serialization::ArchiveDocument &document);
+    [[nodiscard]] static std::expected<InputActions, serialization::ArchiveError>
     load(const std::filesystem::path &path);
 
     [[nodiscard]] std::expected<PlayerInput, serialization::ArchiveError>

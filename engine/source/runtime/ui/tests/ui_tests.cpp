@@ -47,6 +47,21 @@ auto document() {
 }
 
 STAR_TEST(uiLayoutCascadesStylesAndInheritsTextColor) {
+    const auto cooked = cookStyleSheet(sheet);
+    STAR_CHECK(cooked);
+    const auto binary = serialization::writeBinary(*cooked);
+    STAR_CHECK(binary);
+    const auto archive = serialization::readBinary(*binary);
+    STAR_CHECK(archive);
+    const auto rules = readStyleArchive(*archive);
+    const auto original = readStyleSheet(sheet);
+    STAR_CHECK(rules && original && rules->size() == 4 && rules->size() == original->size());
+    STAR_CHECK((*rules)[1].style.background == (*original)[1].style.background);
+    STAR_CHECK((*rules)[2].pseudo == PseudoClass::Focus && (*rules)[2].class_name == "action");
+    auto malformed = *archive;
+    malformed.version++;
+    STAR_CHECK(!readStyleArchive(malformed));
+    STAR_CHECK(!cookStyleSheet(".action { color: var(--missing); }"));
     auto doc = document();
     const auto first = doc.find("first");
     const auto second = doc.find("second");
