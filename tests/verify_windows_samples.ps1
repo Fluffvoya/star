@@ -1,10 +1,27 @@
 param(
-    [Parameter(Mandatory = $true)]
-    [string]$PackageDirectory
+    [string]$PackageDirectory = $PSScriptRoot,
+    [switch]$RequireHashes
 )
 
 $ErrorActionPreference = 'Stop'
 $packages = (Resolve-Path -LiteralPath $PackageDirectory).Path
+$games = 'star-platformer', 'star-push-boxes'
+$manifest = Join-Path $packages 'sample-hashes.json'
+$hashes = $null
+if ($RequireHashes -or (Test-Path -LiteralPath $manifest)) {
+    $hashes = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+    if ($null -eq $hashes) {
+        throw "Empty manifest: $manifest"
+    }
+}
+foreach ($game in $games) {
+    $file = "$game.zip"
+    $hash = (Get-FileHash -LiteralPath (Join-Path $packages $file) -Algorithm SHA256).Hash
+    Write-Output "$game SHA256 $hash"
+    if ($null -ne $hashes -and $hash -ne $hashes.$file) {
+        throw "SHA256 mismatch for $file"
+    }
+}
 $work = Join-Path ([System.IO.Path]::GetTempPath()) ("star-shipping-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $work | Out-Null
 Write-Output "Verification directory $work"
@@ -12,9 +29,8 @@ $originalPath = $env:PATH
 Push-Location -LiteralPath $work
 try {
     $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
-    foreach ($game in 'star-platformer', 'star-push-boxes') {
+    foreach ($game in $games) {
         $zip = Join-Path $packages "$game.zip"
-        Write-Output "$game SHA256 $((Get-FileHash -LiteralPath $zip).Hash)"
         Expand-Archive -LiteralPath $zip -DestinationPath $work
         $exe = Join-Path $work "$game\$game.exe"
         $pak = Join-Path $work "$game\Content\Game.pak"
@@ -33,8 +49,10 @@ try {
         }
         Rename-Item -LiteralPath $pak -NewName 'Game.pak.disabled'
         try {
-            & $exe --verify
-            if ($LASTEXITCODE -ne 1) {
+            $log = Join-Path $work "$game-missing-pak.log"
+            $process = Start-Process -FilePath $exe -ArgumentList '--verify' -Wait -PassThru -WindowStyle Hidden `
+                -RedirectStandardError $log
+            if ($process.ExitCode -ne 1 -or !(Select-String -LiteralPath $log -SimpleMatch 'Cannot open sample Pak:')) {
                 throw "$game did not report a missing Pak as expected"
             }
         } finally {

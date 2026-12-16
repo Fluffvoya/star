@@ -18,5 +18,6 @@
 | 07 | [Windows Shipping 示例发布验证](09-windows-shipping-samples.md) | 两个示例的 [Pak 包体](11-shipping-sample-paks.md)和[跨平台打包目标](27-portable-samples.md)通过本机独立目录验收 |
 | 08 | [输入、UI 与双示例发布包](28-input-ui-shipping.md) | Windows Development 29/29，两个 Shipping ZIP 通过本机复验，干净机器待验收 |
 | 09 | [双示例签名与公证参数](29-sample-signing.md) | Windows 缺失配置、签名工具失败和无签名打包通过检查，真实证书待验证 |
+| 10 | [Windows 双示例验收包](30-windows-sample-kit.md) | 本机 SDL D3D11 与 Vulkan 共四个 ZIP 通过，干净机器待验收 |
 
 相关图形后端记录见 [M7 实机检查](../m7/README.md)。
