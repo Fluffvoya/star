@@ -185,7 +185,7 @@ struct Game {
 void verify(const ImpactSound &sound, const SampleContent &assets) {
     auto audio_engine = require(audio::AudioEngine::create(audio::OutputMode::Offline), "Cannot open offline mixer");
     auto game = Game::create();
-    auto bindings = SampleInput::read(assets.text("push-boxes-input.yaml"));
+    auto bindings = SampleInput::read(assets.document("push-boxes-input.yaml"));
     auto &input = bindings.player;
     for (int step = 0; step < 25; ++step) {
         game.tick({}, false, audio_engine, sound, true);
@@ -225,7 +225,7 @@ void run(const Options &options, const SampleContent &assets, const ImpactSound 
     auto audio_engine = require(std::move(output), "Audio initialization failed");
     std::cout << (offline ? "No output device. Using offline mixing.\n" : "Default audio device started\n");
     auto game = Game::create();
-    auto bindings = SampleInput::read(assets.text("push-boxes-input.yaml"), options.profile_path);
+    auto bindings = SampleInput::read(assets.document("push-boxes-input.yaml"), options.profile_path);
     auto &input = bindings.player;
     auto *native = static_cast<SDL_Window *>(surface.window().getNativeHandle());
     std::optional<std::uint32_t> gamepad;

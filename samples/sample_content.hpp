@@ -2,6 +2,7 @@
 
 #include "asset/pak.hpp"
 #include "platform/mapped_file.hpp"
+#include "serialization/archive.hpp"
 
 #include <array>
 #include <cstring>
@@ -61,6 +62,14 @@ class SampleContent {
     [[nodiscard]] std::string text(std::string_view name) const {
         const auto bytes = read(name);
         return {reinterpret_cast<const char *>(bytes.data()), bytes.size()};
+    }
+
+    [[nodiscard]] serialization::ArchiveDocument document(std::string_view name) const {
+        auto result = m_archive ? serialization::readBinary(read(name)) : serialization::readYaml(text(name));
+        if (!result) {
+            throw std::runtime_error("Invalid sample document: " + std::string(name) + result.error().path);
+        }
+        return std::move(*result);
     }
 
     [[nodiscard]] std::vector<std::uint32_t> shader(std::string_view name) const {
