@@ -30,6 +30,9 @@ VertexOutput vertexMain(VertexInput input) {
     output.normal = input.normal.x * box.normalX.xyz + input.normal.y * box.normalY.xyz +
                     input.normal.z * box.normalZ.xyz;
     output.color = box.color.rgb;
+#ifdef STAR_D3D11
+    output.position.y = -output.position.y;
+#endif
     return output;
 }
 

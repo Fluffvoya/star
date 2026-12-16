@@ -26,7 +26,7 @@ constexpr std::size_t k_vertex_count = (2 * k_grid_radius + 1) * 4;
 const LogCategory k_viewport_log("SceneViewport", LogLevel::Info);
 using MatrixElements = std::array<float, 16>;
 
-[[nodiscard]] std::vector<std::uint32_t> readSpirv(const std::filesystem::path &path) {
+[[nodiscard]] std::vector<std::uint32_t> readShaderWords(const std::filesystem::path &path) {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     const auto size = file.tellg();
     if (size <= 0 || size % sizeof(std::uint32_t) != 0) {
@@ -56,15 +56,20 @@ SceneViewport::~SceneViewport() {
 
 std::expected<void, UiError> SceneViewport::initialize(const std::filesystem::path &shader_directory) {
     m_models = std::make_unique<SceneModels>(m_device, shader_directory);
-    const auto vertex = readSpirv(shader_directory / "scene-viewport-vertex.spv");
-    const auto fragment = readSpirv(shader_directory / "scene-viewport-fragment.spv");
-    const auto vertex_shader = m_device.createShaderModule({rhi::ShaderStage::Vertex, vertex, "Viewport Vertex"});
+    const auto vertex =
+        readShaderWords(shader_directory / (m_device.getCapabilities().basic ? "scene-viewport-vertex.dxbc"
+                                                                             : "scene-viewport-vertex.spv"));
+    const auto fragment =
+        readShaderWords(shader_directory / (m_device.getCapabilities().basic ? "scene-viewport-fragment.dxbc"
+                                                                             : "scene-viewport-fragment.spv"));
+    const auto vertex_shader = m_device.createShaderModule(rhi::ShaderModuleDesc::fromWords(
+        rhi::ShaderStage::Vertex, vertex, "scene-viewport vertex", m_device.getCapabilities()));
     if (!vertex_shader) {
         return std::unexpected(UiError{"Cannot load the scene viewport vertex shader"});
     }
     m_vertex_shader = *vertex_shader;
-    const auto fragment_shader =
-        m_device.createShaderModule({rhi::ShaderStage::Fragment, fragment, "Viewport Fragment"});
+    const auto fragment_shader = m_device.createShaderModule(rhi::ShaderModuleDesc::fromWords(
+        rhi::ShaderStage::Fragment, fragment, "scene-viewport fragment", m_device.getCapabilities()));
     if (!fragment_shader) {
         return std::unexpected(UiError{"Cannot load the scene viewport fragment shader"});
     }

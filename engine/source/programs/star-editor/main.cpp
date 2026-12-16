@@ -1,3 +1,4 @@
+#include "../common/window_renderer.hpp"
 #include "core/core.hpp"
 #include "editor-ui/editor_shell.hpp"
 #include "editor-ui/imgui_layer.hpp"
@@ -5,7 +6,6 @@
 #include "editor/project.hpp"
 #include "platform/platform.hpp"
 #include "rhi/rhi.hpp"
-#include "rhi/vulkan.hpp"
 
 #include <algorithm>
 #include <array>
@@ -102,48 +102,29 @@ int main(int argc, char **argv) {
         star::log::error(k_log_category, "Platform initialization failed: {}", platform.error().message);
         return 1;
     }
-    auto window = star::createWindow(star::WindowDescriptor{
-        .title = "Star Editor",
-        .width = 1600,
-        .height = 900,
-        .vulkan = true,
-    });
-    if (!window) {
-        star::log::error(k_log_category, "Window creation failed: {}", window.error().message);
+    std::string_view request;
+    for (auto flag : {"--d3d12", "--vulkan", "--d3d11"}) {
+        if (has_flag(argc, argv, flag)) {
+            if (!request.empty()) {
+                star::log::error(k_log_category, "Select only one RHI");
+                return 1;
+            }
+            request = flag;
+        }
+    }
+    auto surface = star::openRenderer({.title = "Star Editor", .width = 1600, .height = 900}, validation, request);
+    if (!surface) {
+        star::log::error(k_log_category, "No compatible renderer for {}", request);
         return 1;
     }
-    if (const auto text_input = (*window)->startTextInput(); !text_input) {
+    auto &window = surface->window;
+    auto &device = surface->device;
+    auto swapchain = surface->chain;
+    auto swapchain_info = &surface->info;
+    const auto width = swapchain_info->width;
+    const auto height = swapchain_info->height;
+    if (const auto text_input = window->startTextInput(); !text_input) {
         star::log::warning(k_log_category, "Text input unavailable: {}", text_input.error().message);
-    }
-
-    star::rhi::DeviceCreateInfo create_info{};
-    create_info.enableValidation = validation;
-    create_info.native_window = (*window)->getNativeHandle();
-    auto device_result = star::rhi::createVulkanDevice(create_info);
-    if (!device_result) {
-        star::log::error(k_log_category, "Vulkan device unavailable ({})", static_cast<int>(device_result.error()));
-        return 1;
-    }
-    std::unique_ptr<star::rhi::Device> device = std::move(*device_result);
-
-    const auto [pixel_width, pixel_height] = (*window)->getPixelSize();
-    const auto width = static_cast<std::uint32_t>(pixel_width > 0 ? pixel_width : 1600);
-    const auto height = static_cast<std::uint32_t>(pixel_height > 0 ? pixel_height : 900);
-    auto swapchain_result = device->createSwapchain(star::rhi::SwapchainDesc{
-        .width = width,
-        .height = height,
-        .vsync = true,
-        .debugName = "Editor Swapchain",
-    });
-    if (!swapchain_result) {
-        star::log::error(k_log_category, "Swapchain creation failed ({})", static_cast<int>(swapchain_result.error()));
-        return 1;
-    }
-    const star::rhi::SwapchainHandle swapchain = *swapchain_result;
-    auto swapchain_info = device->getSwapchainInfo(swapchain);
-    if (!swapchain_info) {
-        star::log::error(k_log_category, "Swapchain info unavailable");
-        return 1;
     }
     star::log::info(k_log_category, "Editing on {}", device->getDeviceName());
 
@@ -154,7 +135,7 @@ int main(int argc, char **argv) {
         .shader_directory = executable_dir,
         .enable_docking = true,
         .font_size = 16.0F,
-        .native_window = (*window)->getNativeHandle(),
+        .native_window = window->getNativeHandle(),
         .enable_platform_viewports = !has_flag(argc, argv, "--single-window"),
     });
     if (!layer_result) {
@@ -260,7 +241,7 @@ int main(int argc, char **argv) {
         const auto forward_event = [](const void *event, void *context) {
             static_cast<star::editor::ImGuiLayer *>(context)->processNativeEvent(event);
         };
-        for (const star::WindowEvent &event : (*window)->pollEvents(forward_event, layer.get())) {
+        for (const star::WindowEvent &event : window->pollEvents(forward_event, layer.get())) {
             layer->processEvent(event);
             if (event.type == star::WindowEventType::CloseRequested) {
                 shell.requestQuit();
@@ -270,7 +251,7 @@ int main(int argc, char **argv) {
             break;
         }
 
-        const auto [native_width, native_height] = (*window)->getPixelSize();
+        const auto [native_width, native_height] = window->getPixelSize();
         const auto drawable_width = static_cast<std::uint32_t>(std::max(native_width, 0));
         const auto drawable_height = static_cast<std::uint32_t>(std::max(native_height, 0));
         const bool draw_main = drawable_width > 0 && drawable_height > 0;

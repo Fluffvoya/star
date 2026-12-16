@@ -1,7 +1,7 @@
 #pragma once
 
+#include "../engine/source/programs/common/window_renderer.hpp"
 #include "platform/window.hpp"
-#include "rhi/vulkan.hpp"
 
 #include <array>
 #include <filesystem>
@@ -43,19 +43,14 @@ inline std::vector<std::uint32_t> loadShader(const std::filesystem::path &path) 
 
 class SampleSurface {
   public:
-    SampleSurface(const WindowDescriptor &descriptor, bool validation)
-        : m_window(require(createWindow(descriptor), "Window creation failed")),
-          m_device(require(
-              rhi::createVulkanDevice({.enableValidation = validation, .native_window = m_window->getNativeHandle()}),
-              "Vulkan presentation device unavailable")) {
-        const auto [width, height] = m_window->getPixelSize();
-        if (width <= 0 || height <= 0) {
-            throw std::runtime_error("Window has no drawable pixels");
-        }
-        m_swapchain = require(m_device->createSwapchain({static_cast<std::uint32_t>(width),
-                                                         static_cast<std::uint32_t>(height), true, "Sample Swapchain"}),
-                              "Swapchain creation failed");
-        m_info = require(m_device->getSwapchainInfo(m_swapchain), "Swapchain format unavailable");
+    SampleSurface(const WindowDescriptor &descriptor, bool validation, std::string_view request = "--vulkan") {
+        auto renderer = openRenderer(descriptor, validation, request);
+        if (!renderer)
+            throw std::runtime_error("No compatible sample renderer");
+        m_window = std::move(renderer->window);
+        m_device = std::move(renderer->device);
+        m_swapchain = renderer->chain;
+        m_info = renderer->info;
     }
 
     ~SampleSurface() {

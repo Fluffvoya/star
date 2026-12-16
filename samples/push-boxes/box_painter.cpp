@@ -98,11 +98,15 @@ void renderBoxes(SDL_Renderer *renderer, float width, float height, math::Vec3 c
 }
 #else
 BoxPainter::BoxPainter(rhi::Device &device, rhi::TextureFormat format, const SampleContent &assets) : m_device(device) {
-    const auto vert = assets.shader("push-boxes-vertex.spv");
-    const auto frag = assets.shader("push-boxes-fragment.spv");
-    m_vertex = require(device.createShaderModule({rhi::ShaderStage::Vertex, vert, "Push Boxes Vertex"}),
+    const auto vert =
+        assets.shader(device.getCapabilities().basic ? "push-boxes-vertex.dxbc" : "push-boxes-vertex.spv");
+    const auto frag =
+        assets.shader(device.getCapabilities().basic ? "push-boxes-fragment.dxbc" : "push-boxes-fragment.spv");
+    m_vertex = require(device.createShaderModule(rhi::ShaderModuleDesc::fromWords(
+                           rhi::ShaderStage::Vertex, vert, "Push Boxes Vertex", device.getCapabilities())),
                        "Cannot create level vertex shader");
-    m_fragment = require(device.createShaderModule({rhi::ShaderStage::Fragment, frag, "Push Boxes Fragment"}),
+    m_fragment = require(device.createShaderModule(rhi::ShaderModuleDesc::fromWords(
+                             rhi::ShaderStage::Fragment, frag, "Push Boxes Fragment", device.getCapabilities())),
                          "Cannot create level fragment shader");
     m_layout = require(device.createPipelineLayout({{}, sizeof(BoxConstants), "Push Boxes Layout"}),
                        "Cannot create level pipeline layout");

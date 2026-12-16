@@ -26,6 +26,9 @@ UiVertexOutput vertexMain(UiVertexInput input) {
     output.position = float4(input.position * uniforms.scale + uniforms.translate, 0.0F, 1.0F);
     output.uv = input.uv;
     output.color = input.color;
+#ifdef STAR_D3D11
+    output.position.y = -output.position.y;
+#endif
     return output;
 }
 

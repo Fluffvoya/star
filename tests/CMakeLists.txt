@@ -100,6 +100,17 @@ target_sources(StarRendererTests PRIVATE "${PROJECT_SOURCE_DIR}/engine/source/ru
 target_sources(StarRendererTests PRIVATE "${PROJECT_SOURCE_DIR}/engine/source/runtime/renderer/tests/camera_2d_tests.cpp")
 target_sources(StarRendererTests PRIVATE "${PROJECT_SOURCE_DIR}/engine/source/runtime/renderer/tests/sprite_atlas_tests.cpp")
 
+if(WIN32)
+    foreach(app IN ITEMS StarEditor StarPlatformer StarPushBoxes)
+        if(TARGET ${app} AND (app STREQUAL "StarEditor" OR NOT STAR_PORTABLE_SAMPLES))
+            get_target_property(app_name ${app} OUTPUT_NAME)
+            add_test(NAME ${app_name}-d3d11 COMMAND "${CMAKE_COMMAND}"
+                "-Dapplication=$<TARGET_FILE:${app}>" -P "${CMAKE_CURRENT_SOURCE_DIR}/d3d11_application.cmake")
+            set_tests_properties(${app_name}-d3d11 PROPERTIES TIMEOUT 130 LABELS "d3d11" RUN_SERIAL TRUE)
+        endif()
+    endforeach()
+endif()
+
 if(TARGET StarPlatformer)
     add_test(NAME platformer-verify COMMAND StarPlatformer --verify)
     set_tests_properties(platformer-verify PROPERTIES TIMEOUT 30)

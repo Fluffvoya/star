@@ -33,6 +33,7 @@ using namespace star::sample::platformer;
 using namespace star::renderer;
 
 struct Options {
+    std::string_view backend;
     std::filesystem::path level_path;
     std::filesystem::path profile_path = "platformer-bindings.yaml";
     bool validate = false;
@@ -44,6 +45,16 @@ Options parseOptions(int argc, char **argv) {
     Options options;
     for (int index = 1; index < argc; ++index) {
         const std::string_view argument(argv[index]);
+        if (argument == "--d3d11" || argument == "--vulkan" || argument == "--d3d12") {
+#if defined(STAR_PORTABLE_SAMPLES)
+            throw std::runtime_error("Native RHI selection requires STAR_PORTABLE_SAMPLES=OFF");
+#else
+            if (!options.backend.empty())
+                throw std::runtime_error("Select only one RHI");
+            options.backend = argument;
+            continue;
+#endif
+        }
         if (argument == "--validation") {
             options.validate = true;
         } else if (argument == "--verify") {
@@ -59,8 +70,8 @@ Options parseOptions(int argc, char **argv) {
                 throw std::runtime_error("Frame limit must be a positive integer");
             }
         } else {
-            throw std::runtime_error(
-                "Usage: star-platformer [--level=path] [--bindings=path] [--frames=N] [--validation] [--verify]");
+            throw std::runtime_error("Usage: star-platformer [--level=path] [--bindings=path] "
+                                     "[--d3d11|--vulkan|--d3d12] [--frames=N] [--validation] [--verify]");
         }
     }
     return options;
@@ -260,26 +271,21 @@ void verifyLevel(const Level &level, const SampleContent &assets) {
 
 void run(Level level, const Options &options, const SampleContent &assets) {
     auto platform = require(PlatformContext::initialize(), "Platform initialization failed");
+    const WindowDescriptor descriptor{
+        .title = "Star Platformer | A/D Move, Space Jump, Tab Edit", .width = 1280, .height = 720, .gamepads = true};
 #if defined(STAR_PORTABLE_SAMPLES)
-    using Surface = PortableSurface;
-#else
-    using Surface = SampleSurface;
-#endif
-    Surface surface({.title = "Star Platformer | A/D Move, Space Jump, Tab Edit",
-                     .width = 1280,
-                     .height = 720,
-                     .vulkan = true,
-                     .gamepads = true},
-                    options.validate);
-#if defined(STAR_PORTABLE_SAMPLES)
+    PortableSurface surface(descriptor, options.validate);
     const auto pixels = makeAtlasPixels();
     PortableSprites sprite_renderer(surface.renderer(), atlas_width, 8, pixels.data());
     constexpr std::uint32_t atlas = 0;
 #else
-    auto sprite_renderer =
-        require(SpriteRenderer::create(surface.device(), surface.colorFormat(), assets.shader("sprite-vertex.spv"),
-                                       assets.shader("sprite-fragment.spv")),
-                "Cannot initialize the sprite renderer");
+    SampleSurface surface(descriptor, options.validate, options.backend);
+    auto sprite_renderer = require(
+        SpriteRenderer::create(
+            surface.device(), surface.colorFormat(),
+            assets.shader(surface.device().getCapabilities().basic ? "sprite-vertex.dxbc" : "sprite-vertex.spv"),
+            assets.shader(surface.device().getCapabilities().basic ? "sprite-fragment.dxbc" : "sprite-fragment.spv")),
+        "Cannot initialize the sprite renderer");
     const auto pixels = makeAtlasPixels();
     const auto atlas =
         require(sprite_renderer.addAtlas(atlas_width, 8, std::as_bytes(std::span(pixels))), "Cannot upload atlas");
