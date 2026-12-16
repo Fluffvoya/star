@@ -2,19 +2,28 @@
   "name": "star-engine",
   "version-string": "0.1.0",
   "dependencies": [
-    "doctest",
-    "glm",
-    "mimalloc",
     "sdl3",
-    { "name": "sdl3", "features": ["vulkan"], "platform": "linux | windows" },
-    { "name": "volk", "platform": "linux | windows" },
-    { "name": "vulkan-headers", "platform": "linux | windows" },
-    { "name": "vulkan-memory-allocator", "platform": "linux | windows" },
     "xxhash",
     "zstd",
     "lz4"
   ],
   "features": {
+    "allocator": {
+      "description": "Optional mimalloc allocator",
+      "dependencies": ["mimalloc"]
+    },
+    "sample-math": {
+      "description": "Push Boxes math",
+      "dependencies": ["glm"]
+    },
+    "vulkan": {
+      "description": "Vulkan RHI and window integration",
+      "supports": "linux | windows",
+      "dependencies": [
+        { "name": "sdl3", "features": ["vulkan"] },
+        "volk", "vulkan-headers", "vulkan-memory-allocator"
+      ]
+    },
     "game-ui": {
       "description": "Retained-mode game UI and Flexbox layout",
       "dependencies": [

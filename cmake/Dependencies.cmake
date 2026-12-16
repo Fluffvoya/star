@@ -1,8 +1,10 @@
-find_package(mimalloc CONFIG QUIET)
+if(NOT STAR_MIMALLOC STREQUAL "OFF")
+    find_package(mimalloc CONFIG QUIET)
+endif()
 
 function(star_find_mimalloc target)
     set(STAR_MIMALLOC_AVAILABLE OFF CACHE INTERNAL "Whether Star found a usable mimalloc target" FORCE)
-    if(NOT mimalloc_FOUND)
+    if(STAR_MIMALLOC STREQUAL "OFF" OR NOT mimalloc_FOUND)
         return()
     endif()
 

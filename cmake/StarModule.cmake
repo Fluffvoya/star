@@ -29,7 +29,15 @@ function(star_add_module name slug)
     )
     target_include_directories(
         ${target}
-        PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" "${export_dir}"
+        PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>" "$<BUILD_INTERFACE:${export_dir}>"
+               "$<INSTALL_INTERFACE:include>"
         PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src"
     )
+    if(NOT STAR_MONOLITHIC AND CMAKE_CURRENT_SOURCE_DIR MATCHES "/engine/source/runtime/")
+        set_property(GLOBAL APPEND PROPERTY STAR_RUNTIME_MODULES "${target}")
+        set_target_properties(${target} PROPERTIES EXPORT_NAME "${name}")
+        target_compile_definitions(${target} INTERFACE "$<$<CONFIG:Debug>:STAR_DEBUG=1>"
+            "$<$<CONFIG:Development>:STAR_DEVELOPMENT=1>")
+        install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/" "${export_dir}/" DESTINATION include)
+    endif()
 endfunction()

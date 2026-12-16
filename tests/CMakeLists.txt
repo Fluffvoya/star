@@ -314,16 +314,6 @@ if(NOT STAR_MONOLITHIC)
     set(auxiliary_fixture_file "${game_fixture_build}/star-m5-auxiliary-module${CMAKE_SHARED_MODULE_SUFFIX}")
     set(failing_auxiliary_fixture_file
         "${game_fixture_build}/star-m5-auxiliary-module-failing${CMAKE_SHARED_MODULE_SUFFIX}")
-    set(game_fixture_sdk)
-    foreach(module IN ITEMS Scene Core Reflection Serialization)
-        string(TOLOWER "${module}" module_slug)
-        string(TOUPPER "${module}" module_upper)
-        get_target_property(module_source Star${module} SOURCE_DIR)
-        list(APPEND game_fixture_sdk
-            "-DSTAR_${module_upper}_INCLUDE=${module_source}/include"
-            "-DSTAR_${module_upper}_GENERATED=${CMAKE_BINARY_DIR}/generated/${module_slug}"
-            "-DSTAR_${module_upper}_LINK=$<TARGET_LINKER_FILE:Star${module}>")
-    endforeach()
     add_custom_command(
         OUTPUT "${game_fixture_file}" "${reload_fixture_file}" "${failing_fixture_file}"
             "${auxiliary_fixture_file}" "${failing_auxiliary_fixture_file}"
@@ -332,9 +322,9 @@ if(NOT STAR_MONOLITHIC)
             "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
             "-DCMAKE_BUILD_TYPE=$<CONFIG>"
             "-DSTAR_MODULE_SUFFIX=${CMAKE_SHARED_MODULE_SUFFIX}"
-            ${game_fixture_sdk}
+            "-DStarEngine_DIR=${CMAKE_BINARY_DIR}/sdk"
         COMMAND "${CMAKE_COMMAND}" --build "${game_fixture_build}"
-        DEPENDS StarScene StarCore StarReflection StarSerialization
+        DEPENDS StarScene StarCore StarReflection StarSerialization "${CMAKE_BINARY_DIR}/sdk/StarEngineConfig.cmake"
             "${game_fixture_source}/CMakeLists.txt"
             "${game_fixture_source}/game_module_fixture.cpp"
             "${game_fixture_source}/game_module_fixture.hpp"
