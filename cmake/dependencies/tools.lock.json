@@ -1,0 +1,10 @@
+{
+    "vcpkg": "9eec002df1cd109f8f104cd966a763daf9751489",
+    "tool": "2026-09-26-51bf87ca6e9bf3e622d84ff323bd202ab1ca0c0b",
+    "slang": {
+        "version": "2026.18.2",
+        "linux-x86_64": "f063d2c598f28a488a298fc563ca552a3c40175139d9a43a8a25b88d26a02d54",
+        "windows-x86_64": "747602aec6b3623658d55fea87492d71828e15d16802d7941204fde418ceee8e",
+        "macos-aarch64": "cffb3a7eef12cabfc1e169271db4b7c9b982ed59aef6c3f138d02e392178bfbe"
+    }
+}

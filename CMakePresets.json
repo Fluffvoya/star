@@ -11,7 +11,8 @@
         {
             "name": "monolithic",
             "hidden": true,
-            "cacheVariables": {"STAR_MONOLITHIC": true, "STAR_SHIPPING_DEPS": true}
+            "cacheVariables": {"STAR_MONOLITHIC": true, "STAR_SHIPPING_DEPS": true, "STAR_BUILD_EDITOR": false,
+                "STAR_BUILD_ASSET_PIPELINE": false, "STAR_BUILD_HEADER_TOOL": false}
         },
         {
             "name": "linux-host",
@@ -35,13 +36,15 @@
             "name": "linux-profile",
             "displayName": "Linux x64 Profile",
             "inherits": ["linux-host", "monolithic"],
-            "cacheVariables": {"CMAKE_BUILD_TYPE": "Profile"}
+            "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+            "cacheVariables": {"CMAKE_BUILD_TYPE": "Profile", "VCPKG_TARGET_TRIPLET": "x64-linux"}
         },
         {
             "name": "linux-shipping",
             "displayName": "Linux x64 Shipping",
             "inherits": ["linux-host", "monolithic"],
-            "cacheVariables": {"CMAKE_BUILD_TYPE": "Shipping"}
+            "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+            "cacheVariables": {"CMAKE_BUILD_TYPE": "Shipping", "VCPKG_TARGET_TRIPLET": "x64-linux"}
         },
         {
             "name": "win-host",
@@ -66,20 +69,22 @@
             "name": "win-profile",
             "displayName": "Windows x64 Profile",
             "inherits": ["win-host", "monolithic"],
-            "cacheVariables": {"CMAKE_BUILD_TYPE": "Profile"}
+            "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+            "cacheVariables": {"CMAKE_BUILD_TYPE": "Profile", "VCPKG_TARGET_TRIPLET": "x64-windows-static-md"}
         },
         {
             "name": "win-shipping",
             "displayName": "Windows x64 Shipping",
             "inherits": ["win-host", "monolithic"],
-            "cacheVariables": {"CMAKE_BUILD_TYPE": "Shipping"}
+            "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+            "cacheVariables": {"CMAKE_BUILD_TYPE": "Shipping", "VCPKG_TARGET_TRIPLET": "x64-windows-static-md"}
         },
         {
             "name": "mac-host",
             "hidden": true,
             "inherits": "ninja",
             "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin"},
-            "cacheVariables": {"CMAKE_OSX_ARCHITECTURES": "arm64"}
+            "cacheVariables": {"CMAKE_OSX_ARCHITECTURES": "arm64", "CMAKE_OSX_DEPLOYMENT_TARGET": "13.0"}
         },
         {
             "name": "mac-debug",
@@ -97,13 +102,15 @@
             "name": "mac-profile",
             "displayName": "macOS arm64 Profile",
             "inherits": ["mac-host", "monolithic"],
-            "cacheVariables": {"CMAKE_BUILD_TYPE": "Profile"}
+            "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+            "cacheVariables": {"CMAKE_BUILD_TYPE": "Profile", "VCPKG_TARGET_TRIPLET": "arm64-osx"}
         },
         {
             "name": "mac-shipping",
             "displayName": "macOS arm64 Shipping",
             "inherits": ["mac-host", "monolithic"],
-            "cacheVariables": {"CMAKE_BUILD_TYPE": "Shipping"}
+            "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+            "cacheVariables": {"CMAKE_BUILD_TYPE": "Shipping", "VCPKG_TARGET_TRIPLET": "arm64-osx"}
         }
     ],
     "buildPresets": [
