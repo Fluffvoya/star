@@ -110,12 +110,14 @@ std::expected<SpriteRenderer, DeviceError> SpriteRenderer::create(rhi::Device &d
     if (!impl) {
         return std::unexpected(DeviceError::OutOfMemory);
     }
-    const auto vertex = device.createShaderModule({rhi::ShaderStage::Vertex, vertex_spirv, "Sprite Vertex"});
+    const auto vertex = device.createShaderModule(rhi::ShaderModuleDesc::fromWords(
+        rhi::ShaderStage::Vertex, vertex_spirv, "Sprite Vertex", device.getCapabilities()));
     if (!vertex) {
         return std::unexpected(vertex.error());
     }
     impl->vertex = *vertex;
-    const auto fragment = device.createShaderModule({rhi::ShaderStage::Fragment, fragment_spirv, "Sprite Fragment"});
+    const auto fragment = device.createShaderModule(rhi::ShaderModuleDesc::fromWords(
+        rhi::ShaderStage::Fragment, fragment_spirv, "Sprite Fragment", device.getCapabilities()));
     if (!fragment) {
         return std::unexpected(fragment.error());
     }
