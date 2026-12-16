@@ -16,3 +16,18 @@ string(JSON line GET "${report}" links 0)
 if(NOT line MATCHES "libgood")
     message(FATAL_ERROR "Release link line missing")
 endif()
+file(MAKE_DIRECTORY "${tree}/installed/vcpkg")
+file(APPEND "${tree}/CMakeCache.txt"
+    "VCPKG_INSTALLED_DIR:PATH=${tree}/installed\nVCPKG_TARGET_TRIPLET:STRING=fixture\n")
+file(WRITE "${tree}/installed/vcpkg/status"
+    "Package: removed\nVersion: 1\nArchitecture: fixture\nStatus: purge ok not-installed\n\n"
+    "Package: current\nVersion: 2\nArchitecture: fixture\nStatus: install ok installed\n\n"
+    "Package: current\nFeature: extra\nArchitecture: fixture\nStatus: install ok installed\n")
+file(WRITE "${tree}/expected.json" "{\"current\":\"2\",\"current[extra]\":true}")
+set(args "-Dtree=${tree}" "-Dreference=${tree}/expected.json" -P "${audit}")
+execute_process(COMMAND "${CMAKE_COMMAND}" ${args} COMMAND_ERROR_IS_FATAL ANY)
+file(WRITE "${tree}/expected.json" "{\"current\":\"1\"}")
+execute_process(COMMAND "${CMAKE_COMMAND}" ${args} RESULT_VARIABLE rc ERROR_VARIABLE error)
+if(NOT rc OR NOT error MATCHES "Installed versions differ")
+    message(FATAL_ERROR "Expected version drift diagnostic: ${error}")
+endif()
