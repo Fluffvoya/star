@@ -82,7 +82,7 @@ extern "C" STAR_GAME_FIXTURE_EXPORT const star::GameModuleDescriptor *StarGetMod
                                          nullptr};
     static const std::array components{&score};
     static const GameModuleDescriptor descriptor{
-        game_module_abi_version, auxiliary_id, "M5 Auxiliary", components, {}, [](GameModuleContext &) noexcept {
+        game_module_abi_version, auxiliary_id, "Auxiliary Fixture", components, {}, [](GameModuleContext &) noexcept {
 #if defined(STAR_FIXTURE_FAIL_STARTUP)
             return false;
 #else
@@ -113,7 +113,7 @@ extern "C" STAR_GAME_FIXTURE_EXPORT const star::GameModuleDescriptor *StarGetMod
     static const std::array components{&score};
     static const std::array objects{makeGameObjectType<Actor>(object_type)};
     static const GameModuleDescriptor descriptor{
-        game_module_abi_version, module_id, "M3 Fixture", components, objects, startup};
+        game_module_abi_version, module_id, "Game Module Fixture", components, objects, startup};
 #endif
     return &descriptor;
 }

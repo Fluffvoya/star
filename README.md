@@ -8,7 +8,7 @@ The Windows x64 development kit includes a starter project, the SDK, and two pla
 - For source builds, use Development `full` for the editor and Shipping `game` for standalone games.
   See the [dependency bootstrap guide](docs/architecture/dependency-bootstrap.md) for locked tools and presets.
 - Check the [milestone reports](docs/progress/README.md) for platform coverage and
-  [Windows verification guide](docs/windows-build.md#运行-m10-d3d11-basic) for renderer checks.
+  [Windows verification guide](docs/windows-build.md#运行-d3d11-basic) for renderer checks.
 - See the [implementation plan](docs/architecture/implementation-plan.md) and
   [architecture decisions](docs/adr/README.md) for the design baseline.
 

@@ -87,7 +87,7 @@ int main(int argc, char **argv) {
     }
 
     star::WindowDescriptor descriptor;
-    descriptor.title = "Star Engine M0";
+    descriptor.title = "Star Engine | Hello Window";
     auto window = star::createWindow(descriptor);
     if (!window) {
         star::log::error(k_log_category, "Window creation failed: {}", window.error().message);

@@ -3,17 +3,17 @@ if(NOT TARGET StarUI OR NOT TARGET StarAssetPipeline OR
     return()
 endif()
 
-add_executable(StarM8Cook cook.cpp)
-target_link_libraries(StarM8Cook PRIVATE Star::AssetPipeline)
-set_target_properties(StarM8Cook PROPERTIES OUTPUT_NAME star-m8-cook)
+add_executable(StarSignalRunCook cook.cpp)
+target_link_libraries(StarSignalRunCook PRIVATE Star::AssetPipeline)
+set_target_properties(StarSignalRunCook PROPERTIES OUTPUT_NAME star-signal-run-cook)
 
-set(asset_dir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/m8")
+set(asset_dir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/signal-run")
 file(MAKE_DIRECTORY "${asset_dir}")
 set(cooked_assets "${asset_dir}/runner.ssk" "${asset_dir}/idle.san" "${asset_dir}/walk.san")
 add_custom_command(OUTPUT ${cooked_assets}
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${asset_dir}"
-    COMMAND StarM8Cook "${asset_dir}"
-    DEPENDS StarM8Cook
+    COMMAND StarSignalRunCook "${asset_dir}"
+    DEPENDS StarSignalRunCook
     VERBATIM)
 
 set(ui_assets main.ui settings.ui hud.ui screens.uss en.yaml zh-cn.yaml)
@@ -37,12 +37,12 @@ add_custom_command(OUTPUT "${vertex_copy}"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${sprite_vertex}" "${vertex_copy}"
     DEPENDS "${sprite_vertex}"
     VERBATIM)
-add_custom_target(StarM8Assets DEPENDS ${cooked_assets} ${sample_assets} "${msdf}" "${vertex_copy}")
-add_dependencies(StarM8Assets StarSpriteShaders)
+add_custom_target(StarSignalRunAssets DEPENDS ${cooked_assets} ${sample_assets} "${msdf}" "${vertex_copy}")
+add_dependencies(StarSignalRunAssets StarSpriteShaders)
 
-add_executable(StarM8Showcase main.cpp)
-target_link_libraries(StarM8Showcase PRIVATE Star::Animation Star::UI Star::Renderer Star::Platform)
-target_compile_definitions(StarM8Showcase PRIVATE
-    "STAR_M8_DEFAULT_FONT=\"${PROJECT_SOURCE_DIR}/engine/source/third-party/imgui/misc/fonts/DroidSans.ttf\"")
-add_dependencies(StarM8Showcase StarM8Assets)
-set_target_properties(StarM8Showcase PROPERTIES OUTPUT_NAME star-m8-showcase)
+add_executable(StarSignalRun main.cpp)
+target_link_libraries(StarSignalRun PRIVATE Star::Animation Star::UI Star::Renderer Star::Platform)
+target_compile_definitions(StarSignalRun PRIVATE
+    "STAR_SIGNAL_RUN_DEFAULT_FONT=\"${PROJECT_SOURCE_DIR}/engine/source/third-party/imgui/misc/fonts/DroidSans.ttf\"")
+add_dependencies(StarSignalRun StarSignalRunAssets)
+set_target_properties(StarSignalRun PROPERTIES OUTPUT_NAME star-signal-run)

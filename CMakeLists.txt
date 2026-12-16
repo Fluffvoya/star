@@ -229,7 +229,7 @@ if(STAR_BUILD_SAMPLES)
     add_subdirectory(samples/scene-forward)
     add_subdirectory(samples/present-triangle)
     add_subdirectory(samples/platformer)
-    add_subdirectory(samples/m8-showcase)
+    add_subdirectory(samples/signal-run)
     add_subdirectory(samples/push-boxes)
     if(WIN32 AND TARGET StarPlatformerPackage AND TARGET StarPushBoxesPackage)
         add_custom_target(StarWindowsSampleKit

@@ -31,10 +31,13 @@ New-Item -ItemType Directory "$Output/bin", "$Output/licenses", "$Output/samples
 cmake --install $dev --prefix "$Output/sdk"
 if ($LASTEXITCODE) { throw 'SDK installation failed' }
 Get-ChildItem "$dev/bin" -File | Where-Object {
-    $_.Extension -in '.dll', '.spv', '.dxbc', '.dxil', '.yaml', '.map', '.obj' -or
+    # Incremental builds can leave retired milestone binaries in bin.
+    $_.Name -notmatch '^star-m[0-9]+-' -and (
+        $_.Extension -in '.dll', '.spv', '.dxbc', '.dxil', '.yaml', '.map', '.obj' -or
         ($_.Name -like 'star*.exe' -and $_.Name -notmatch '(-tests?|-smoke)\.exe$')
+    )
 } | Copy-Item -Destination "$Output/bin"
-foreach ($name in 'Content', 'D3D12', 'm8', 'star-package') {
+foreach ($name in 'Content', 'D3D12', 'signal-run', 'star-package') {
     Copy-Item "$dev/bin/$name" "$Output/bin" -Recurse -Exclude '*.d'
 }
 foreach ($name in 'libstdc++-6.dll', 'libgcc_s_seh-1.dll', 'libwinpthread-1.dll') {
