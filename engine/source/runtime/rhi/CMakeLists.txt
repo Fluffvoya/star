@@ -87,6 +87,10 @@ endif()
 
 if(NOT STAR_VULKAN STREQUAL "OFF" AND (WIN32 OR (UNIX AND NOT APPLE)))
     find_package(VulkanHeaders 1.3 QUIET CONFIG)
+    if(STAR_SHIPPING_DEPS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # Use the packaged headers and let volk load the host driver at runtime.
+        set(VOLK_PULL_IN_VULKAN OFF)
+    endif()
     # volk's CMake package version is the Vulkan header revision.
     find_package(volk 350 QUIET CONFIG)
     find_package(VulkanMemoryAllocator QUIET CONFIG)

@@ -19,7 +19,7 @@
 
 Intel Mac 尽力支持，bootstrap 没有独立 Intel Mac 组合。本轮实际验证 Windows x64 MinGW，
 使用 GNU 16.2.0、MinGW-w64 14.0.0、CMake 4.4.2、LLVM 23.1.6 和 Slang 2026.18.2。
-MSVC、Linux、macOS 和干净机器仍需独立验证。
+Linux 本机结果见[验收记录](progress/m9/31-linux-validation.md)。MSVC、macOS 和干净机器仍需独立验证。
 
 - full 和 tools 需要 LLVM 18+ 的 libclang 头文件、导入库、运行库与同版本 clang 驱动。
   Windows 使用支持 DXBC 的 Slang 环境。图形验收需要可用桌面和驱动。
@@ -129,17 +129,65 @@ cmake --build $ship --target StarGame
 
 ## 5. 其他宿主与验证
 
-在目标主机选择对应两行。Unix 打包生成 Platformer 和 Push Boxes 包，
-Linux 使用 tar.gz，macOS 使用包含 app 的 ZIP。macOS 签名与公证需要独立身份和主机工具。
+### Linux x64
+
+从仓库根目录运行。先按第 1 节准备依赖，另需 binutils 的 readelf。
+准备 Autoconf、Automake、Libtool、Perl、pkg-config 和支持 venv 的 Python 3。
+libsystemd 端口会在虚拟环境安装 Jinja2。Development full 使用动态模块。
+bootstrap 完成后，在同一构建树开启 Vulkan 专项。下列命令假设两个显示服务均可用，
+也可在各自会话分别执行。记录 X11 是否经 XWayland 接入。
 
 ```sh
+set -e
+dev=build/linux-dev-x64-linux-full
 cmake -DSTAR_PRESET=linux-dev -DSTAR_SET=full -P tools/bootstrap.cmake
-cmake -DSTAR_PRESET=linux-shipping -DSTAR_SET=game -DSTAR_PACKAGE=ON -P tools/bootstrap.cmake
+cmake -S . -B "$dev" -DSTAR_TEST_VULKAN=ON
+cmake --build "$dev"
+(
+    unset SDL_VIDEO_DRIVER
+    export VK_LAYER_VALIDATE_SYNC=1 STAR_TEST_REQUIRE_VULKAN=1 STAR_TEST_VULKAN_VALIDATION=1
+    SDL_VIDEODRIVER=wayland ctest --test-dir "$dev" --no-tests=error -V
+    SDL_VIDEODRIVER=x11 ctest --test-dir "$dev" --no-tests=error -V -R '^(sprite-vulkan|vulkan-.*|rhi-tests)$'
+    for driver in wayland x11; do
+        SDL_VIDEO_DRIVER="$driver" "$dev/bin/star-editor" --vulkan --validation --frames=30
+    done
+)
+```
+
+CTest 使用 SDL_VIDEODRIVER，让无窗口测试能覆盖为 dummy。仅筛选 vulkan 标签会漏掉
+rhi-tests 和 sprite-vulkan。检查两个显示路径均运行精灵、场景、Cook 后场景和两组三角形，
+编辑器输出 RHI=vulkan 并完成 30 帧。核对 GPU 和验证层日志，跳过、缺项或验证错误均需单列。
+
+Shipping game 使用单体运行时。本机包可能需要高于 glibc 2.35 的符号版本。
+正式候选包需在固定容器内重新构建，并在最低环境验证。每次选择新目录。验收脚本使用 Python 3.12+ 标准库，
+会执行包内程序，仅对可信构建产物运行。
+
+```sh
+set -e
+kit=$(mktemp -d "$PWD/build/linux-samples-XXXXXX")
+cmake -DSTAR_PRESET=linux-shipping -DSTAR_SET=game -DSTAR_PACKAGE=ON \
+    -DSTAR_SAMPLE_PACKAGE_DIR="$kit" -P tools/bootstrap.cmake
+python3 tests/verify_linux_samples.py "$kit" wayland
+python3 tests/verify_linux_samples.py "$kit" x11
+```
+
+[验收脚本](../tests/verify_linux_samples.py)输出两个 tar.gz 的 SHA256，在临时目录逐文件核对
+Content/runtime-files.json，检查许可与依赖清单，清除子进程的 LD_LIBRARY_PATH 和 LD_PRELOAD。
+每款游戏须通过玩法自检和 Vulkan 12 帧呈现。删除临时副本中的 Game.pak 后须以状态码 1
+报告缺包。归档哈希用于比对同一批产物，交付前另按[发布清单](progress/m9/31-linux-validation.md)验证最低环境。
+
+### macOS arm64
+
+两个示例分别打为包含 app 的 ZIP。签名与公证需要独立身份和主机工具。
+
+```sh
 cmake -DSTAR_PRESET=mac-dev -DSTAR_SET=full -P tools/bootstrap.cmake
 cmake -DSTAR_PRESET=mac-shipping -DSTAR_SET=game -DSTAR_PACKAGE=ON -P tools/bootstrap.cmake
 ```
 
-增量验证可直接针对已配置的目录执行。
+### Windows 增量验证
+
+增量验证可直接针对第 2 节已配置的目录执行。
 
 ```powershell
 cmake --build $dev

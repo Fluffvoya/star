@@ -2,7 +2,7 @@
 
 **主要功能完成，发布验收待关闭。**
 
-两个 Shipping 示例已通过 Windows 开发机独立目录验证，仍需在未安装开发环境的 Windows 机器上验收。Linux 和 macOS 实机验收暂缓。Windows 数字签名为可选项，已接入，尚未实测。
+两个 Shipping 示例已通过 Windows 开发机独立目录验证，仍需在未安装开发环境的 Windows 机器上验收。Linux 双示例已通过本机验收，当前包要求 GLIBC 2.43，需为最低环境重建。macOS 实机验收暂缓。Windows 数字签名为可选项，已接入，尚未实测。
 
 验收依据为[实现方案 §20](../../architecture/implementation-plan.md#m9-打包与发布)、[资产格式 ADR](../../adr/0011-asset-formats.md)及[构建产物 ADR](../../adr/0017-build-artifacts.md)。
 
@@ -19,5 +19,6 @@
 | 08 | [输入、UI 与双示例发布包](28-input-ui-shipping.md) | Windows Development 29/29，两个 Shipping ZIP 通过本机复验，干净机器待验收 |
 | 09 | [双示例签名与公证参数](29-sample-signing.md) | Windows 缺失配置、签名工具失败和无签名打包通过检查，真实证书待验证 |
 | 10 | [Windows 双示例验收包](30-windows-sample-kit.md) | 本机 SDL D3D11 与 Vulkan 共四个 ZIP 通过，干净机器待验收 |
+| 11 | [Linux x64 发布验收](31-linux-validation.md) | Wayland 和 X11 本机通过，glibc 2.35 兼容性未通过 |
 
 相关图形后端记录见 [M7 实机检查](../m7/README.md)。
