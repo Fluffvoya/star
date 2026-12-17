@@ -6,7 +6,7 @@ endif()
 
 add_custom_target(StarPublicHeadersCheck)
 
-foreach(module IN ITEMS Core Reflection Serialization Scene RHI Jobs Platform Input Audio Physics Asset Animation AssetPipeline Renderer EditorCore UI)
+foreach(module IN ITEMS Core Reflection Serialization Scene RHI Jobs Platform Input Audio Physics Asset Animation AssetPipeline Renderer EditorCore EditorUI UI)
     if(NOT TARGET Star${module})
         continue()
     endif()
@@ -24,6 +24,8 @@ foreach(module IN ITEMS Core Reflection Serialization Scene RHI Jobs Platform In
         list(APPEND test_source "${module_source_dir}/tests/audio_importer_tests.cpp")
         list(APPEND test_source "${module_source_dir}/tests/sprite_atlas_importer_tests.cpp")
         list(APPEND test_source "${module_source_dir}/tests/convex_decomposition_tests.cpp")
+    elseif(module STREQUAL "EditorUI")
+        set(test_source "${module_source_dir}/tests/editor_ui_tests.cpp")
     elseif(module MATCHES "^(Serialization|Scene|Input|Audio|Physics|Asset|Animation|Renderer|EditorCore|UI)$")
         set(test_source "${module_source_dir}/tests/${module_slug}_tests.cpp")
     else()

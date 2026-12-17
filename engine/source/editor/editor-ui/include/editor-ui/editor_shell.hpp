@@ -7,7 +7,9 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
+#include <string>
 #include <string_view>
 
 namespace star::editor {
@@ -21,6 +23,18 @@ struct EditorShellStatus {
     std::string_view device_name;
 };
 
+// Host-rendered controls keep extensions independent of the private ImGui context.
+class STAR_EDITORUI_API PanelUi final {
+  public:
+    void heading(const char *label);
+    void text(const std::string &value);
+    bool button(const char *label);
+    bool checkbox(const char *label, bool &value);
+    bool input(const char *label, std::string &value);
+};
+
+using PanelDraw = std::function<void(PanelUi &, EditorDocument *, const EditorShellStatus &)>;
+
 // Main frame of the editor: menu bar, docking layout and editor panels.
 class STAR_EDITORUI_API EditorShell final {
   public:
@@ -28,6 +42,12 @@ class STAR_EDITORUI_API EditorShell final {
     ~EditorShell();
     EditorShell(const EditorShell &) = delete;
     EditorShell &operator=(const EditorShell &) = delete;
+
+    // Register on the UI thread outside draw(). Unregister before unloading the owner.
+    [[nodiscard]] std::expected<void, UiError> registerPanel(std::string id, PanelDraw draw);
+    [[nodiscard]] bool unregisterPanel(std::string_view id);
+    [[nodiscard]] std::expected<void, UiError> applyLayout(std::string_view markup);
+    void setLayoutFile(std::filesystem::path path);
 
     void setDocument(std::shared_ptr<EditorDocument> document);
     [[nodiscard]] std::shared_ptr<EditorDocument> getDocument() const;

@@ -422,8 +422,22 @@ void SceneViewport::draw(EditorDocument &document, float delta_seconds, bool gam
         if (!scene.getWorld().isPlaying()) {
             constexpr const char *operations[] = {"Move (W)", "Rotate (E)", "Scale (R)"};
             ImGui::BeginDisabled(m_drag.has_value());
-            ImGui::SetNextItemWidth(115.0F);
-            ImGui::Combo("##transform-operation", &m_gizmo_operation, operations, IM_ARRAYSIZE(operations));
+            if (ImGui::GetContentRegionAvail().x > 620) {
+                for (int i = 0; i < IM_ARRAYSIZE(operations); ++i) {
+                    if (i)
+                        ImGui::SameLine(0, 2);
+                    const bool current = m_gizmo_operation == i;
+                    if (current)
+                        ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_Header));
+                    if (ImGui::Button(operations[i]))
+                        m_gizmo_operation = i;
+                    if (current)
+                        ImGui::PopStyleColor();
+                }
+            } else {
+                ImGui::SetNextItemWidth(115.0F);
+                ImGui::Combo("##transform-operation", &m_gizmo_operation, operations, IM_ARRAYSIZE(operations));
+            }
             ImGui::SameLine();
             ImGui::Checkbox("Local", &m_local_gizmo);
             ImGui::SameLine();

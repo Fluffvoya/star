@@ -27,13 +27,15 @@ const LogCategory k_log_category("EditorUI", LogLevel::Info);
 void applyEditorStyle() {
     ImGui::StyleColorsDark();
     ImGuiStyle &style = ImGui::GetStyle();
-    style.WindowPadding = {12.0F, 10.0F};
+    style.WindowPadding = {9.0F, 8.0F};
     style.FramePadding = {8.0F, 5.0F};
     style.ItemSpacing = {8.0F, 6.0F};
     style.ItemInnerSpacing = {6.0F, 5.0F};
     style.CellPadding = {8.0F, 4.0F};
     style.IndentSpacing = 17.0F;
-    style.WindowRounding = 6.0F;
+    style.WindowRounding = 3.0F;
+    style.DockingSeparatorSize = 5.0F;
+    style.ScrollbarSize = 11.0F;
     style.ChildRounding = 4.0F;
     style.PopupRounding = 6.0F;
     style.FrameRounding = 4.0F;
@@ -43,12 +45,12 @@ void applyEditorStyle() {
     style.TabBarBorderSize = 1.0F;
     style.TabBarOverlineSize = 2.0F;
 
-    const ImVec4 canvas{0.07F, 0.09F, 0.12F, 1.0F};
-    const ImVec4 panel{0.10F, 0.13F, 0.17F, 1.0F};
-    const ImVec4 surface{0.15F, 0.19F, 0.24F, 1.0F};
+    const ImVec4 canvas{0.066F, 0.073F, 0.086F, 1.0F};
+    const ImVec4 panel{0.125F, 0.137F, 0.157F, 1.0F};
+    const ImVec4 surface{0.19F, 0.21F, 0.245F, 1.0F};
     const ImVec4 raised{0.20F, 0.25F, 0.32F, 1.0F};
-    const ImVec4 selected{0.17F, 0.30F, 0.43F, 1.0F};
-    const ImVec4 accent{0.36F, 0.73F, 0.96F, 1.0F};
+    const ImVec4 selected{0.12F, 0.32F, 0.54F, 1.0F};
+    const ImVec4 accent{0.29F, 0.67F, 1.0F, 1.0F};
     auto &colors = style.Colors;
     colors[ImGuiCol_Text] = {0.90F, 0.93F, 0.96F, 1.0F};
     colors[ImGuiCol_TextDisabled] = {0.58F, 0.65F, 0.73F, 1.0F};

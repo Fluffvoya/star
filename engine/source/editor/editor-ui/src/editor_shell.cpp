@@ -7,6 +7,8 @@
 #include "scene_viewport.hpp"
 #include "sprite_atlas_editor.hpp"
 #include "tilemap_editor.hpp"
+#include "workspace.hpp"
+#include <fstream>
 
 #if defined(STAR_EDITOR_MODEL_IMPORT)
 #include "asset-pipeline/convex_decomposition.hpp"
@@ -38,6 +40,10 @@ namespace star::editor {
 namespace {
 
 const LogCategory k_log_category("EditorShell", LogLevel::Info);
+
+bool matchesSearch(const std::string &text, const std::string &query) {
+    return query.empty() || ImStristr(text.c_str(), nullptr, query.c_str(), nullptr);
+}
 
 struct ConsoleEntry {
     LogLevel level = LogLevel::Info;
@@ -87,7 +93,18 @@ struct EditorShell::Impl {
     std::shared_ptr<EditorDocument> next_document;
     std::string save_error;
     bool layout_initialized = false;
-    bool reset_layout = false;
+    struct Extension {
+        PanelDraw draw;
+        bool visible = false;
+    };
+    std::map<std::string, Extension> extensions;
+    bool drawing = false;
+    std::optional<DockLayout> pending_layout;
+    std::filesystem::path layout_file;
+    std::string layout_error;
+    std::string hierarchy_search, content_search, log_search;
+    int asset_type = 0;
+    bool grid = true;
     bool show_console = true;
     bool show_stats = true;
     bool show_hierarchy = true;
@@ -239,7 +256,8 @@ struct EditorShell::Impl {
         }
 #if defined(STAR_EDITOR_PACKAGE)
         if (std::exchange(package_running, false)) {
-            package_status = *status == 0 ? "Package created" : std::format("Packaging failed with exit code {}", *status);
+            package_status =
+                *status == 0 ? "Package created" : std::format("Packaging failed with exit code {}", *status);
             if (*status == 0) {
                 log::info(k_log_category, "{}", package_status);
             } else {
@@ -445,6 +463,18 @@ struct EditorShell::Impl {
         if (!ImGui::BeginMainMenuBar()) {
             return;
         }
+        auto *list = ImGui::GetWindowDrawList();
+        const auto p = ImGui::GetCursorScreenPos();
+        const float y = p.y + ImGui::GetFrameHeight() * 0.5F;
+        const auto blue = IM_COL32(75, 175, 255, 255);
+        for (float d : {-1.0F, 1.0F}) {
+            list->AddTriangleFilled({p.x + 10, y + 11 * d}, {p.x + 6, y}, {p.x + 14, y}, blue);
+            list->AddTriangleFilled({p.x + 10 + 10 * d, y}, {p.x + 10, y - 4}, {p.x + 10, y + 4}, blue);
+        }
+        ImGui::Dummy({24, 0});
+        ImGui::SameLine();
+        ImGui::TextUnformatted("STAR");
+        ImGui::SameLine(0, 20);
         if (ImGui::BeginMenu("File")) {
             if (ImGui::MenuItem("New Scene")) {
                 if (auto created = document ? document->newScene("Untitled") : EditorDocument::createEmpty("Untitled");
@@ -515,15 +545,63 @@ struct EditorShell::Impl {
             ImGui::MenuItem("Console", nullptr, &show_console);
             ImGui::MenuItem("Statistics", nullptr, &show_stats);
             ImGui::Separator();
-            if (ImGui::MenuItem("Reset Layout")) {
-                reset_layout = true;
-            }
+            for (auto &[id, ext] : extensions)
+                ImGui::MenuItem(id.c_str(), nullptr, &ext.visible);
+            ImGui::Separator();
+            if (ImGui::MenuItem("Reset Layout"))
+                scheduleLayout(studioLayout);
+            if (ImGui::MenuItem("Debug Layout"))
+                scheduleLayout(reviewLayout);
+            if (ImGui::MenuItem("Reload Layout File", nullptr, false, !layout_file.empty()))
+                reloadLayout();
             ImGui::MenuItem("ImGui Demo", nullptr, &show_demo);
             ImGui::EndMenu();
+        }
+        if (viewWidth() > 700) {
+            const auto title = project ? project->getSettings().name : project_root.filename().string();
+            ImGui::SameLine(std::max(ImGui::GetCursorPosX(), viewWidth() - ImGui::CalcTextSize(title.c_str()).x - 24));
+            ImGui::TextDisabled("%s", title.c_str());
         }
         ImGui::EndMainMenuBar();
     }
 
+    static float viewWidth() { return ImGui::GetMainViewport()->Size.x; }
+
+    void drawStatus(ImGuiViewport *viewport, const EditorShellStatus &status) {
+        if (ImGui::BeginViewportSideBar("##Status", viewport, ImGuiDir_Down, ImGui::GetFrameHeight() + 6,
+                                        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings |
+                                            ImGuiWindowFlags_NoFocusOnAppearing)) {
+            ImGui::SetCursorPos({10, 3});
+            if (ImGui::Button("Content  Ctrl+Space"))
+                focus_content = true;
+            ImGui::SameLine();
+            if (ImGui::Button("Output Log")) {
+                show_console = true;
+                focus_console = true;
+            }
+            ImGui::SameLine(0, 18);
+            ImGui::AlignTextToFramePadding();
+            if (!layout_error.empty()) {
+                ImGui::TextColored({1, .58F, .28F, 1}, "Layout error");
+                ImGui::SetItemTooltip("%s", layout_error.c_str());
+            } else if (auto *active = activeDocument()) {
+                ImGui::TextDisabled("Objects   %zu     /     Selected   %zu",
+                                    static_cast<std::size_t>(active->getScene().getObjectCount()),
+                                    active->getSelection().size());
+            }
+            if (viewWidth() > 780) {
+                const auto stats = std::format("{:.0f} FPS     {:.2f} ms     {} x {}", status.fps, status.frame_time_ms,
+                                               status.width, status.height);
+                ImGui::SameLine(viewWidth() - ImGui::CalcTextSize(stats.c_str()).x - 20);
+                ImGui::TextDisabled("%s", stats.c_str());
+                ImGui::SetItemTooltip("%s", std::string(status.device_name).c_str());
+            }
+        }
+        ImGui::End();
+    }
+
+    bool focus_content = false;
+    bool focus_console = false;
     void drawToolbar(ImGuiViewport *viewport) {
         constexpr ImGuiWindowFlags flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
                                            ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing;
@@ -537,13 +615,30 @@ struct EditorShell::Impl {
             }
             ImGui::SetItemTooltip("Ctrl+S");
             ImGui::EndDisabled();
-            ImGui::SameLine(0.0F, 20.0F);
-
+            if (viewWidth() > 780) {
+                auto *active = activeDocument();
+                ImGui::SameLine();
+                ImGui::BeginDisabled(!active || !active->canUndo());
+                if (ImGui::Button("Undo") && active->undo())
+                    rename_target = {};
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+                ImGui::BeginDisabled(!active || !active->canRedo());
+                if (ImGui::Button("Redo") && active->redo())
+                    rename_target = {};
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+                ImGui::BeginDisabled(!active || active->isRecovering());
+                if (ImGui::Button("+ Object"))
+                    active->execute(std::make_unique<CreateObjectCommand>("Object"));
+                ImGui::EndDisabled();
+            }
+            ImGui::SameLine(std::max(ImGui::GetItemRectMax().x - viewport->Pos.x + 18, viewWidth() * 0.5F - 130));
             ImGui::BeginDisabled(!canSave());
-            ImGui::PushStyleColor(ImGuiCol_Button, {0.16F, 0.38F, 0.55F, 1.0F});
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, {0.20F, 0.46F, 0.65F, 1.0F});
+            ImGui::PushStyleColor(ImGuiCol_Button, {0.09F, 0.47F, 0.32F, 1.0F});
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, {0.12F, 0.58F, 0.40F, 1.0F});
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, {0.14F, 0.31F, 0.46F, 1.0F});
-            if (ImGui::Button("Play")) {
+            if (ImGui::Button("  Play  ")) {
                 startPlay();
             }
             ImGui::PopStyleColor(3);
@@ -592,22 +687,109 @@ struct EditorShell::Impl {
         ImGui::PopStyleColor();
     }
 
-    void build_default_layout(ImGuiID dockspace_id) {
-        ImGui::DockBuilderRemoveNode(dockspace_id);
-        ImGui::DockBuilderAddNode(dockspace_id, ImGuiDockNodeFlags_DockSpace);
-        ImGui::DockBuilderSetNodeSize(dockspace_id, ImGui::GetMainViewport()->WorkSize);
+    std::map<std::string, bool *> panelFlags() {
+        std::map<std::string, bool *> flags{{"Scene", &show_viewport},      {"Console", &show_console},
+                                            {"Statistics", &show_stats},    {"Hierarchy", &show_hierarchy},
+                                            {"Inspector", &show_inspector}, {"Content", &show_content}};
+        for (auto &[id, ext] : extensions)
+            flags.emplace(id, &ext.visible);
+        return flags;
+    }
 
-        ImGuiID center = dockspace_id;
-        ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.26F, nullptr, &center);
-        ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.23F, nullptr, &center);
-        ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.27F, nullptr, &center);
-        ImGui::DockBuilderDockWindow("Hierarchy", left);
-        ImGui::DockBuilderDockWindow("Inspector", right);
-        ImGui::DockBuilderDockWindow("Content", bottom);
-        ImGui::DockBuilderDockWindow("Console", bottom);
-        ImGui::DockBuilderDockWindow("Statistics", bottom);
-        ImGui::DockBuilderDockWindow("Scene", center);
-        ImGui::DockBuilderFinish(dockspace_id);
+    bool scheduleLayout(std::string_view markup) {
+        auto parsed = LayoutParser(markup).parse();
+        if (!parsed) {
+            layout_error = parsed.error();
+            return false;
+        }
+        auto flags = panelFlags();
+        const auto validate = [&](auto &self, const DockLayout &node) -> bool {
+            for (const auto &id : node.panels) {
+                if (!flags.contains(id)) {
+                    layout_error = "Unknown panel: " + id;
+                    return false;
+                }
+            }
+            for (const auto &child : node.children)
+                if (!self(self, child))
+                    return false;
+            return true;
+        };
+        if (!validate(validate, *parsed))
+            return false;
+        pending_layout = std::move(*parsed);
+        layout_error.clear();
+        return true;
+    }
+
+    void reloadLayout() {
+        std::ifstream file(layout_file, std::ios::binary);
+        std::string source(65537, '\0');
+        if (!file || file.read(source.data(), source.size()).bad()) {
+            layout_error = "Cannot read " + layout_file.string();
+        } else {
+            source.resize(static_cast<std::size_t>(file.gcount()));
+            if (scheduleLayout(source))
+                return;
+        }
+        log::error(k_log_category, "Layout: {}", layout_error);
+    }
+
+    void buildLayout(ImGuiID root, const DockLayout &layout) {
+        auto flags = panelFlags();
+        for (auto &[id, visible] : flags)
+            *visible = false;
+        ImGui::DockBuilderRemoveNode(root);
+        ImGui::DockBuilderAddNode(root, ImGuiDockNodeFlags_DockSpace);
+        ImGui::DockBuilderSetNodeSize(root, ImGui::GetMainViewport()->WorkSize);
+        const auto dock = [&](auto &self, ImGuiID target, const DockLayout &node) -> void {
+            if (node.kind == DockLayout::Kind::Tabs) {
+                short order = 0;
+                for (const auto &id : node.panels) {
+                    *flags.at(id) = true;
+                    ImGui::DockBuilderDockWindow(id.c_str(), target);
+                    if (auto *window = ImGui::FindWindowByName(id.c_str()))
+                        window->DockOrder = order;
+                    else if (auto *settings = ImGui::FindWindowSettingsByID(ImHashStr(id.c_str())))
+                        settings->DockOrder = order;
+                    ++order;
+                }
+                ImGui::DockBuilderGetNode(target)->SelectedTabId =
+                    ImHashStr("#TAB", 0, ImHashStr(node.panels.front().c_str()));
+                return;
+            }
+            // The remainder keeps ImGui's central node and absorbs resizing.
+            ImGuiID first = 0, second = 0;
+            const bool row = node.kind == DockLayout::Kind::Row;
+            const float fraction = static_cast<float>(node.percent) / 100.0F;
+            if (node.children[0].contains("Scene"))
+                ImGui::DockBuilderSplitNode(target, row ? ImGuiDir_Right : ImGuiDir_Down, 1.0F - fraction, &second,
+                                            &first);
+            else
+                ImGui::DockBuilderSplitNode(target, row ? ImGuiDir_Left : ImGuiDir_Up, fraction, &first, &second);
+            self(self, first, node.children[0]);
+            self(self, second, node.children[1]);
+        };
+        dock(dock, root, layout);
+        ImGui::DockBuilderFinish(root);
+    }
+
+    void drawExtensions(const EditorShellStatus &status) {
+        PanelUi ui;
+        for (auto &[id, ext] : extensions) {
+            if (!ext.visible)
+                continue;
+            ImGui::SetNextWindowSize({350, 300}, ImGuiCond_FirstUseEver);
+            if (ImGui::Begin(id.c_str(), &ext.visible)) {
+                try {
+                    ext.draw(ui, activeDocument(), status);
+                } catch (...) {
+                    ext.visible = false;
+                    log::error(k_log_category, "Panel {} failed and was closed", id);
+                }
+            }
+            ImGui::End();
+        }
     }
 
     void draw_hierarchy() {
@@ -634,16 +816,20 @@ struct EditorShell::Impl {
             ImGui::EndDisabled();
             ImGui::EndDisabled();
             ImGui::Separator();
+            ImGui::SetNextItemWidth(-1);
+            ImGui::InputTextWithHint("##hierarchy-search", "Find object...", &hierarchy_search);
             Scene &scene = active->getScene();
             std::map<Guid, std::vector<const GameObject *>> children;
             for (const ObjectHandle handle : scene.getObjects()) {
                 if (const auto *object = scene.findObject(handle)) {
-                    const auto *parent = object->getParent();
+                    if (!matchesSearch(object->getName(), hierarchy_search))
+                        continue;
+                    const auto *parent = hierarchy_search.empty() ? object->getParent() : nullptr;
                     children[parent ? parent->getGuid() : Guid{}].push_back(object);
                 }
             }
             if (children.empty()) {
-                ImGui::TextDisabled("No objects in this scene");
+                ImGui::TextDisabled("No matching objects");
             } else {
                 drawHierarchyChildren(*active, children, {});
             }
@@ -690,8 +876,24 @@ struct EditorShell::Impl {
         target.execute(std::make_unique<SetPropertyCommand>(object, component, path, std::move(text)));
     }
 
+    static bool beginAxes(const reflect::TypeInfo &type) {
+        const auto fields = type.properties;
+        if (fields.size() < 2 || fields.size() > 4 ||
+            ImGui::GetContentRegionAvail().x < 75.0F * static_cast<float>(fields.size()))
+            return false;
+        for (std::size_t i = 0; i < fields.size(); ++i) {
+            const auto &field = fields[i];
+            if (field.name != std::string_view("xyzw").substr(i, 1) ||
+                field.kind != reflect::PropertyKind::FloatingPoint || field.container || !field.get_mutable)
+                return false;
+        }
+        return ImGui::BeginTable("##axes", static_cast<int>(fields.size()),
+                                 ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoPadInnerX);
+    }
+
     void draw_properties(EditorDocument &target, const Guid &object, reflect::TypeId component,
                          const reflect::TypeInfo &type, void *value, std::vector<std::string> &path) {
+        const bool axes = beginAxes(type);
         for (const reflect::PropertyInfo &property : type.properties) {
             const std::string name(property.name);
             path.push_back(name);
@@ -726,7 +928,17 @@ struct EditorShell::Impl {
             case reflect::PropertyKind::UnsignedInteger:
             case reflect::PropertyKind::String: {
                 const std::string current = property.format_scalar ? property.format_scalar(member) : "";
-                drawPropertyLabel(name);
+                if (axes) {
+                    ImGui::TableNextColumn();
+                    const ImVec4 tint = name == "x"   ? ImVec4{1, .44F, .42F, 1}
+                                        : name == "y" ? ImVec4{.45F, .85F, .58F, 1}
+                                        : name == "z" ? ImVec4{.42F, .69F, 1, 1}
+                                                      : ImVec4{.8F, .8F, .8F, 1};
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextColored(tint, "%s", name.c_str());
+                    ImGui::SameLine(0, 4);
+                } else
+                    drawPropertyLabel(name);
                 if (property.kind == reflect::PropertyKind::String ||
                     reflect::hasFlag(property.flags, reflect::PropertyFlags::ReadOnly) || !property.parse_scalar) {
                     ImGui::TextDisabled("%s", current.c_str());
@@ -797,6 +1009,8 @@ struct EditorShell::Impl {
             }
             path.pop_back();
         }
+        if (axes)
+            ImGui::EndTable();
     }
 
     void draw_inspector() {
@@ -813,7 +1027,17 @@ struct EditorShell::Impl {
         }
         GameObject *selected = active ? active->findSelected() : nullptr;
         if (selected == nullptr) {
-            ImGui::TextDisabled("Select an object in the hierarchy");
+            ImGui::SeparatorText("Scene overview");
+            if (active) {
+                ImGui::TextUnformatted(active->getName().c_str());
+                ImGui::TextDisabled("Objects   %zu", static_cast<std::size_t>(active->getScene().getObjectCount()));
+                ImGui::Spacing();
+                ImGui::TextWrapped("Select an object in the hierarchy or viewport to edit its components.");
+                ImGui::SeparatorText("Viewport controls");
+                ImGui::TextDisabled("W / E / R      Move, rotate, scale");
+                ImGui::TextDisabled("F                    Focus selection");
+                ImGui::TextDisabled("RMB + WASD    Fly camera");
+            }
             ImGui::End();
             return;
         }
@@ -935,13 +1159,35 @@ struct EditorShell::Impl {
     }
 #endif
 
-    void draw_content(bool focus) {
-        if (!show_content) {
+    bool assetItem(const std::filesystem::path &path, const char *kind, ImU32 tint, bool selected = false) {
+        const auto label = path.filename().string();
+        if (!grid)
+            return ImGui::Selectable(label.c_str(), selected, ImGuiSelectableFlags_AllowDoubleClick);
+        constexpr float width = 132;
+        if (asset_count++ && ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width <= asset_right)
+            ImGui::SameLine();
+        auto pos = ImGui::GetCursorScreenPos();
+        auto *list = ImGui::GetWindowDrawList();
+        const auto point = [pos](float x, float y) { return ImVec2(pos.x + x, pos.y + y); };
+        list->AddRectFilled(pos, point(width, 96), ImGui::GetColorU32(ImGuiCol_Button), 5);
+        const bool hit = ImGui::Selectable("##asset", selected, ImGuiSelectableFlags_AllowDoubleClick, {width, 96});
+        list->AddRectFilled(pos, point(width, 3), tint);
+        list->AddRectFilled(point(12, 14), point(28, 34), tint, 2);
+        list->AddLine(point(16, 21), point(24, 21), IM_COL32(24, 30, 40, 255), 2);
+        list->AddLine(point(16, 26), point(22, 26), IM_COL32(24, 30, 40, 255), 2);
+        list->AddText(point(36, 16), tint, kind);
+        list->PushClipRect(point(8, 42), point(width - 6, 94), true);
+        list->AddText(point(10, 48), ImGui::GetColorU32(ImGuiCol_Text), path.stem().string().c_str());
+        list->AddText(point(10, 70), ImGui::GetColorU32(ImGuiCol_TextDisabled), path.extension().string().c_str());
+        list->PopClipRect();
+        return hit;
+    }
+
+    int asset_count = 0;
+    float asset_right = 0;
+    void drawContent() {
+        if (!show_content)
             return;
-        }
-        if (focus) {
-            ImGui::SetNextWindowFocus();
-        }
         if (!ImGui::Begin("Content", &show_content)) {
             ImGui::End();
             return;
@@ -953,22 +1199,40 @@ struct EditorShell::Impl {
             }
         }
         ImGui::SameLine();
-        ImGui::TextDisabled("Content/");
+        ImGui::TextDisabled("Content /");
         ImGui::SetItemTooltip("%s", (project_root / "Content").string().c_str());
+        if (ImGui::GetContentRegionAvail().x > 450)
+            ImGui::SameLine();
+        const char *types[] = {"All assets", "Scenes", "Tile Maps", "Tilesets", "Atlases", "Models"};
+        ImGui::SetNextItemWidth(125);
+        ImGui::Combo("##asset-type", &asset_type, types, IM_ARRAYSIZE(types));
+        ImGui::SameLine();
+        if (ImGui::Button(grid ? "List" : "Grid"))
+            grid = !grid;
+        if (ImGui::GetContentRegionAvail().x > 340)
+            ImGui::SameLine();
+        ImGui::SetNextItemWidth(-1);
+        ImGui::InputTextWithHint("##asset-search", "Search by name or path...", &content_search);
         ImGui::Separator();
+        ImGui::BeginChild("assets");
+        asset_count = 0;
+        asset_right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+        int matches = 0;
+        const auto accept = [&](int type, const std::filesystem::path &path) {
+            if ((asset_type && asset_type != type) || !matchesSearch(path.generic_string(), content_search))
+                return false;
+            ++matches;
+            return true;
+        };
         const auto model_assets =
             scene_viewport ? scene_viewport->getModelAssets() : std::span<const SceneModelAsset>{};
-        if (scenes.empty() && model_assets.empty() && tilemaps.empty() && tilesets.empty() && atlases.empty()) {
-            ImGui::TextDisabled("No supported assets under Content/");
-        } else if (!scenes.empty()) {
-            ImGui::SeparatorText("Scenes");
-        }
         std::shared_ptr<EditorDocument> pending;
         for (const std::filesystem::path &scene : scenes) {
-            const std::string label = scene.filename().string();
+            if (!accept(1, scene))
+                continue;
             ImGui::PushID(scene.string().c_str());
             const bool is_open = document && document->getPath().lexically_normal() == scene.lexically_normal();
-            if (ImGui::Selectable(label.c_str(), is_open, ImGuiSelectableFlags_AllowDoubleClick) &&
+            if (assetItem(scene, "Scene", IM_COL32(94, 192, 255, 255), is_open) &&
                 ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !is_open) {
                 if (auto opened = document ? document->openScene(scene) : EditorDocument::open(scene); opened) {
                     pending = *opened;
@@ -985,10 +1249,11 @@ struct EditorShell::Impl {
             requestTransition(std::move(pending));
         }
         if (!tilemaps.empty()) {
-            ImGui::SeparatorText("Tile Maps");
             for (const auto &path : tilemaps) {
+                if (!accept(2, path))
+                    continue;
                 ImGui::PushID(path.string().c_str());
-                if (ImGui::Selectable(path.filename().string().c_str(), false, ImGuiSelectableFlags_AllowDoubleClick) &&
+                if (assetItem(path, "Tile Map", IM_COL32(98, 216, 178, 255)) &&
                     ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                     tilemap_editor.open(path);
                 }
@@ -997,10 +1262,11 @@ struct EditorShell::Impl {
             }
         }
         if (!tilesets.empty()) {
-            ImGui::SeparatorText("Tilesets");
             for (const auto &path : tilesets) {
+                if (!accept(3, path))
+                    continue;
                 ImGui::PushID(path.string().c_str());
-                ImGui::Selectable(path.filename().string().c_str());
+                assetItem(path, "Tileset", IM_COL32(255, 183, 95, 255));
                 ImGui::SetItemTooltip("%s", path.string().c_str());
                 if (ImGui::BeginPopupContextItem("Tileset Actions")) {
                     if (ImGui::MenuItem("Create Tile Map")) {
@@ -1012,10 +1278,11 @@ struct EditorShell::Impl {
             }
         }
         if (!atlases.empty()) {
-            ImGui::SeparatorText("Sprite Atlases");
             for (const auto &path : atlases) {
+                if (!accept(4, path))
+                    continue;
                 ImGui::PushID(path.string().c_str());
-                if (ImGui::Selectable(path.filename().string().c_str(), false, ImGuiSelectableFlags_AllowDoubleClick) &&
+                if (assetItem(path, "Atlas", IM_COL32(244, 146, 166, 255)) &&
                     ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                     atlas_editor.open(path);
                 }
@@ -1027,12 +1294,13 @@ struct EditorShell::Impl {
         bool open_convex_bake = false;
 #endif
         if (!model_assets.empty()) {
-            ImGui::SeparatorText("Models");
             const bool can_place = document && !document->isRecovering() && !play_document;
             for (const auto &asset : model_assets) {
+                if (!accept(5, asset.source))
+                    continue;
                 const std::string label = asset.source.filename().string();
                 ImGui::PushID(asset.guid.toString().c_str());
-                if (ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick) &&
+                if (assetItem(asset.source, "Model", IM_COL32(212, 160, 255, 255)) &&
                     ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && can_place) {
                     MeshRenderer mesh;
                     mesh.mesh = asset.guid;
@@ -1064,6 +1332,9 @@ struct EditorShell::Impl {
 #if defined(STAR_EDITOR_MODEL_IMPORT)
         drawConvexBake(open_convex_bake);
 #endif
+        if (!matches)
+            ImGui::TextDisabled("No matching assets in Content/");
+        ImGui::EndChild();
         ImGui::End();
     }
 
@@ -1085,8 +1356,9 @@ struct EditorShell::Impl {
                     return project->resolve(std::filesystem::path(
                         std::u8string_view(reinterpret_cast<const char8_t *>(text.data()), text.size())));
                 };
-                const auto started = project_build.startPackage(project->getPath(), resolve(package_build_directory),
-                    resolve(package_output), package_runtime_dirs, package_license_files);
+                const auto started =
+                    project_build.startPackage(project->getPath(), resolve(package_build_directory),
+                                               resolve(package_output), package_runtime_dirs, package_license_files);
                 package_running = started.has_value();
                 package_status = started ? "Packaging..." : started.error();
             }
@@ -1205,6 +1477,8 @@ struct EditorShell::Impl {
         }
         ImGui::Separator();
 
+        ImGui::SetNextItemWidth(-1);
+        ImGui::InputTextWithHint("##log-search", "Filter messages or categories...", &log_search);
         std::vector<ConsoleEntry> snapshot;
         {
             std::scoped_lock lock(mutex);
@@ -1212,7 +1486,8 @@ struct EditorShell::Impl {
         }
         ImGui::BeginChild("ConsoleScroll", ImVec2(0.0F, 0.0F), false, ImGuiWindowFlags_HorizontalScrollbar);
         for (const ConsoleEntry &entry : snapshot) {
-            if (entry.level < minimum_level) {
+            if (entry.level < minimum_level ||
+                (!matchesSearch(entry.category, log_search) && !matchesSearch(entry.message, log_search))) {
                 continue;
             }
             ImGui::PushStyleColor(ImGuiCol_Text, level_color(entry.level));
@@ -1260,6 +1535,8 @@ struct EditorShell::Impl {
             return;
         }
         auto *active = activeDocument();
+        if (ImGui::IsKeyPressed(ImGuiKey_Space, false))
+            focus_content = true;
         if (canSave() && ImGui::IsKeyPressed(ImGuiKey_S, false)) {
             saveDocument();
         }
@@ -1281,25 +1558,26 @@ struct EditorShell::Impl {
         ImGuiViewport *viewport = ImGui::GetMainViewport();
         drawMenuBar();
         drawToolbar(viewport);
+        drawStatus(viewport, status);
         const ImGuiID dockspace_id = ImGui::DockSpaceOverViewport(0, viewport, ImGuiDockNodeFlags_PassthruCentralNode);
-        bool focus_content = false;
-        if (reset_layout || !layout_initialized) {
-            const auto *node = ImGui::DockBuilderGetNode(dockspace_id);
-            if (reset_layout || node == nullptr || !node->IsSplitNode()) {
-                show_hierarchy = show_inspector = show_viewport = show_content = show_console = show_stats = true;
-                build_default_layout(dockspace_id);
-                focus_content = true;
+        if (!layout_initialized && !pending_layout) {
+            for (auto &[id, ext] : extensions) {
+                const auto *settings = ImGui::FindWindowSettingsByID(ImHashStr(id.c_str()));
+                ext.visible = settings && settings->DockId != 0;
             }
-            layout_initialized = true;
-            reset_layout = false;
+            const auto *node = ImGui::DockBuilderGetNode(dockspace_id);
+            if (!node || !node->IsSplitNode())
+                buildLayout(dockspace_id, *LayoutParser(studioLayout).parse());
+        }
+        layout_initialized = true;
+        if (pending_layout) {
+            buildLayout(dockspace_id, *pending_layout);
+            pending_layout.reset();
         }
         tickPlay(status.frame_time_ms * 0.001F);
         draw_hierarchy();
         draw_inspector();
         if (scene_viewport && show_viewport) {
-            if (const auto *center = ImGui::DockBuilderGetCentralNode(dockspace_id)) {
-                ImGui::SetNextWindowDockID(center->ID, ImGuiCond_FirstUseEver);
-            }
             if (ImGui::Begin("Scene", &show_viewport,
                              ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse) &&
                 activeDocument()) {
@@ -1307,13 +1585,22 @@ struct EditorShell::Impl {
             }
             ImGui::End();
         }
-        draw_content(focus_content);
+        if (std::exchange(focus_content, false)) {
+            show_content = true;
+            ImGui::SetNextWindowFocus();
+        }
+        drawContent();
+        drawExtensions(status);
         tilemap_editor.draw();
         atlas_editor.draw();
         drawProjectSettings();
 #if defined(STAR_EDITOR_PACKAGE)
         drawPackage();
 #endif
+        if (std::exchange(focus_console, false)) {
+            show_console = true;
+            ImGui::SetNextWindowFocus();
+        }
         draw_console();
         draw_statistics(status);
         drawUnsavedChanges();
@@ -1332,6 +1619,42 @@ EditorShell::~EditorShell() {
     if (m_impl && m_impl->sink != 0) {
         log::removeSink(m_impl->sink);
     }
+}
+
+void PanelUi::heading(const char *label) { ImGui::SeparatorText(label); }
+void PanelUi::text(const std::string &value) { ImGui::TextWrapped("%s", value.c_str()); }
+bool PanelUi::button(const char *label) { return ImGui::Button(label); }
+bool PanelUi::checkbox(const char *label, bool &value) { return ImGui::Checkbox(label, &value); }
+bool PanelUi::input(const char *label, std::string &value) { return ImGui::InputText(label, &value); }
+
+std::expected<void, UiError> EditorShell::registerPanel(std::string id, PanelDraw draw) {
+    if (id.find_first_not_of(' ') == std::string::npos || id == "Project Settings" || id == "Tile Map" ||
+        id == "Sprite Atlas" || id == "Build and Package" || id == "Dear ImGui Demo" || m_impl->drawing || !draw ||
+        id.empty() || id.size() > 80 || id.find_first_of("#<>\"\r\n\t") != std::string::npos || id.contains('\0') ||
+        m_impl->panelFlags().contains(id))
+        return std::unexpected(UiError{"Invalid or duplicate panel"});
+    m_impl->extensions.emplace(std::move(id), Impl::Extension{std::move(draw)});
+    return {};
+}
+
+bool EditorShell::unregisterPanel(std::string_view id) {
+    if (m_impl->drawing || !m_impl->extensions.erase(std::string(id)))
+        return false;
+    if (m_impl->pending_layout && m_impl->pending_layout->contains(id))
+        m_impl->pending_layout.reset();
+    return true;
+}
+
+std::expected<void, UiError> EditorShell::applyLayout(std::string_view markup) {
+    if (!m_impl->scheduleLayout(markup))
+        return std::unexpected(UiError{m_impl->layout_error});
+    return {};
+}
+
+void EditorShell::setLayoutFile(std::filesystem::path path) {
+    m_impl->layout_file = std::move(path);
+    if (!m_impl->layout_file.empty())
+        m_impl->reloadLayout();
 }
 
 void EditorShell::setDocument(std::shared_ptr<EditorDocument> document) {
@@ -1372,7 +1695,9 @@ const std::filesystem::path &EditorShell::getProjectRoot() const noexcept {
 void EditorShell::draw(const EditorShellStatus &status) {
     ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
     ImGuizmo::BeginFrame();
+    m_impl->drawing = true;
     m_impl->draw_frame(status, ImGui::GetTime());
+    m_impl->drawing = false;
 }
 
 std::expected<void, UiError> EditorShell::initializeViewport(rhi::Device &device, ImGuiLayer &layer,
