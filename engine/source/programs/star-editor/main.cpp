@@ -6,6 +6,8 @@
 #include "editor/project.hpp"
 #include "platform/platform.hpp"
 #include "rhi/rhi.hpp"
+#include "scene/world.hpp"
+#include <format>
 
 #include <algorithm>
 #include <array>
@@ -211,6 +213,30 @@ int main(int argc, char **argv) {
         }
     }
     shell.setDocument(document);
+    const auto registered =
+        shell.registerPanel("Scene Report", [](star::editor::PanelUi &ui, star::editor::EditorDocument *active,
+                                               const star::editor::EditorShellStatus &status) {
+            if (!active) {
+                ui.text("No scene open");
+                return;
+            }
+            ui.heading("Scene summary");
+            ui.text(active->getName());
+            ui.text(std::format("Objects   {}    /    Selected   {}", active->getScene().getObjectCount(),
+                                active->getSelection().size()));
+            if (!active->getSelection().empty() && ui.button("Clear selection"))
+                active->clearSelection();
+            ui.heading("History");
+            ui.text(active->canUndo() ? std::format("Undo: {}", active->getUndoName()) : "No changes");
+            if (active->canRedo())
+                ui.text(std::format("Redo: {}", active->getRedoName()));
+            ui.heading("Renderer");
+            ui.text(std::string(status.device_name));
+            ui.text(std::format("{} x {}   /   {:.1f} ms", status.width, status.height, status.frame_time_ms));
+        });
+    if (!registered)
+        star::log::error(k_log_category, "{}", registered.error().message);
+    shell.setLayoutFile(parse_path_option(argc, argv, "--layout="));
 
     auto swapchain_width = width;
     auto swapchain_height = height;

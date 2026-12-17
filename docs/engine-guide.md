@@ -25,7 +25,59 @@ Copy-Item ./starter ./my-game -Recurse
 用 **File → New Scene** 新建场景。在 **Content** 刷新并双击场景切换。
 **Project → Project Settings** 可修改项目名称、版本、启动场景和模块列表。
 点击 **Save Project** 后重启，让启动场景或模块变化生效。保存项目设置与 Ctrl+S 保存场景是两个操作。
-**View → Reset Layout** 恢复布局，**View → Console** 查看日志，**Statistics** 查看运行统计。
+**View → Reset Layout** 恢复默认布局，**Debug Layout** 将日志和统计放在下方。已有停靠布局从
+`Saved/Editor/Layout.ini` 恢复。升级后若仍是原有布局，执行一次 **Reset Layout**。
+
+按 Ctrl+Space 聚焦 **Content**，可按类型、名称或路径筛选，使用 **List** 和 **Grid** 切换视图。
+**Hierarchy** 搜索时平铺匹配对象，清空搜索恢复父子树。点击底栏 **Output Log** 可按级别、分类和正文筛选日志。
+**View → Scene Report** 显示当前场景、选择、撤销记录和设备信息。
+
+### 自定义工作区
+
+将以下内容保存为 UTF-8 文件 `studio.layout`，在编辑器启动命令后追加 `--layout=./studio.layout`。
+文件相对于工作目录解析，每次指定都会重新应用。编辑后使用 **View → Reload Layout File**。
+解析失败会保留当前工作区，悬停底栏 **Layout error** 或查看日志可了解原因。
+
+```xml
+<row first="74">
+    <column first="70">
+        <tabs><panel id="Scene"/></tabs>
+        <tabs><panel id="Content"/><panel id="Console"/><panel id="Statistics"/></tabs>
+    </column>
+    <column first="40">
+        <tabs><panel id="Hierarchy"/></tabs>
+        <tabs><panel id="Scene Report"/><panel id="Inspector"/></tabs>
+    </column>
+</row>
+```
+
+这是受限标记语法。每个 `row` 左右排列两个子节点，`column` 上下排列两个子节点，
+`first` 为第一个区域的整数百分比（10 到 90）。`tabs` 包含至少一个 `panel`，按上例使用双引号和自闭合标签。
+每个面板名只可出现一次，区分大小写。未列出的面板可从 **View** 打开。
+文件上限 64 KiB，最多 12 层分割、128 个面板。仅接受示例中的标签和属性。
+
+### 接入 C++ 面板
+
+在编辑器宿主创建 `EditorShell` 后、调用 `setLayoutFile` 前注册。以下函数接收宿主的 `shell`，
+注册后可从 **View** 打开，或在布局中添加 `<panel id="Selection Tools"/>`。
+
+```cpp
+#include "editor-ui/editor_shell.hpp"
+
+std::expected<void, star::editor::UiError> addSelectionTools(star::editor::EditorShell &shell) {
+    return shell.registerPanel("Selection Tools", [](star::editor::PanelUi &ui, star::editor::EditorDocument *doc,
+                                                     const star::editor::EditorShellStatus &) {
+        if (doc && !doc->getSelection().empty() && ui.button("Clear selection")) {
+            doc->clearSelection();
+        }
+    });
+}
+```
+
+注册名同时用作标题，最长 80 字节。回调在 UI 线程绘制，`PanelUi` 提供标题、文本、按钮、复选框和输入框。
+文档可能为空，运行预览时指向预览副本。只在本次调用内使用借用参数。注册和注销须在绘制之外进行，
+卸载扩展代码前确认 `shell.unregisterPanel("Selection Tools")` 成功。当前接口供源码集成使用，
+尚无第三方动态库自动发现、二进制兼容承诺或脚本执行。
 
 ## 2. 运行两款游戏
 
