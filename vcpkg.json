@@ -2,7 +2,8 @@
   "name": "star-engine",
   "version-string": "1.0.0",
   "dependencies": [
-    "sdl3",
+    { "name": "sdl3", "platform": "!linux" },
+    { "name": "sdl3", "platform": "linux", "version>=": "3.4.18" },
     "xxhash",
     "zstd",
     "lz4"
@@ -61,6 +62,8 @@
     { "name": "directx-headers", "version": "1.619.5" },
     { "name": "directx12-agility", "version": "1.619.5" },
     { "name": "joltphysics", "version": "5.2.0#1" },
+    { "name": "libsystemd", "version": "260.2#1" },
+    { "name": "libxcrypt", "version": "4.5.2" },
     { "name": "volk", "version": "1.4.363.0" },
     { "name": "vulkan-headers", "version": "1.4.363.0" }
   ]
