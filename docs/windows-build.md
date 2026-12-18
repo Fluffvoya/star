@@ -87,8 +87,7 @@ ctest --test-dir $buildDir -L windows-vulkan --output-on-failure
 ```
 
 开启选项后，完整 CTest 也会运行 `windows-vulkan-rhi` 和 `windows-vulkan-present`。若构建生成了前向渲染样例，
-`windows-vulkan-forward` 会在同步验证下渲染三帧，并将 PPM 写到构建目录的 `tests/`。Vulkan 实机结果和抓帧步骤见
-[Windows 平台验收报告](progress/m2/10-windows-acceptance.md)。
+`windows-vulkan-forward` 会在同步验证下渲染三帧，并将 PPM 写到构建目录的 `tests/`。
 
 ## 运行渲染样例
 
@@ -99,7 +98,7 @@ ctest --test-dir $buildDir -L windows-vulkan --output-on-failure
 & "$buildDir/bin/star-vulkan-forward.exe" MetalRoughSpheresNoTextures.glb metal-rough-values.ppm 30 --front
 ```
 
-`--material=` 指定材质文件，`.smdl` 参数按派生数据路径加载模型。标准场景来源、帧时和派生数据复验步骤见 [Windows 渲染验收报告](progress/m4/19-windows-acceptance.md)。
+`--material=` 指定材质文件，`.smdl` 参数按派生数据路径加载模型。
 
 ## 运行编辑器
 
@@ -113,13 +112,13 @@ $env:VK_LAYER_VALIDATE_SYNC = '1'
 
 日常编辑时可省略 `--frames`。传入 `--project=<文件.starproject>` 以打开项目，或用 `--single-window` 将面板限制在主窗口内。`View > Reset Layout` 可恢复默认停靠布局。
 
-同时设置 `STAR_TEST_WINDOWS_VULKAN=ON` 和 `STAR_TEST_VULKAN=ON` 可运行 Windows Vulkan 专项及通用 Vulkan 场景和三角形样例测试。实机覆盖范围见 [Windows 编辑器验收报告](progress/m5/18-windows-acceptance.md)。
+同时设置 `STAR_TEST_WINDOWS_VULKAN=ON` 和 `STAR_TEST_VULKAN=ON` 可运行 Windows Vulkan 专项及通用 Vulkan 场景和三角形样例测试。
 
 ## 运行 D3D11 Basic
 
 在 Windows x64 使用支持 DXBC 的 Slang 和 Windows SDK。编辑器需要 `STAR_BUILD_EDITOR=ON`。
 两个原生示例需要 `STAR_BUILD_SAMPLES=ON`、`STAR_BUILD_PHYSICS=ON` 和 `STAR_PORTABLE_SAMPLES=OFF`。
-Shipping 打包另需单体构建、运行库目录和许可文件，详见[示例打包](progress/m9/27-portable-samples.md)。
+Shipping 打包另需单体构建、运行库目录和许可文件。
 启用 D3D12 时将 Agility 许可加入 `STAR_SAMPLE_LICENSE_FILES`，输出到新的 `STAR_SAMPLE_PACKAGE_DIR`。
 
 在相应构建目录的 bin 下运行以下命令。省略后端参数将按 D3D12、Vulkan、D3D11 顺序尝试。
@@ -136,4 +135,4 @@ Shipping 打包另需单体构建、运行库目录和许可文件，详见[示�
 驱动清单，检查失败顺序、最终后端和显式请求失败行为。在 Shipping 构建目录运行
 `cmake --build . --target StarWindowsSampleKit`，将两个 ZIP、哈希文件和脚本复制到同一目录，
 在该目录用 PowerShell 7 运行 `./verify_windows_samples.ps1 -RequireHashes -CheckD3D11`。
-保留完整日志和驱动信息。开发机结果及剩余验收项见[阶段报告](progress/m10/03-release-stability.md)。
+保留完整日志和驱动信息。

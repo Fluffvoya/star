@@ -15,7 +15,7 @@ cmake -DSTAR_PRESET=mac-shipping -DSTAR_SET=game -P tools/bootstrap.cmake
 - `-DSTAR_OFFLINE=ON` 要求已有工具和子模块，传递 vcpkg --no-downloads。先在线运行同一组合以预热缓存。此选项不代替断网实测。
 - 默认执行构建和 CTest。分析单个 Ninja 目录可运行 `cmake -Dtree=build/win-shipping-x64-mingw-game -P cmake/dependencies/Audit.cmake`。
 
-详见[设计与验收范围](cross-platform-dependencies.md)。命令支持情况以各阶段报告为准。
+支持范围见[实施基线](implementation-plan.md)。
 
 ## 独立游戏模块
 
