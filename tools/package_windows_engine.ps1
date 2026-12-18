@@ -85,7 +85,16 @@ foreach ($name in 'star-platformer.zip', 'star-push-boxes.zip', 'sample-hashes.j
     Copy-Item "$SampleDirectory/$name" "$Output/samples"
 }
 Copy-Item LICENSE, "$dev/dependencies/versions.json" $Output
-Copy-Item docs/engine-guide.md, docs/build.md "$Output/docs"
+# Include tracked documentation and the files referenced outside docs by offline links.
+$documents = git -c core.quotepath=false ls-files -- docs README.md agent-rules/adr.md agent-rules/git.md `
+    cmake/dependencies/references/win-shipping-x64-mingw-game.json
+if ($LASTEXITCODE) { throw 'Cannot enumerate engine documentation' }
+$documents = ($documents + @('docs/engine-guide.md', 'docs/tutorials.md', 'docs/build.md')) | Sort-Object -Unique
+foreach ($file in $documents) {
+    $target = "$Output/$file"
+    New-Item -ItemType Directory (Split-Path $target) -Force | Out-Null
+    Copy-Item -LiteralPath $file -Destination $target
+}
 Get-Content "$dev/sdk/StarEngineConfig.cmake" | Select-String 'CMAKE_CXX_COMPILER_VERSION' |
     ForEach-Object { $_.Line.Trim() } | Set-Content "$Output/toolchain.txt"
 clang.exe --version | Add-Content "$Output/toolchain.txt"
@@ -119,6 +128,18 @@ Expand-Archive "$check/package/Starter.zip" "$check/unpacked"
 & "$check/unpacked/Starter/Starter.exe" --verify
 if ($LASTEXITCODE) { throw 'Starter verification failed' }
 [IO.Compression.ZipFile]::CreateFromDirectory($root, "$root.zip", 'Fastest', $true)
+$archive = [IO.Compression.ZipFile]::OpenRead("$root.zip")
+try {
+    $folder = Split-Path $root -Leaf
+    foreach ($file in $documents) {
+        $entry = $archive.GetEntry("$folder/$file")
+        if (!$entry -or $entry.Length -ne (Get-Item -LiteralPath $file).Length) {
+            throw "Missing or incomplete documentation in kit: $file"
+        }
+    }
+} finally {
+    $archive.Dispose()
+}
 $hash = (Get-FileHash "$root.zip").Hash
 "$hash  $(Split-Path $root -Leaf).zip" | Set-Content "$root.zip.sha256" -Encoding ascii
 Write-Output "Verified kit: $root.zip"

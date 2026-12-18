@@ -3,7 +3,7 @@
 [决定] Debug 和 Development 使用动态模块。Profile 和 Shipping 使用单体运行时。
 完整工具链选 **Development full**，发布游戏另建 **Shipping game**。
 前者提供编辑器、资产管线、反射工具、UI、物理、动画、示例及 SDK，后者提供静态游戏启动器和示例。
-如果已有 Windows 开发包，直接看[使用指南](engine-guide.md)。
+如果已有 Windows 开发包，直接看[使用手册](engine-guide.md)或[入门教程](tutorials.md)。
 
 ## 1. Windows 发布机
 
@@ -29,6 +29,10 @@ pwsh -File tools/build_windows_engine.ps1 -CMakeRoot D:/tools/cmake -LlvmRoot D:
 流程包括依赖审计、两套 CTest、双示例 D3D11 验证、安装 SDK、从暂存包编译独立模块及构建和验证 Starter。
 成功后在 build 下生成带时间戳的目录、ZIP 和 SHA256。发布前另在干净主机解压，验证编辑器、各后端、
 回退和签名，并核对许可证及再分发权限。构建成功不等于图形验收成功。
+
+引擎 ZIP 根目录的 `README.md` 是离线入口。打包脚本保留 Git 跟踪的 `docs/` 目录结构，
+并在生成校验和前检查归档中的文档路径和文件大小。新增文档和插图需纳入版本控制。
+独立游戏 ZIP 不包含引擎手册。
 
 ## 3. 解压后使用（Windows）
 
