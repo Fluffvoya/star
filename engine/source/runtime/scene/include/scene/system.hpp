@@ -37,6 +37,10 @@ class STAR_SCENE_API System {
 
 class STAR_SCENE_API SystemContext final {
   public:
+    SystemContext(const SystemContext &) = delete;
+    SystemContext &operator=(const SystemContext &) = delete;
+    SystemContext(SystemContext &&) noexcept = default;
+
     [[nodiscard]] float getDeltaTime() const noexcept { return m_delta; }
     [[nodiscard]] TickPhase getPhase() const noexcept { return m_descriptor.phase; }
 

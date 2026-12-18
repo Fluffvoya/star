@@ -1,3 +1,6 @@
+if(WIN32)
+    add_compile_definitions(NOMINMAX)
+endif()
 set(STAR_GAME_VERSION "0.1.0" CACHE STRING "Release version of the packaged game")
 
 set(STAR_GAME_MODULE_PROJECT "" CACHE PATH "Optional CMake source directory for statically linked game modules")

@@ -47,9 +47,15 @@ std::expected<DynamicLibrary, DynamicLibraryError> DynamicLibrary::open(const st
 
 #if defined(_WIN32)
         constexpr auto k_search_flags = LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS;
+        const DWORD previous_mode = GetThreadErrorMode();
+        if (!SetThreadErrorMode(previous_mode | SEM_FAILCRITICALERRORS, nullptr)) {
+            return std::unexpected(
+                DynamicLibraryError{DynamicLibraryErrorCode::LoadFailed, "Cannot configure thread error mode"});
+        }
         void *handle = LoadLibraryExW(absolute_path.c_str(), nullptr, k_search_flags);
+        const auto error = GetLastError();
+        SetThreadErrorMode(previous_mode, nullptr);
         if (handle == nullptr) {
-            const auto error = GetLastError();
             return std::unexpected(DynamicLibraryError{DynamicLibraryErrorCode::LoadFailed,
                                                        "LoadLibraryExW failed with error " + std::to_string(error)});
         }
