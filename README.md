@@ -1,7 +1,8 @@
 # Star Engine 1.0
 
 Star Engine is a C++23 game engine with a scene editor, native game modules, asset cooking and standalone
-game packaging. Start with the [engine guide](docs/engine-guide.md) or the [full build guide](docs/build.md).
+game packaging. Start with the [hands-on tutorials](docs/tutorials.md), consult the
+[engine manual](docs/engine-guide.md), or follow the [full build guide](docs/build.md).
 The Windows x64 development kit includes a starter project, the SDK, and two playable Shipping samples.
 
 - Open the extracted kit with `start.cmd` to edit the starter scene on D3D11 Basic.

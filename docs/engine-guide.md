@@ -1,4 +1,15 @@
-# Star Engine 1.0 使用指南
+# Star Engine 1.0 使用手册
+
+第一次使用可跟做[入门教程](tutorials.md)，在项目副本上完成编辑、预览、Cook 和发布验证。
+本手册按任务查询。随包的[架构方案](architecture/implementation-plan.md)和[决策记录](adr/README.md)
+解释设计取舍，其中规划中的功能以实际版本为准。
+
+| 你想做什么 | 从哪里开始 | 需要保留的文件 |
+| --- | --- | --- |
+| 编辑项目 | `start.cmd` 或 `bin/star-editor.exe` | 项目文件、Content、同名 .meta 和自定义源码 |
+| 试运行成品 | `samples/` 中的 ZIP | 完整解压目录 |
+| 开发游戏逻辑 | `game-module/` 和 `sdk/` | 模块源码、构建配置和项目中的模块声明 |
+| 生成发布包 | `shipping.ps1` 和 `bin/star.exe package` | 发布 ZIP、对应版本的完整 Pak 和许可文件 |
 
 从 Windows x64 开发包开始。把 ZIP 完整解压到可写目录后双击 `start.cmd`。
 第一次启动使用 D3D11 Basic。进入编辑器后，在 **Hierarchy** 中应能看到 `Origin`。
@@ -31,6 +42,20 @@ Copy-Item ./starter ./my-game -Recurse
 按 Ctrl+Space 聚焦 **Content**，可按类型、名称或路径筛选，使用 **List** 和 **Grid** 切换视图。
 **Hierarchy** 搜索时平铺匹配对象，清空搜索恢复父子树。点击底栏 **Output Log** 可按级别、分类和正文筛选日志。
 **View → Scene Report** 显示当前场景、选择、撤销记录和设备信息。
+
+### 视口和对象
+
+| 操作 | 方法 | 检查结果 |
+| --- | --- | --- |
+| 找到对象 | 在 Hierarchy 选择对象，将焦点移回视口，按 F | 相机对准所选对象，Inspector 显示其组件 |
+| 移动相机 | 在视口按住鼠标右键并用 WASD 飞行 | 观察角度或位置变化，对象的 Transform 保持不变 |
+| 调整位姿 | 用 W、E、R 切换移动、旋转、缩放，拖动对应轴 | 在 Transform 中核对数值 |
+| 修改名称 | 在 Inspector 的 Object Name 输入名称，按 Enter | Hierarchy 更新名称，Object ID 保持不变 |
+| 添加组件 | 在 Inspector 下方打开 Add Component，选择可用类型 | 在 Components 展开新组件检查属性 |
+
+找不到对象时先清空层级搜索。名称可以修改，排查同名对象时将鼠标停在 Object ID 上查看完整 GUID。
+对象只有 Transform 时，视口中不会出现模型。运行预览时 Inspector 编辑的是预览副本，
+**Keep Transform** 只带回所选对象的位姿，名称和其他组件的修改应在停止后完成。
 
 ### 自定义工作区
 
