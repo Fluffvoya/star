@@ -107,6 +107,17 @@ bool World::installGameComponents(Scene &scene) const noexcept {
     return true;
 }
 
+std::vector<std::string> World::getRegisteredGameObjectNames() const {
+    std::vector<std::string> names;
+    for (const auto &module : m_game_modules) {
+        for (const auto &type : module->descriptor->objects) {
+            names.emplace_back(type.name);
+        }
+    }
+    std::ranges::sort(names);
+    return names;
+}
+
 World::RegisteredObject World::findGameObjectType(reflect::TypeId id) const noexcept {
     for (const auto &module : m_game_modules) {
         const auto &descriptor = *module->descriptor;

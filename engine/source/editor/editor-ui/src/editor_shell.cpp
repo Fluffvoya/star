@@ -629,8 +629,11 @@ struct EditorShell::Impl {
                 ImGui::EndDisabled();
                 ImGui::SameLine();
                 ImGui::BeginDisabled(!active || active->isRecovering());
-                if (ImGui::Button("+ Object"))
-                    active->execute(std::make_unique<CreateObjectCommand>("Object"));
+                if (active) {
+                    drawCreateObject(*active, "+ Object");
+                } else {
+                    ImGui::Button("+ Object");
+                }
                 ImGui::EndDisabled();
             }
             ImGui::SameLine(std::max(ImGui::GetItemRectMax().x - viewport->Pos.x + 18, viewWidth() * 0.5F - 130));
@@ -792,6 +795,30 @@ struct EditorShell::Impl {
         }
     }
 
+    void drawCreateObject(EditorDocument &active, const char *label) {
+        ImGui::PushID(label);
+        if (ImGui::Button(label)) {
+            if (active.getScene().getWorld().getRegisteredGameObjectNames().empty()) {
+                active.execute(std::make_unique<CreateObjectCommand>("Object"));
+            } else {
+                ImGui::OpenPopup("ObjectType");
+            }
+        }
+        if (ImGui::BeginPopup("ObjectType")) {
+            if (ImGui::MenuItem("GameObject")) {
+                active.execute(std::make_unique<CreateObjectCommand>("Object"));
+            }
+            for (const auto &type : active.getScene().getWorld().getRegisteredGameObjectNames()) {
+                if (ImGui::MenuItem(type.c_str())) {
+                    const auto name = type.substr(type.find_last_of(':') + 1);
+                    active.execute(std::make_unique<CreateObjectCommand>(name, Guid{}, type));
+                }
+            }
+            ImGui::EndPopup();
+        }
+        ImGui::PopID();
+    }
+
     void draw_hierarchy() {
         if (!show_hierarchy) {
             return;
@@ -802,9 +829,7 @@ struct EditorShell::Impl {
         }
         if (auto *active = activeDocument()) {
             ImGui::BeginDisabled(active->isRecovering());
-            if (ImGui::Button("Create Object")) {
-                active->execute(std::make_unique<CreateObjectCommand>("Object"));
-            }
+            drawCreateObject(*active, "Create Object");
             ImGui::SameLine();
             const bool has_selection = active->findSelected() != nullptr;
             ImGui::BeginDisabled(!has_selection);
@@ -1060,6 +1085,7 @@ struct EditorShell::Impl {
 
         Scene &scene = active->getScene();
         const ObjectHandle handle = selected->getHandle();
+        std::optional<reflect::TypeId> removal;
         ImGui::SeparatorText("Components");
         const float footer_height = ImGui::GetFrameHeightWithSpacing();
         if (ImGui::BeginChild("Components", {0.0F, -footer_height})) {
@@ -1070,7 +1096,13 @@ struct EditorShell::Impl {
                     continue;
                 }
                 ImGui::PushID(std::string(type->name).c_str());
-                if (ImGui::CollapsingHeader(componentLabel(*type).c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+                bool visible = true;
+                const bool removable = !active->isRecovering() && component != componentTypeId<Transform>();
+                const bool expanded = ImGui::CollapsingHeader(
+                    componentLabel(*type).c_str(), removable ? &visible : nullptr, ImGuiTreeNodeFlags_DefaultOpen);
+                if (!visible) {
+                    removal = component;
+                } else if (expanded) {
                     std::vector<std::string> path;
                     draw_properties(*active, object, component, *type, value, path);
                 }
@@ -1106,7 +1138,9 @@ struct EditorShell::Impl {
         ImGui::EndDisabled();
         ImGui::PopID();
         ImGui::End();
-        if (pending_component && !active->isRecovering()) {
+        if (removal && !active->isRecovering()) {
+            active->execute(std::make_unique<RemoveComponentCommand>(object, *removal));
+        } else if (pending_component && !active->isRecovering()) {
             active->execute(std::make_unique<AddComponentCommand>(object, *pending_component));
         }
     }

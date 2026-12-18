@@ -130,6 +130,27 @@ STAR_TEST(documentAddsComponentsWithoutDuplicatingThem) {
     std::filesystem::remove(path);
 }
 
+STAR_TEST(documentRemovesComponentsAndRestoresEditedValues) {
+    using namespace star;
+    using namespace star::editor;
+    auto document = EditorDocument::createEmpty("Remove").value();
+    document->execute(std::make_unique<CreateObjectCommand>("Object"));
+    auto *object = document->findSelected();
+    STAR_CHECK(object);
+    const auto guid = object->getGuid();
+    const auto camera = componentTypeId<Camera>();
+    document->execute(std::make_unique<AddComponentCommand>(guid, camera));
+    object->tryGetComponent<Camera>()->near_plane = 1.25F;
+    document->execute(std::make_unique<RemoveComponentCommand>(guid, camera));
+    STAR_CHECK(!object->tryGetComponent<Camera>());
+    document->execute(std::make_unique<RemoveComponentCommand>(guid, camera));
+    document->execute(std::make_unique<RemoveComponentCommand>(guid, componentTypeId<Transform>()));
+    STAR_CHECK(object->tryGetComponent<Transform>());
+    STAR_CHECK(document->undo() && object->tryGetComponent<Camera>());
+    STAR_CHECK(object->tryGetComponent<Camera>()->near_plane == 1.25F);
+    STAR_CHECK(document->redo() && !object->tryGetComponent<Camera>());
+}
+
 STAR_TEST(documentPlacesModelWithStableIdentityAndUndo) {
     using namespace star;
     using namespace star::editor;
@@ -496,6 +517,39 @@ STAR_TEST(documentAddsComponentsRegisteredByGameModules) {
     STAR_CHECK(score && score->value == game_fixture::Score{}.value);
     STAR_CHECK(document.undo() && object->tryGetComponent<game_fixture::Score>() == nullptr);
     STAR_CHECK(document.redo() && object->tryGetComponent<game_fixture::Score>());
+    std::filesystem::remove(path);
+}
+
+STAR_TEST(documentCreatesRegisteredObjectsAndRestoresRemovedGameComponents) {
+    using namespace star;
+    using namespace star::editor;
+    using game_fixture::Score;
+    const auto path = temp_scene_path(Guid::generate().toString());
+    auto document =
+        EditorDocument::createEmptyWithModules("Actors", std::array{std::filesystem::path(STAR_GAME_MODULE_PATH)})
+            .value();
+    auto &scene = document->getScene();
+    const auto names = scene.getWorld().getRegisteredGameObjectNames();
+    STAR_CHECK(names.size() == 1 && names.front() == game_fixture::object_type);
+    document->execute(std::make_unique<CreateObjectCommand>("Missing", Guid{}, "unknown::Actor"));
+    STAR_CHECK(!document->canUndo() && scene.getObjectCount() == 0);
+    document->execute(std::make_unique<CreateObjectCommand>("Hero", Guid{}, names.front()));
+    STAR_CHECK(document->findSelected());
+    const Guid guid = document->findSelected()->getGuid();
+    STAR_CHECK(document->undo() && !scene.findObject(guid));
+    STAR_CHECK(document->redo() && scene.findObject(guid));
+    document->execute(std::make_unique<AddComponentCommand>(guid, componentTypeId<Score>()));
+    scene.findObject(guid)->tryGetComponent<Score>()->value = 41;
+    document->execute(std::make_unique<RemoveComponentCommand>(guid, componentTypeId<Score>()));
+    STAR_CHECK(!scene.findObject(guid)->tryGetComponent<Score>());
+    STAR_CHECK(document->reloadGameModule(STAR_GAME_MODULE_PATH, path.parent_path() / "Recovery"));
+    STAR_CHECK(document->undo());
+    const auto *hero = document->getScene().findObject(guid);
+    STAR_CHECK(hero && hero->tryGetComponent<Score>() && hero->tryGetComponent<Score>()->value == 41);
+    STAR_CHECK(document->save(path));
+    auto reopened = EditorDocument::open(path, STAR_GAME_MODULE_PATH).value();
+    const auto *saved = reopened->getScene().findObject(guid);
+    STAR_CHECK(saved && saved->tryGetComponent<Score>() && saved->tryGetComponent<Score>()->value == 42);
     std::filesystem::remove(path);
 }
 

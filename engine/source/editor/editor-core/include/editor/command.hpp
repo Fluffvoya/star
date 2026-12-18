@@ -3,6 +3,7 @@
 #include "editor/document.hpp"
 #include "editor/export.hpp"
 #include "scene/components.hpp"
+#include "serialization/archive.hpp"
 
 #include <optional>
 #include <span>
@@ -36,7 +37,7 @@ resolveProperty(Scene &scene, const Guid &object, reflect::TypeId component, std
 
 class STAR_EDITORCORE_API CreateObjectCommand final : public EditorCommand {
   public:
-    CreateObjectCommand(std::string name, Guid parent = {});
+    CreateObjectCommand(std::string name, Guid parent = {}, std::string type_name = {});
     CreateObjectCommand(std::string name, MeshRenderer mesh, math::Vec3 position);
     [[nodiscard]] std::string_view getName() const noexcept override;
     [[nodiscard]] bool execute(EditorDocument &document) override;
@@ -45,6 +46,7 @@ class STAR_EDITORCORE_API CreateObjectCommand final : public EditorCommand {
 
   private:
     std::string m_name;
+    std::string m_type_name;
     Guid m_parent;
     Guid m_guid;
     std::optional<MeshRenderer> m_mesh;
@@ -90,6 +92,19 @@ class STAR_EDITORCORE_API AddComponentCommand final : public EditorCommand {
   private:
     Guid m_object;
     reflect::TypeId m_component;
+};
+
+class STAR_EDITORCORE_API RemoveComponentCommand final : public EditorCommand {
+  public:
+    RemoveComponentCommand(Guid object, reflect::TypeId component);
+    [[nodiscard]] std::string_view getName() const noexcept override;
+    [[nodiscard]] bool execute(EditorDocument &document) override;
+    [[nodiscard]] bool undo(EditorDocument &document) override;
+
+  private:
+    Guid m_object;
+    reflect::TypeId m_component;
+    serialization::ArchiveDocument m_snapshot;
 };
 
 class STAR_EDITORCORE_API SetPropertyCommand final : public EditorCommand {

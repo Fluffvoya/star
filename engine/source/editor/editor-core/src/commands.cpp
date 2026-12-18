@@ -89,8 +89,8 @@ bool writePropertyText(const PropertySlot &slot, std::string_view text) {
     return slot.info->parse_scalar != nullptr && slot.info->parse_scalar(text, slot.value);
 }
 
-CreateObjectCommand::CreateObjectCommand(std::string name, Guid parent)
-    : m_name(std::move(name)), m_parent(parent), m_guid(Guid::generate()) {}
+CreateObjectCommand::CreateObjectCommand(std::string name, Guid parent, std::string type_name)
+    : m_name(std::move(name)), m_type_name(std::move(type_name)), m_parent(parent), m_guid(Guid::generate()) {}
 
 CreateObjectCommand::CreateObjectCommand(std::string name, MeshRenderer mesh, math::Vec3 position)
     : m_name(std::move(name)), m_guid(Guid::generate()), m_mesh(std::move(mesh)), m_position(position) {}
@@ -99,7 +99,7 @@ std::string_view CreateObjectCommand::getName() const noexcept { return m_mesh ?
 
 bool CreateObjectCommand::execute(EditorDocument &document) {
     Scene &scene = document.getScene();
-    auto created = scene.createObject(m_name, m_guid);
+    auto created = scene.createObject(m_name, m_guid, m_type_name);
     if (!created) {
         return false;
     }
@@ -247,6 +247,48 @@ bool AddComponentCommand::undo(EditorDocument &document) {
     const auto handle = object->getHandle();
     if (std::as_const(scene).findComponent(handle, m_component) == nullptr ||
         !scene.queueRemoveComponent(handle, m_component) || !scene.commitCommands()) {
+        return false;
+    }
+    document.markDirty();
+    return true;
+}
+
+RemoveComponentCommand::RemoveComponentCommand(Guid object, reflect::TypeId component)
+    : m_object(object), m_component(component) {}
+
+std::string_view RemoveComponentCommand::getName() const noexcept { return "Remove Component"; }
+
+bool RemoveComponentCommand::execute(EditorDocument &document) {
+    Scene &scene = document.getScene();
+    const auto *object = scene.findObject(m_object);
+    const auto *type = scene.findComponentType(m_component);
+    if (!object || !type || m_component == componentTypeId<Transform>()) {
+        return false;
+    }
+    const auto handle = object->getHandle();
+    const auto *value = std::as_const(scene).findComponent(handle, m_component);
+    if (!value) {
+        return false;
+    }
+    // History survives module reloads, so keep only serialized data.
+    auto snapshot = serialization::captureObject(*type, value);
+    if (!snapshot || !scene.queueRemoveComponent(handle, m_component) || !scene.commitCommands()) {
+        return false;
+    }
+    m_snapshot = std::move(*snapshot);
+    document.markDirty();
+    return true;
+}
+
+bool RemoveComponentCommand::undo(EditorDocument &document) {
+    Scene &scene = document.getScene();
+    const auto *object = scene.findObject(m_object);
+    if (!object) {
+        return false;
+    }
+    const auto handle = object->getHandle();
+    if (std::as_const(scene).findComponent(handle, m_component) || !scene.queueRestoreComponent(handle, m_snapshot) ||
+        !scene.commitCommands()) {
         return false;
     }
     document.markDirty();
