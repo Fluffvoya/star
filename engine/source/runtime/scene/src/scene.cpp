@@ -1061,6 +1061,16 @@ const void *Scene::findComponent(ObjectHandle handle, reflect::TypeId type) cons
 
 std::expected<void, SceneError> Scene::queueAddComponent(ObjectHandle handle, reflect::TypeId type,
                                                          const void *initial) noexcept {
+    return enqueueComponent(handle, type, initial, nullptr);
+}
+
+std::expected<void, SceneError> Scene::queueRestoreComponent(ObjectHandle handle,
+                                                             const serialization::ArchiveDocument &snapshot) noexcept {
+    return enqueueComponent(handle, reflect::makeTypeId(snapshot.type_name), nullptr, &snapshot);
+}
+
+std::expected<void, SceneError> Scene::enqueueComponent(ObjectHandle handle, reflect::TypeId type, const void *initial,
+                                                        const serialization::ArchiveDocument *snapshot) noexcept {
     Impl &impl = *m_impl;
     if (impl.mutating || impl.shutting_down) {
         return std::unexpected(SceneError::Busy);
@@ -1082,6 +1092,10 @@ std::expected<void, SceneError> Scene::queueAddComponent(ObjectHandle handle, re
         auto value = makeComponentValue(*pool->second.type, initial);
         if (!value) {
             return std::unexpected(value.error());
+        }
+        if (snapshot && !serialization::applyObject(*snapshot, *pool->second.type, value->get(),
+                                                    serialization::LoadPolicy::Strict)) {
+            return std::unexpected(SceneError::InvalidComponent);
         }
         ComponentValues staged;
         const auto node = staged.emplace(object->entity, std::move(*value)).first;

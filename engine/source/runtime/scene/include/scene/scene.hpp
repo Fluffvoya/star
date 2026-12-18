@@ -17,6 +17,9 @@
 #include <string_view>
 
 namespace star {
+namespace serialization {
+struct ArchiveDocument;
+}
 
 enum class SceneError : std::uint8_t {
     InvalidGuid,
@@ -132,6 +135,8 @@ class STAR_SCENE_API Scene final {
     // Adds keep an existing value and removals of missing values are harmless.
     [[nodiscard]] std::expected<void, SceneError> queueAddComponent(ObjectHandle handle, reflect::TypeId type,
                                                                     const void *initial = nullptr) noexcept;
+    [[nodiscard]] std::expected<void, SceneError>
+    queueRestoreComponent(ObjectHandle handle, const serialization::ArchiveDocument &snapshot) noexcept;
     [[nodiscard]] std::expected<void, SceneError> queueRemoveComponent(ObjectHandle handle,
                                                                        reflect::TypeId type) noexcept;
 
@@ -173,6 +178,8 @@ class STAR_SCENE_API Scene final {
                                                                        std::string_view name) noexcept;
     std::expected<SpawnToken, SceneError> enqueueSpawn(std::string_view name, std::unique_ptr<GameObject> object,
                                                        reflect::ModuleId owner, std::string_view type) noexcept;
+    std::expected<void, SceneError> enqueueComponent(ObjectHandle handle, reflect::TypeId type, const void *initial,
+                                                     const serialization::ArchiveDocument *snapshot) noexcept;
     void releaseModuleObjects(reflect::ModuleId owner) noexcept;
     [[nodiscard]] bool hasComponentsOwnedBy(reflect::ModuleId owner) const noexcept;
     void endPlay(EndPlayReason reason) noexcept;

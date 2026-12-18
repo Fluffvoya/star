@@ -253,6 +253,48 @@ bool AddComponentCommand::undo(EditorDocument &document) {
     return true;
 }
 
+RemoveComponentCommand::RemoveComponentCommand(Guid object, reflect::TypeId component)
+    : m_object(object), m_component(component) {}
+
+std::string_view RemoveComponentCommand::getName() const noexcept { return "Remove Component"; }
+
+bool RemoveComponentCommand::execute(EditorDocument &document) {
+    Scene &scene = document.getScene();
+    const auto *object = scene.findObject(m_object);
+    const auto *type = scene.findComponentType(m_component);
+    if (!object || !type || m_component == componentTypeId<Transform>()) {
+        return false;
+    }
+    const auto handle = object->getHandle();
+    const auto *value = std::as_const(scene).findComponent(handle, m_component);
+    if (!value) {
+        return false;
+    }
+    // History survives module reloads, so keep only serialized data.
+    auto snapshot = serialization::captureObject(*type, value);
+    if (!snapshot || !scene.queueRemoveComponent(handle, m_component) || !scene.commitCommands()) {
+        return false;
+    }
+    m_snapshot = std::move(*snapshot);
+    document.markDirty();
+    return true;
+}
+
+bool RemoveComponentCommand::undo(EditorDocument &document) {
+    Scene &scene = document.getScene();
+    const auto *object = scene.findObject(m_object);
+    if (!object) {
+        return false;
+    }
+    const auto handle = object->getHandle();
+    if (std::as_const(scene).findComponent(handle, m_component) || !scene.queueRestoreComponent(handle, m_snapshot) ||
+        !scene.commitCommands()) {
+        return false;
+    }
+    document.markDirty();
+    return true;
+}
+
 SetPropertyCommand::SetPropertyCommand(Guid object, reflect::TypeId component, std::vector<std::string> path,
                                        std::string text)
     : m_object(object), m_component(component), m_path(std::move(path)), m_text(std::move(text)) {}

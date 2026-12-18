@@ -3,6 +3,7 @@
 #include "editor/document.hpp"
 #include "editor/export.hpp"
 #include "scene/components.hpp"
+#include "serialization/archive.hpp"
 
 #include <optional>
 #include <span>
@@ -90,6 +91,19 @@ class STAR_EDITORCORE_API AddComponentCommand final : public EditorCommand {
   private:
     Guid m_object;
     reflect::TypeId m_component;
+};
+
+class STAR_EDITORCORE_API RemoveComponentCommand final : public EditorCommand {
+  public:
+    RemoveComponentCommand(Guid object, reflect::TypeId component);
+    [[nodiscard]] std::string_view getName() const noexcept override;
+    [[nodiscard]] bool execute(EditorDocument &document) override;
+    [[nodiscard]] bool undo(EditorDocument &document) override;
+
+  private:
+    Guid m_object;
+    reflect::TypeId m_component;
+    serialization::ArchiveDocument m_snapshot;
 };
 
 class STAR_EDITORCORE_API SetPropertyCommand final : public EditorCommand {

@@ -1060,6 +1060,7 @@ struct EditorShell::Impl {
 
         Scene &scene = active->getScene();
         const ObjectHandle handle = selected->getHandle();
+        std::optional<reflect::TypeId> removal;
         ImGui::SeparatorText("Components");
         const float footer_height = ImGui::GetFrameHeightWithSpacing();
         if (ImGui::BeginChild("Components", {0.0F, -footer_height})) {
@@ -1070,7 +1071,13 @@ struct EditorShell::Impl {
                     continue;
                 }
                 ImGui::PushID(std::string(type->name).c_str());
-                if (ImGui::CollapsingHeader(componentLabel(*type).c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+                bool visible = true;
+                const bool removable = !active->isRecovering() && component != componentTypeId<Transform>();
+                const bool expanded = ImGui::CollapsingHeader(
+                    componentLabel(*type).c_str(), removable ? &visible : nullptr, ImGuiTreeNodeFlags_DefaultOpen);
+                if (!visible) {
+                    removal = component;
+                } else if (expanded) {
                     std::vector<std::string> path;
                     draw_properties(*active, object, component, *type, value, path);
                 }
@@ -1106,7 +1113,9 @@ struct EditorShell::Impl {
         ImGui::EndDisabled();
         ImGui::PopID();
         ImGui::End();
-        if (pending_component && !active->isRecovering()) {
+        if (removal && !active->isRecovering()) {
+            active->execute(std::make_unique<RemoveComponentCommand>(object, *removal));
+        } else if (pending_component && !active->isRecovering()) {
             active->execute(std::make_unique<AddComponentCommand>(object, *pending_component));
         }
     }

@@ -130,6 +130,27 @@ STAR_TEST(documentAddsComponentsWithoutDuplicatingThem) {
     std::filesystem::remove(path);
 }
 
+STAR_TEST(documentRemovesComponentsAndRestoresEditedValues) {
+    using namespace star;
+    using namespace star::editor;
+    auto document = EditorDocument::createEmpty("Remove").value();
+    document->execute(std::make_unique<CreateObjectCommand>("Object"));
+    auto *object = document->findSelected();
+    STAR_CHECK(object);
+    const auto guid = object->getGuid();
+    const auto camera = componentTypeId<Camera>();
+    document->execute(std::make_unique<AddComponentCommand>(guid, camera));
+    object->tryGetComponent<Camera>()->near_plane = 1.25F;
+    document->execute(std::make_unique<RemoveComponentCommand>(guid, camera));
+    STAR_CHECK(!object->tryGetComponent<Camera>());
+    document->execute(std::make_unique<RemoveComponentCommand>(guid, camera));
+    document->execute(std::make_unique<RemoveComponentCommand>(guid, componentTypeId<Transform>()));
+    STAR_CHECK(object->tryGetComponent<Transform>());
+    STAR_CHECK(document->undo() && object->tryGetComponent<Camera>());
+    STAR_CHECK(object->tryGetComponent<Camera>()->near_plane == 1.25F);
+    STAR_CHECK(document->redo() && !object->tryGetComponent<Camera>());
+}
+
 STAR_TEST(documentPlacesModelWithStableIdentityAndUndo) {
     using namespace star;
     using namespace star::editor;
