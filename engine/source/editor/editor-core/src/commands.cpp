@@ -89,8 +89,8 @@ bool writePropertyText(const PropertySlot &slot, std::string_view text) {
     return slot.info->parse_scalar != nullptr && slot.info->parse_scalar(text, slot.value);
 }
 
-CreateObjectCommand::CreateObjectCommand(std::string name, Guid parent)
-    : m_name(std::move(name)), m_parent(parent), m_guid(Guid::generate()) {}
+CreateObjectCommand::CreateObjectCommand(std::string name, Guid parent, std::string type_name)
+    : m_name(std::move(name)), m_type_name(std::move(type_name)), m_parent(parent), m_guid(Guid::generate()) {}
 
 CreateObjectCommand::CreateObjectCommand(std::string name, MeshRenderer mesh, math::Vec3 position)
     : m_name(std::move(name)), m_guid(Guid::generate()), m_mesh(std::move(mesh)), m_position(position) {}
@@ -99,7 +99,7 @@ std::string_view CreateObjectCommand::getName() const noexcept { return m_mesh ?
 
 bool CreateObjectCommand::execute(EditorDocument &document) {
     Scene &scene = document.getScene();
-    auto created = scene.createObject(m_name, m_guid);
+    auto created = scene.createObject(m_name, m_guid, m_type_name);
     if (!created) {
         return false;
     }

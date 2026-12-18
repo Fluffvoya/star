@@ -73,6 +73,8 @@ class STAR_SCENE_API Scene final {
 
     [[nodiscard]] std::expected<ObjectHandle, SceneError> createObject(std::string_view name) noexcept;
     [[nodiscard]] std::expected<ObjectHandle, SceneError> createObject(std::string_view name, Guid guid) noexcept;
+    [[nodiscard]] std::expected<ObjectHandle, SceneError> createObject(std::string_view name, Guid guid,
+                                                                       std::string_view type_name) noexcept;
     [[nodiscard]] GameObject *findObject(ObjectHandle handle) noexcept;
     [[nodiscard]] const GameObject *findObject(ObjectHandle handle) const noexcept;
     [[nodiscard]] GameObject *findObject(const Guid &guid) noexcept;

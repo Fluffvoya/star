@@ -629,8 +629,11 @@ struct EditorShell::Impl {
                 ImGui::EndDisabled();
                 ImGui::SameLine();
                 ImGui::BeginDisabled(!active || active->isRecovering());
-                if (ImGui::Button("+ Object"))
-                    active->execute(std::make_unique<CreateObjectCommand>("Object"));
+                if (active) {
+                    drawCreateObject(*active, "+ Object");
+                } else {
+                    ImGui::Button("+ Object");
+                }
                 ImGui::EndDisabled();
             }
             ImGui::SameLine(std::max(ImGui::GetItemRectMax().x - viewport->Pos.x + 18, viewWidth() * 0.5F - 130));
@@ -792,6 +795,30 @@ struct EditorShell::Impl {
         }
     }
 
+    void drawCreateObject(EditorDocument &active, const char *label) {
+        ImGui::PushID(label);
+        if (ImGui::Button(label)) {
+            if (active.getScene().getWorld().getRegisteredGameObjectNames().empty()) {
+                active.execute(std::make_unique<CreateObjectCommand>("Object"));
+            } else {
+                ImGui::OpenPopup("ObjectType");
+            }
+        }
+        if (ImGui::BeginPopup("ObjectType")) {
+            if (ImGui::MenuItem("GameObject")) {
+                active.execute(std::make_unique<CreateObjectCommand>("Object"));
+            }
+            for (const auto &type : active.getScene().getWorld().getRegisteredGameObjectNames()) {
+                if (ImGui::MenuItem(type.c_str())) {
+                    const auto name = type.substr(type.find_last_of(':') + 1);
+                    active.execute(std::make_unique<CreateObjectCommand>(name, Guid{}, type));
+                }
+            }
+            ImGui::EndPopup();
+        }
+        ImGui::PopID();
+    }
+
     void draw_hierarchy() {
         if (!show_hierarchy) {
             return;
@@ -802,9 +829,7 @@ struct EditorShell::Impl {
         }
         if (auto *active = activeDocument()) {
             ImGui::BeginDisabled(active->isRecovering());
-            if (ImGui::Button("Create Object")) {
-                active->execute(std::make_unique<CreateObjectCommand>("Object"));
-            }
+            drawCreateObject(*active, "Create Object");
             ImGui::SameLine();
             const bool has_selection = active->findSelected() != nullptr;
             ImGui::BeginDisabled(!has_selection);

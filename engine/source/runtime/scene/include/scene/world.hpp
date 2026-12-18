@@ -4,6 +4,7 @@
 #include "scene/game_module.hpp"
 
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace star {
@@ -30,6 +31,7 @@ class STAR_SCENE_API World final {
     [[nodiscard]] std::expected<void, SceneError> tick(float delta) noexcept;
     [[nodiscard]] std::expected<reflect::ModuleId, GameModuleError>
     loadGameModule(const std::filesystem::path &path) noexcept;
+    [[nodiscard]] std::vector<std::string> getRegisteredGameObjectNames() const;
     // The descriptor and its callbacks must remain valid until the module is unloaded.
     [[nodiscard]] std::expected<reflect::ModuleId, GameModuleError>
     registerStaticGameModule(const GameModuleDescriptor &descriptor) noexcept;

@@ -493,21 +493,41 @@ std::expected<ObjectHandle, SceneError> Scene::createObject(std::string_view nam
 }
 
 std::expected<ObjectHandle, SceneError> Scene::createObject(std::string_view name, Guid guid) noexcept {
+    return createObject(name, guid, {});
+}
+
+std::expected<ObjectHandle, SceneError> Scene::createObject(std::string_view name, Guid guid,
+                                                            std::string_view type_name) noexcept {
     if (isBusy()) {
         return std::unexpected(SceneError::Busy);
     }
     try {
         MutationScope scope(m_impl->committing);
-        auto attached = attachObject(std::unique_ptr<GameObject>(new GameObject()), guid, name);
+        World::RegisteredObject registered;
+        if (!type_name.empty()) {
+            registered = m_world.findGameObjectType(reflect::makeTypeId(type_name));
+            if (!registered.type || registered.type->name != type_name) {
+                return std::unexpected(SceneError::CreationFailed);
+            }
+        }
+        std::string stored_type(type_name);
+        auto instance = registered.type ? registered.type->create() : std::unique_ptr<GameObject>(new GameObject());
+        if (!instance) {
+            return std::unexpected(SceneError::CreationFailed);
+        }
+        auto attached = attachObject(std::move(instance), guid, name);
         if (attached) {
             auto &entry = *m_impl->entry(*attached);
             entry.created = true;
-            auto &object = *entry.object;
-            object.onCreate();
-            if (object.m_active && !object.m_pending_destroy) {
-                object.m_active_in_hierarchy = true;
-                object.onEnable();
-            }
+            entry.owner = registered.owner;
+            entry.type_name = std::move(stored_type);
+            m_impl->invoke(entry, [](GameObject &object) {
+                object.onCreate();
+                if (object.m_active && !object.m_pending_destroy) {
+                    object.m_active_in_hierarchy = true;
+                    object.onEnable();
+                }
+            });
         }
         return attached;
     } catch (...) {
