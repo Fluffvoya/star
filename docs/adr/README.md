@@ -28,3 +28,4 @@
 | [ADR-0018](0018-implementation-baseline.md) | 实施基线补充 | 已确认 | 2026-11-19 |
 | [ADR-0019](0019-renderer-vulkan-boundary.md) | M4 阶段渲染器直接使用 Vulkan | 提议 | 2026-11-28 |
 | [ADR-0020](0020-convex-decomposition.md) | 编辑器凸分解 | 已确认 | 2026-12-04 |
+| [ADR-0021](0021-platform-support.md) | 平台支持范围 | 已确认 | 2026-12-18 |

@@ -14,7 +14,7 @@
 
 namespace star {
 
-class STAR_CORE_API DelegateHandle final {
+class DelegateHandle final {
   public:
     DelegateHandle() noexcept = default;
     [[nodiscard]] bool isValid() const noexcept { return m_id != 0; }

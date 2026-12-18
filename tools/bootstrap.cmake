@@ -100,7 +100,7 @@ set(args "-DVCPKG_TARGET_TRIPLET=${triplet}" "-DVCPKG_HOST_TRIPLET=${target_host
     "-DVCPKG_OVERLAY_TRIPLETS=${root}/cmake/triplets"
     "-DCMAKE_TOOLCHAIN_FILE=${vcpkg}/scripts/buildsystems/vcpkg.cmake")
 foreach(setting IN ITEMS STAR_VC_REDIST STAR_SAMPLE_PACKAGE_DIR STAR_LIBCLANG_INCLUDE_DIR STAR_LIBCLANG_LIBRARY
-                         STAR_CLANG_DRIVER STAR_SPIRV_VAL)
+                         STAR_CLANG_DRIVER STAR_SPIRV_VAL STAR_BUILD_TESTS BUILD_TESTING CMAKE_CXX_COMPILER CMAKE_C_COMPILER)
     if(DEFINED ${setting})
         list(APPEND args "-D${setting}=${${setting}}")
     endif()
@@ -157,10 +157,13 @@ if(NOT STAR_SET STREQUAL "minimal")
     run("${slangc}" -version)
     list(APPEND args "-DSTAR_SLANGC=${slangc}")
 endif()
+if(NOT DEFINED STAR_BUILD_GAME_UI)
+    set(STAR_BUILD_GAME_UI "${editor}")
+endif()
 list(APPEND args "-DSTAR_BUILD_EDITOR=${editor}" "-DSTAR_BUILD_HEADER_TOOL=${editor}"
     "-DSTAR_BUILD_ASSET_PIPELINE=${editor}" "-DSTAR_BUILD_SAMPLES=${samples}"
     "-DSTAR_BUILD_PHYSICS=${physics}" "-DSTAR_BUILD_D3D12=${directx}"
-    "-DSTAR_BUILD_SKELETAL_ANIMATION=${physics}" "-DSTAR_BUILD_GAME_UI=${editor}")
+    "-DSTAR_BUILD_SKELETAL_ANIMATION=${physics}" "-DSTAR_BUILD_GAME_UI=${STAR_BUILD_GAME_UI}")
 set(tree "${root}/build/${STAR_PRESET}-${base}-${STAR_SET}")
 file(LOCK "${cache}/bootstrap.lock" RELEASE)
 if(STAR_PREPARE_ONLY)

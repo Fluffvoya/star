@@ -20,6 +20,7 @@ star_add_module(RHI rhi
 
 target_link_libraries(StarRHI PUBLIC Star::Core PRIVATE SDL3::SDL3)
 if(WIN32)
+    target_compile_definitions(StarRHI PRIVATE NOMINMAX)
     target_link_libraries(StarRHI PRIVATE d3d11 dxgi d3dcompiler dxguid)
 endif()
 

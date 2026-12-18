@@ -78,7 +78,22 @@ if(STAR_SHIPPING_DEPS)
     else()
         set(star_expected_triplet x64-linux)
     endif()
-    if(NOT VCPKG_MANIFEST_MODE OR NOT VCPKG_MANIFEST_INSTALL OR STAR_SYSTEM_PORTS OR
+    if(NOT VCPKG_MANIFEST_INSTALL)
+        set(kit_deps "${CMAKE_SOURCE_DIR}/../dependencies/installed")
+        file(REAL_PATH "${kit_deps}" kit_deps)
+        if(NOT WIN32 OR NOT CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" OR
+           NOT VCPKG_INSTALLED_DIR STREQUAL kit_deps OR NOT EXISTS "${kit_deps}/vcpkg/status")
+            message(FATAL_ERROR "Offline Shipping requires the bundled Windows SDK dependencies")
+        endif()
+        foreach(manifest IN ITEMS vcpkg.json vcpkg-configuration.json)
+            file(SHA256 "${CMAKE_SOURCE_DIR}/${manifest}" expected)
+            file(SHA256 "${kit_deps}/${manifest}" packaged)
+            if(NOT expected STREQUAL packaged)
+                message(FATAL_ERROR "Kit dependency manifest mismatch: ${manifest}")
+            endif()
+        endforeach()
+    endif()
+    if(NOT VCPKG_MANIFEST_MODE OR STAR_SYSTEM_PORTS OR
        NOT VCPKG_TARGET_TRIPLET STREQUAL star_expected_triplet OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR
        NOT VCPKG_MANIFEST_DIR STREQUAL CMAKE_SOURCE_DIR)
         message(FATAL_ERROR "Use the pinned vcpkg manifest and platform static triplet for release")
@@ -133,7 +148,10 @@ if(MSVC)
         $<$<CONFIG:Debug>:/Od>
         $<$<CONFIG:Development,Profile,Shipping>:/O2>
         $<$<NOT:$<CONFIG:Debug>>:/Oi>
+        $<$<CONFIG:Shipping>:/Ot>
     )
+    add_compile_definitions($<$<CONFIG:Shipping>:NDEBUG>)
+    add_link_options($<$<CONFIG:Shipping>:/OPT:REF> $<$<CONFIG:Shipping>:/OPT:ICF>)
 else()
     add_compile_options(
         -Wall -Wextra -Wpedantic -Wconversion -Wshadow $<$<COMPILE_LANGUAGE:CXX>:-Wnon-virtual-dtor>

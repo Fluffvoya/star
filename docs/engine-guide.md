@@ -90,7 +90,7 @@ std::expected<void, star::editor::UiError> addSelectionTools(star::editor::Edito
 | Platformer | A/D 或左右方向键移动，空格跳跃，R 重置，Esc 退出 | `./bin/star-platformer.exe --d3d11 --frames=12` |
 | Push Boxes | WASD 移动并推动箱子，R 重置，Esc 退出 | `./bin/star-push-boxes.exe --d3d11 --demo --frames=300` |
 
-两个 ZIP 是独立的 Shipping 程序。它们的源码位于仓库 `samples/platformer` 和 `samples/push-boxes`，
+两个 ZIP 是独立的 Shipping 程序。它们的源码位于包内 `source/samples/platformer` 和 `source/samples/push-boxes`，
 不作为编辑器项目打开。开发包里的 `star-game.exe` 需要自己的游戏清单和 Pak，编辑请启动 `star-editor.exe`。
 
 ## 3. 项目与资产
@@ -116,10 +116,11 @@ StartupScene: Content/start.scene
 
 ## 4. 接入 C++ 游戏模块
 
-随包 `game-module` 是独立编译示例，包含 Actor、Score 和模块描述符。需要 CMake、Ninja 和与 SDK
-匹配的 Windows x64 GNU 16.2.0 工具链。在已复制 my-game 的前提下执行以下命令。
+随包 `game-module` 是独立编译示例，包含 Actor、Score 和模块描述符。在匹配 SDK 的 MSVC x64 开发终端中打开 PowerShell，确认完整 LLVM 的 bin 在 PATH。
+在已复制 my-game 的前提下执行以下命令。
 
 ```powershell
+. ./environment.ps1
 cmake -S ./game-module -B ./module-build -G Ninja -DCMAKE_BUILD_TYPE=Development `
     "-DStarEngine_DIR=$PWD/sdk/lib/cmake/StarEngine" "-DSTAR_MODULE_SUFFIX=.dll"
 cmake --build ./module-build --target fixture
@@ -142,7 +143,7 @@ Get-ChildItem ./my-game/Build/windows/Cooked
 ```
 
 检查 `asset-registry.yaml`、按 GUID 命名的派生文件和 `Game.pak`。Cook 失败时先看报错中的文件、
-字段和 GUID，旧输出可能仍在，请核对退出码。生成可启动 ZIP 还需要源码和 Shipping 构建目录，
+字段和 GUID，旧输出可能仍在，请核对退出码。生成可启动 ZIP 时先运行随包的 `./shipping.ps1`，使用包内源码及预编译依赖创建 Shipping 构建目录，
 可在 **Project → Build and Package...** 填写绝对路径，或按[构建指南](build.md)使用命令行。
 
 发布补丁前保存旧的完整 Pak，重新 Cook 得到新包，再执行

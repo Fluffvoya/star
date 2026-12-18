@@ -91,6 +91,11 @@ struct WindowDescriptor {
     bool gamepads = false;
 };
 
+class Window;
+
+[[nodiscard]] STAR_PLATFORM_API std::expected<std::unique_ptr<Window>, PlatformError>
+createWindow(const WindowDescriptor &descriptor);
+
 class STAR_PLATFORM_API Window final {
   public:
     ~Window();
@@ -124,8 +129,5 @@ class STAR_PLATFORM_API Window final {
 
     std::unique_ptr<Impl> m_implementation;
 };
-
-[[nodiscard]] STAR_PLATFORM_API std::expected<std::unique_ptr<Window>, PlatformError>
-createWindow(const WindowDescriptor &descriptor);
 
 } // namespace star

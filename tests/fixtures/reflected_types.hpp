@@ -6,6 +6,7 @@
 #include <array>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace star::test {
@@ -27,6 +28,17 @@ class Widget : public Settings {
     [[nodiscard]] int count() const { return m_count; }
     [[nodiscard]] Visibility visibility() const { return m_visibility; }
     [[nodiscard]] const auto &history() const { return m_history; }
+
+    friend void swap(Widget &left, Widget &right) noexcept {
+        using std::swap;
+        swap(static_cast<Settings &>(left), static_cast<Settings &>(right));
+        swap(left.m_count, right.m_count);
+        swap(left.m_visibility, right.m_visibility);
+        swap(left.m_settings, right.m_settings);
+        swap(left.m_history, right.m_history);
+        swap(left.m_weights, right.m_weights);
+        swap(left.m_named, right.m_named);
+    }
 
   private:
     STAR_PROPERTY(FormerName = "old_count", Range(0, 12))

@@ -7,8 +7,8 @@ The Windows x64 development kit includes a starter project, the SDK, and two pla
 - Open the extracted kit with `start.cmd` to edit the starter scene on D3D11 Basic.
 - For source builds, use Development `full` for the editor and Shipping `game` for standalone games.
   See the [dependency bootstrap guide](docs/architecture/dependency-bootstrap.md) for locked tools and presets.
-- Check the [milestone reports](docs/progress/README.md) for platform coverage and
-  [Windows verification guide](docs/windows-build.md#运行-d3d11-basic) for renderer checks.
+- Release on Windows x64 with MSVC: `pwsh -File tools/build_windows_engine.ps1`.
+  macOS arm64 is a full target pending hardware validation. Linux builds are not guaranteed.
 - See the [implementation plan](docs/architecture/implementation-plan.md) and
   [architecture decisions](docs/adr/README.md) for the design baseline.
 
@@ -65,8 +65,7 @@ The preset uses `build/linux-dev/`. For a custom build, pass the same directory 
 
 Runtime modules keep public headers under `include/<module>/` and implementation files under `src/`.
 
-On Windows, follow the [MinGW build and test guide](docs/windows-build.md) for vcpkg setup, CTest filtering,
-reflection generation, and the Vulkan acceptance tests. macOS arm64 presets are available for host validation.
+On Windows, use the [MSVC release guide](docs/build.md). The [legacy MinGW checks](docs/windows-build.md) are optional.
 
 `star-hello-window` opens an SDL3 window and prints frame timings. For local automated validation, set
 `SDL_VIDEODRIVER=dummy` and run it with `--frames=3`.

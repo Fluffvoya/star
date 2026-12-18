@@ -59,6 +59,17 @@ bool isInFile(CXSourceLocation location, CXFile file) {
     return actual != nullptr && clang_File_isEqual(actual, file) != 0;
 }
 
+bool isStdNamespace(CXCursor scope) {
+    if (takeString(clang_getCursorSpelling(scope)) != "std") {
+        return false;
+    }
+    auto parent = clang_getCursorSemanticParent(scope);
+    while (clang_getCursorKind(parent) == CXCursor_LinkageSpec) {
+        parent = clang_getCursorSemanticParent(parent);
+    }
+    return clang_getCursorKind(parent) == CXCursor_TranslationUnit;
+}
+
 bool isStdType(CXType type, std::string_view name) {
     const auto decl = clang_getTypeDeclaration(type);
     if (takeString(clang_getCursorSpelling(decl)) != name) {
@@ -68,8 +79,7 @@ bool isStdType(CXType type, std::string_view name) {
     while (clang_Cursor_isInlineNamespace(scope)) {
         scope = clang_getCursorSemanticParent(scope);
     }
-    return takeString(clang_getCursorSpelling(scope)) == "std" &&
-           clang_getCursorKind(clang_getCursorSemanticParent(scope)) == CXCursor_TranslationUnit;
+    return isStdNamespace(scope);
 }
 
 CXType templateType(CXType type, unsigned index) {
@@ -104,8 +114,7 @@ bool isFilesystemPath(CXType type) {
     while (clang_Cursor_isInlineNamespace(scope)) {
         scope = clang_getCursorSemanticParent(scope);
     }
-    return takeString(clang_getCursorSpelling(scope)) == "std" &&
-           clang_getCursorKind(clang_getCursorSemanticParent(scope)) == CXCursor_TranslationUnit;
+    return isStdNamespace(scope);
 }
 
 // An empty name identifies a type handled directly by Reflection.

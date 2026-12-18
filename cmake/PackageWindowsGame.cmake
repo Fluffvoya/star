@@ -38,17 +38,20 @@ else()
         set(CMAKE_GET_RUNTIME_DEPENDENCIES_COMMAND "${objdump}")
     endif()
 endif()
+file(REAL_PATH "$ENV{SystemRoot}" windows_root)
+file(TO_CMAKE_PATH "$ENV{SystemRoot}" system_root)
+set(system_dir "[Ss][Yy][Ss][Tt][Ee][Mm]32")
 file(GET_RUNTIME_DEPENDENCIES
     EXECUTABLES "${launcher}"
     DIRECTORIES ${runtime_dirs}
     RESOLVED_DEPENDENCIES_VAR dependencies
     UNRESOLVED_DEPENDENCIES_VAR unresolved
     CONFLICTING_DEPENDENCIES_PREFIX conflicts
-    PRE_EXCLUDE_REGEXES "^[Aa][Pp][Ii]-[Mm][Ss]-" "^[Ee][Xx][Tt]-[Mm][Ss]-")
+    PRE_EXCLUDE_REGEXES "^[Aa][Pp][Ii]-[Mm][Ss]-" "^[Ee][Xx][Tt]-[Mm][Ss]-"
+    POST_EXCLUDE_REGEXES "^${windows_root}/${system_dir}/" "^${system_root}/${system_dir}/")
 if(unresolved OR conflicts_FILENAMES)
     message(FATAL_ERROR "Unresolved Windows imports: ${unresolved}. Conflicting imports: ${conflicts_FILENAMES}")
 endif()
-file(REAL_PATH "$ENV{SystemRoot}" windows_root)
 string(TOLOWER "${windows_root}/" windows_root)
 
 cmake_path(ABSOLUTE_PATH output_dir NORMALIZE)
