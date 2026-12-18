@@ -62,7 +62,8 @@ std::vector<std::string> clangArguments(const Options &options) {
     arguments.emplace_back("--sysroot=" STAR_CLANG_MINGW_SYSROOT);
 #endif
 #ifdef STAR_CLANG_RESOURCE_DIR
-    arguments.emplace_back("-resource-dir=" STAR_CLANG_RESOURCE_DIR);
+    const char *resource_dir = std::getenv("STAR_CLANG_RESOURCE_DIR");
+    arguments.emplace_back(std::string{"-resource-dir="} + (resource_dir ? resource_dir : STAR_CLANG_RESOURCE_DIR));
 #endif
     for (const auto &directory : options.include_directories) {
         arguments.push_back("-I" + directory.string());
