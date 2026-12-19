@@ -103,18 +103,27 @@ target_sources(StarRendererTests PRIVATE "${PROJECT_SOURCE_DIR}/engine/source/ru
 target_sources(StarRendererTests PRIVATE "${PROJECT_SOURCE_DIR}/engine/source/runtime/renderer/tests/sprite_atlas_tests.cpp")
 
 if(WIN32)
+    option(STAR_TEST_VULKAN_APPLICATIONS "Test Windows application presentation on Vulkan without validation layers" OFF)
+    set(check_vulkan OFF)
+    if(STAR_TEST_VULKAN_APPLICATIONS OR STAR_TEST_WINDOWS_VULKAN)
+        set(check_vulkan ON)
+    endif()
     foreach(app IN ITEMS StarEditor StarPlatformer StarPushBoxes)
         if(TARGET ${app} AND (app STREQUAL "StarEditor" OR NOT STAR_PORTABLE_SAMPLES))
             get_target_property(app_name ${app} OUTPUT_NAME)
             add_test(NAME ${app_name}-d3d11 COMMAND "${CMAKE_COMMAND}"
-                "-Dapplication=$<TARGET_FILE:${app}>" "-Dcheck_vulkan=${STAR_TEST_WINDOWS_VULKAN}"
+                "-Dapplication=$<TARGET_FILE:${app}>" "-Dcheck_vulkan=${check_vulkan}"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/d3d11_application.cmake")
-            set_tests_properties(${app_name}-d3d11 PROPERTIES TIMEOUT 240 LABELS "d3d11" RUN_SERIAL TRUE)
-            if(STAR_TEST_D3D12)
-                add_test(NAME ${app_name}-d3d12 COMMAND "${CMAKE_COMMAND}"
-                    "-Dapplication=$<TARGET_FILE:${app}>" -P "${CMAKE_CURRENT_SOURCE_DIR}/d3d12_application.cmake")
-                set_tests_properties(${app_name}-d3d12 PROPERTIES TIMEOUT 100 LABELS "d3d12" RUN_SERIAL TRUE)
-            endif()
+            set_tests_properties(${app_name}-d3d11 PROPERTIES TIMEOUT 300 LABELS "d3d11" RUN_SERIAL TRUE)
+            foreach(backend IN ITEMS d3d12 vulkan)
+                if((backend STREQUAL "d3d12" AND STAR_TEST_D3D12) OR (backend STREQUAL "vulkan" AND check_vulkan))
+                    add_test(NAME ${app_name}-${backend} COMMAND "${CMAKE_COMMAND}"
+                        "-Dapplication=$<TARGET_FILE:${app}>" "-Dbackend=${backend}"
+                        -P "${CMAKE_CURRENT_SOURCE_DIR}/modern_application.cmake")
+                    set_tests_properties(${app_name}-${backend} PROPERTIES
+                        TIMEOUT 100 LABELS "${backend}" RUN_SERIAL TRUE)
+                endif()
+            endforeach()
         endif()
     endforeach()
 endif()

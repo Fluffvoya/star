@@ -1,17 +1,16 @@
-function(check_basic mode)
-    execute_process(COMMAND "${application}" --frames=12 ${ARGN}
-        RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 45)
-    message(STATUS "${mode}\n${out}\n${err}")
-    if(NOT status EQUAL 0 OR NOT out MATCHES "RHI=d3d11 tier=Basic" OR
-        NOT "${out}${err}" MATCHES "(Presented 12 (platformer )?frames on D3D11 Basic|Editor stopped after 12 frames)")
-        message(FATAL_ERROR "D3D11 Basic presentation failed in ${mode}")
-    endif()
-    if(mode STREQUAL "fallback" AND NOT err MATCHES "--d3d12 .*unavailable.*--vulkan .*unavailable")
-        message(FATAL_ERROR "Expected failed attempts in D3D12, Vulkan order")
+include("${CMAKE_CURRENT_LIST_DIR}/windows_presentation.cmake")
+
+function(check_unavailable backend)
+    execute_process(COMMAND "${application}" "--${backend}" --frames=1
+        RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 30)
+    string(REGEX MATCHALL "--(d3d12|vulkan|d3d11) [^\r\n]*unavailable" attempts "${err}")
+    list(LENGTH attempts count)
+    if(NOT status STREQUAL "1" OR out MATCHES "RHI=" OR NOT count EQUAL 1 OR NOT attempts MATCHES "^--${backend} ")
+        message(FATAL_ERROR "Expected only ${backend} to be attempted: ${status} ${out} ${err}")
     endif()
 endfunction()
 
-check_basic(explicit --d3d11)
+check_presentation(d3d11 Basic explicit --d3d11)
 # Run a private copy without the app-local Agility SDK. Never rename files in the build tree.
 get_filename_component(bin "${application}" DIRECTORY)
 get_filename_component(exe "${application}" NAME)
@@ -27,31 +26,19 @@ if(EXISTS "${bin}/Content")
 endif()
 set(ENV{PATH} "${bin};$ENV{PATH}")
 set(application "${fixture}/${exe}")
-execute_process(COMMAND "${application}" --d3d12 --frames=1
-    RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 30)
-if(NOT status EQUAL 1 OR out MATCHES "RHI=" OR NOT err MATCHES "--d3d12 .*unavailable")
-    message(FATAL_ERROR "Explicit D3D12 request did not fail closed: ${status} ${out} ${err}")
-endif()
+check_unavailable(d3d12)
 if(check_vulkan)
-    execute_process(COMMAND "${application}" --frames=12
-        RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 45)
-    message(STATUS "Vulkan fallback (${status})\n${out}\n${err}")
-    if(NOT status EQUAL 0 OR NOT out MATCHES "RHI=vulkan tier=Modern" OR NOT err MATCHES "--d3d12 .*unavailable")
-        message(FATAL_ERROR "Expected Vulkan after the failed D3D12 attempt")
-    endif()
+    check_presentation(vulkan Modern fallback)
 endif()
 set(ENV{VK_DRIVER_FILES} "${CMAKE_CURRENT_BINARY_DIR}/missing-vulkan-driver.json")
 set(ENV{VK_ICD_FILENAMES} "$ENV{VK_DRIVER_FILES}")
-check_basic(fallback)
-execute_process(COMMAND "${application}" --vulkan --frames=1
-    RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 30)
-if(NOT status EQUAL 1 OR out MATCHES "RHI=" OR NOT err MATCHES "--vulkan .*unavailable")
-    message(FATAL_ERROR "Explicit Vulkan request did not fail closed: ${status} ${out} ${err}")
-endif()
+check_presentation(d3d11 Basic fallback)
+check_unavailable(vulkan)
 
 # The dummy SDL driver has no native presentation surface for any Windows backend.
 set(ENV{SDL_VIDEO_DRIVER} "dummy")
 set(ENV{SDL_VIDEODRIVER} "dummy")
+check_unavailable(d3d11)
 execute_process(COMMAND "${application}" --frames=1
     RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 30)
 if(NOT status EQUAL 1 OR out MATCHES "RHI=" OR

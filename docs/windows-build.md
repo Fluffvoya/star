@@ -145,7 +145,28 @@ Shipping 打包另需单体构建、运行库目录和许可文件。
 
 在对应构建根目录运行 `ctest -R d3d11 --output-on-failure`。应用测试在临时副本中省略 Agility SDK，
 通过无效 Vulkan 驱动清单验证回退到 D3D11，再用 SDL 虚拟视频驱动检查三个后端都失败时的诊断与退出码。
-开启 `STAR_TEST_WINDOWS_VULKAN` 还会检查仅 D3D12 不可用时回退到 Vulkan。在 Shipping 构建目录运行
+开启 `STAR_TEST_WINDOWS_VULKAN` 或 `STAR_TEST_VULKAN_APPLICATIONS` 还会检查仅 D3D12 不可用时回退到 Vulkan。
+
+### Development 应用后端验收
+
+在支持三个后端的 Windows 桌面上，从仓库根目录复用已配置的 MSVC Development full 构建树。
+应用检查不要求 Vulkan 验证层或 `spirv-val`。需要 Vulkan 专项验证时另开 `STAR_TEST_WINDOWS_VULKAN`。
+
+```powershell
+$dev = 'build/win-dev-x64-windows-full'
+cmake -S . -B $dev -DSTAR_TEST_D3D12=ON -DSTAR_TEST_VULKAN_APPLICATIONS=ON
+cmake --build $dev
+ctest --test-dir $dev -V -R '^star-(editor|platformer|push-boxes)-(d3d12|vulkan|d3d11)$'
+```
+
+九项测试各显式运行 12 帧，核对实际 RHI、档位、适配器日志、完成帧数和退出码。
+D3D12 测试另查默认启动，D3D11 测试包含回退和失败路径。编辑器截图保存在构建树的
+`tests/editor-<backend>-<mode>.ppm`，自动检查尺寸、数据长度和画面是否为纯色。
+示例只检查呈现日志，仍需单独复核画面和输入。
+
+### Shipping 示例包
+
+在 Shipping 构建目录运行
 `cmake --build . --target StarWindowsSampleKit`，将两个 ZIP、哈希文件和脚本复制到同一目录，
 在该目录用 PowerShell 7 运行 `./verify_windows_samples.ps1 -RequireHashes -CheckD3D11`。
 在支持三个后端的机器上追加 `-CheckD3D12 -CheckVulkan` 检查两个 Shipping 包的显式启动。保留完整日志和驱动信息。
