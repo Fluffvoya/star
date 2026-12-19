@@ -1,6 +1,8 @@
 param(
     [string]$PackageDirectory = $PSScriptRoot,
     [switch]$RequireHashes,
+    [switch]$CheckD3D12,
+    [switch]$CheckVulkan,
     [switch]$CheckD3D11
 )
 
@@ -67,6 +69,16 @@ try {
         if ($status -ne 0 -or ($frames -join ' ') -notmatch 'Presented 12 (platformer )?frames on ') {
             throw "$game presentation check failed with $status"
         }
+        foreach ($backend in 'd3d12', 'vulkan') {
+            if (($backend -eq 'd3d12' -and !$CheckD3D12) -or ($backend -eq 'vulkan' -and !$CheckVulkan)) { continue }
+            $frames = & $exe "--$backend" --frames=12
+            $status = $LASTEXITCODE
+            Write-Output $frames
+            if ($status -ne 0 -or ($frames -join ' ') -notmatch "RHI=$backend tier=Modern adapter=.+" -or
+                ($frames -join ' ') -notmatch 'Presented 12 (platformer )?frames on ') {
+                throw "$game failed explicit $backend with $status"
+            }
+        }
         if ($CheckD3D11) {
             $drivers = $env:VK_DRIVER_FILES
             $legacyDrivers = $env:VK_ICD_FILENAMES
@@ -76,6 +88,11 @@ try {
                     if ($mode -eq 'explicit') {
                         $options += '--d3d11'
                     } else {
+                        # Only the temporary extraction is modified. Hide the Agility SDK for this run.
+                        $agility = Join-Path $root 'D3D12'
+                        if (Test-Path -LiteralPath $agility) {
+                            Rename-Item -LiteralPath $agility -NewName 'D3D12.disabled'
+                        }
                         $env:VK_DRIVER_FILES = Join-Path $work 'absent-driver.json'
                         $env:VK_ICD_FILENAMES = $env:VK_DRIVER_FILES
                     }
@@ -95,6 +112,10 @@ try {
                     }
                 }
             } finally {
+                $disabled = Join-Path $root 'D3D12.disabled'
+                if (Test-Path -LiteralPath $disabled) {
+                    Rename-Item -LiteralPath $disabled -NewName 'D3D12'
+                }
                 $env:VK_DRIVER_FILES = $drivers
                 $env:VK_ICD_FILENAMES = $legacyDrivers
             }

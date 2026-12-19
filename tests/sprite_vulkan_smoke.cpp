@@ -2,11 +2,13 @@
 
 #include "renderer/sprite_renderer.hpp"
 #include "rhi/d3d11.hpp"
+#include "rhi/d3d12.hpp"
 #include "rhi/vulkan.hpp"
 
 #include <array>
 #include <filesystem>
 #include <fstream>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -25,6 +27,108 @@ std::vector<std::uint32_t> loadShader(const std::filesystem::path &path) {
     return stream ? std::move(words) : std::vector<std::uint32_t>{};
 }
 
+void checkResampling(star::rhi::Device &device, std::span<const std::uint32_t> vertex,
+                     std::span<const std::uint32_t> fragment) {
+    using namespace star::rhi;
+    using star::renderer::SpriteVertex;
+    // Neither the upload nor the readback has room for D3D12 row padding.
+    constexpr std::array<std::uint32_t, 6> pattern{0xff0000ff, 0xff00ff00, 0xffff0000,
+                                                   0xff00ffff, 0xffffff00, 0xffff00ff};
+    constexpr auto sampled = TextureUsage::Sampled;
+    constexpr auto target = TextureUsage::RenderTarget | sampled;
+    const auto source =
+        device.createTexture({.width = 3, .height = 2, .usage = sampled | TextureUsage::CopyDestination});
+    const auto middle = device.createTexture({.width = 3, .height = 2, .usage = target});
+    const auto output = device.createTexture({.width = 3, .height = 2, .usage = target | TextureUsage::CopySource});
+    const auto depth = device.createTexture(
+        {.width = 3, .height = 2, .format = TextureFormat::D24UnormS8Uint, .usage = TextureUsage::DepthStencil});
+    STAR_CHECK(source && middle && output && depth && !device.createTextureView({*depth}));
+    STAR_CHECK(!device.createTexture({.width = 0, .height = 2, .usage = target}));
+    const auto sampler = device.createSampler({FilterMode::Nearest, FilterMode::Nearest});
+    const std::array slots{BindGroupLayoutEntry{0, BindingType::CombinedImageSampler}};
+    const auto group_layout = device.createBindGroupLayout({slots});
+    STAR_CHECK(sampler && group_layout);
+    const auto make_group = [&](TextureHandle texture) {
+        const auto view = device.createTextureView({texture});
+        STAR_CHECK(view);
+        const std::array entries{BindGroupEntry{0, *view, *sampler}};
+        const auto group = device.createBindGroup({*group_layout, entries});
+        STAR_CHECK(group);
+        return std::pair{*view, *group};
+    };
+    const auto [first_view, first] = make_group(*source);
+    const auto [second_view, second] = make_group(*middle);
+    const std::array groups{*group_layout};
+    const auto layout = device.createPipelineLayout({groups, 16});
+    const auto vs = device.createShaderModule(
+        ShaderModuleDesc::fromWords(ShaderStage::Vertex, vertex, "VS", device.getCapabilities()));
+    const auto ps = device.createShaderModule(
+        ShaderModuleDesc::fromWords(ShaderStage::Fragment, fragment, "PS", device.getCapabilities()));
+    STAR_CHECK(vs && ps && layout);
+    constexpr std::array attrs{VertexAttribute{0, VertexFormat::Float2, offsetof(SpriteVertex, position)},
+                               VertexAttribute{1, VertexFormat::Float2, offsetof(SpriteVertex, uv)},
+                               VertexAttribute{2, VertexFormat::Float4, offsetof(SpriteVertex, tint)}};
+    const std::array inputs{VertexBufferLayout{sizeof(SpriteVertex), attrs}};
+    constexpr std::array colors{TextureFormat::Rgba8Unorm};
+    const auto pipeline = device.createGraphicsPipeline({.layout = *layout,
+                                                         .vertex_shader = *vs,
+                                                         .fragment_shader = *ps,
+                                                         .vertex_buffers = inputs,
+                                                         .depth_test = true,
+                                                         .depth_write = true,
+                                                         .depth_compare = CompareOp::Less,
+                                                         .color_formats = colors,
+                                                         .has_depth = true});
+    STAR_CHECK(pipeline);
+    const std::array triangle{SpriteVertex{{0, 0}, {0, 0}, {1, 1, 1, 1}}, SpriteVertex{{2, 0}, {2, 0}, {1, 1, 1, 1}},
+                              SpriteVertex{{0, 2}, {0, 2}, {1, 1, 1, 1}}};
+    const auto vertices = device.createBuffer({sizeof(triangle), BufferUsage::Vertex, MemoryType::Upload});
+    const auto upload = device.createBuffer({sizeof(pattern), BufferUsage::CopySource, MemoryType::Upload});
+    const auto readback = device.createBuffer({sizeof(pattern), BufferUsage::CopyDestination, MemoryType::Readback});
+    STAR_CHECK(vertices && upload && readback);
+    STAR_CHECK(device.writeBuffer(*vertices, std::as_bytes(std::span(triangle))));
+    STAR_CHECK(device.writeBuffer(*upload, std::as_bytes(std::span(pattern))));
+    const auto list = device.beginCommandList(QueueType::Graphics);
+    STAR_CHECK(list && !device.destroy(*source));
+    auto &cmd = **list;
+    const std::array barriers{TextureBarrier{*source, TextureState::Undefined, TextureState::CopyDestination}};
+    cmd.barrier({}, barriers);
+    cmd.copyBufferToTexture(*upload, *source);
+    const auto draw = [&](CommandList &pass, TextureHandle color, BindGroupHandle group) {
+        pass.beginRenderPass({.color_target = color, .depth_target = *depth});
+        pass.bindGraphicsPipeline(*pipeline, std::array{group});
+        pass.bindVertexBuffer(*vertices);
+        constexpr std::array constants{2.f, 2.f, -1.f, -1.f};
+        pass.pushConstants(constants.data(), sizeof(constants));
+        pass.draw(3);
+        pass.endRenderPass();
+    };
+    draw(cmd, *middle, first);
+    draw(cmd, *output, second);
+    cmd.copyTextureToBuffer(*output, *readback);
+    const std::array lists{*list};
+    STAR_CHECK(device.submit(QueueType::Graphics, lists, {}));
+    std::array<std::uint32_t, 6> pixels{};
+    STAR_CHECK(device.readBuffer(*readback, std::as_writable_bytes(std::span(pixels))));
+    STAR_CHECK(pixels == pattern);
+
+    STAR_CHECK(device.destroy(*source) && !device.isAlive(*source));
+    const auto replacement = device.createTexture({.width = 3, .height = 2, .usage = target});
+    STAR_CHECK(replacement && *replacement != *source && !device.destroy(*source));
+    const auto retry = device.beginCommandList(QueueType::Graphics);
+    STAR_CHECK(retry);
+    draw(**retry, *middle, first);
+    const auto rejected = device.submit(QueueType::Graphics, std::array{*retry}, {});
+    STAR_CHECK(!rejected && rejected.error() == DeviceError::InvalidHandle);
+    STAR_CHECK(device.destroy(first) && device.destroy(second));
+    STAR_CHECK(device.destroy(first_view) && device.destroy(second_view) && device.destroy(*sampler));
+    STAR_CHECK(device.destroy(*middle) && device.destroy(*depth) && device.destroy(*output) &&
+               device.destroy(*replacement));
+    STAR_CHECK(device.destroy(*vertices) && device.destroy(*upload) && device.destroy(*readback));
+    STAR_CHECK(device.destroy(*pipeline) && device.destroy(*layout) && device.destroy(*group_layout));
+    STAR_CHECK(device.destroy(*vs) && device.destroy(*ps));
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -33,10 +137,13 @@ int main(int argc, char **argv) {
         using namespace star::rhi;
 
         const bool basic = argc == 4 && std::string_view(argv[3]) == "--d3d11";
-        STAR_CHECK(basic || argc == 3 || (argc == 4 && std::string_view(argv[3]) == "--validation"));
-        const bool validation = !basic && argc == 4;
-        auto device = basic ? createD3D11Device() : createVulkanDevice({.enableValidation = validation});
-        if (!basic && !device && device.error() == DeviceError::BackendUnavailable && !validation) {
+        const bool d3d12 = argc == 4 && std::string_view(argv[3]) == "--d3d12";
+        STAR_CHECK(basic || d3d12 || argc == 3 || (argc == 4 && std::string_view(argv[3]) == "--validation"));
+        const bool validation = !basic && !d3d12 && argc == 4;
+        auto device = basic   ? createD3D11Device()
+                      : d3d12 ? createD3D12Device()
+                              : createVulkanDevice({.enableValidation = validation});
+        if (!basic && !d3d12 && !device && device.error() == DeviceError::BackendUnavailable && !validation) {
             return 77;
         }
         STAR_CHECK(device);
@@ -53,6 +160,10 @@ int main(int argc, char **argv) {
         }
         const auto vertex = loadShader(argv[1]);
         const auto fragment = loadShader(argv[2]);
+        if (d3d12) {
+            STAR_CHECK((*device)->getCapabilities().supportsDxbc);
+            checkResampling(**device, vertex, fragment);
+        }
         auto renderer = SpriteRenderer::create(**device, TextureFormat::Rgba8Unorm, vertex, fragment);
         STAR_CHECK(renderer);
 
