@@ -497,8 +497,9 @@ Get-ChildItem ./my-game/Build/windows/Cooked
 ```
 
 - Windows 默认按 D3D12、Vulkan、D3D11 尝试。显式参数只尝试指定后端。
-  以日志 `RHI=vulkan tier=Modern` 或 `RHI=d3d11 tier=Basic` 为准。
-  当前 D3D12 呈现接口不能提供编辑器和双示例所需的可采样渲染目标。Basic 不提供通用计算着色器。
+  从日志中的 `RHI=d3d12 tier=Modern`、`RHI=vulkan tier=Modern` 或 `RHI=d3d11 tier=Basic` 确认实际后端。
+  早期 1.0 包若提示 `sampled render targets unavailable`，可显式使用 `--vulkan` 或 `--d3d11`。
+  源码版的编辑器和两个原生示例已支持 D3D12 可采样渲染目标。Basic 不提供通用计算着色器。
 - 找不到 DLL 或着色器时，先确认完整解压并保留 bin 下的子目录。遇到多窗口问题可加 `--single-window`。
   需要图形验证时另装 Vulkan 验证层，再加 `--validation`。
 - 若项目打不开，先用原模板排除环境问题，再检查 YAML、启动场景和模块架构。

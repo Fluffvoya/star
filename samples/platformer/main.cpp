@@ -283,8 +283,9 @@ void run(Level level, const Options &options, const SampleContent &assets) {
     auto sprite_renderer = require(
         SpriteRenderer::create(
             surface.device(), surface.colorFormat(),
-            assets.shader(surface.device().getCapabilities().basic ? "sprite-vertex.dxbc" : "sprite-vertex.spv"),
-            assets.shader(surface.device().getCapabilities().basic ? "sprite-fragment.dxbc" : "sprite-fragment.spv")),
+            assets.shader(surface.device().getCapabilities().supportsDxbc ? "sprite-vertex.dxbc" : "sprite-vertex.spv"),
+            assets.shader(surface.device().getCapabilities().supportsDxbc ? "sprite-fragment.dxbc"
+                                                                          : "sprite-fragment.spv")),
         "Cannot initialize the sprite renderer");
     const auto pixels = makeAtlasPixels();
     const auto atlas =

@@ -317,12 +317,12 @@ std::expected<std::unique_ptr<ImGuiLayer>, UiError> ImGuiLayer::create(const ImG
     implementation->device = options.device;
     implementation->color_format = options.color_format;
 
-    const std::vector<std::uint32_t> vertex_words =
-        loadShaderWords(options.shader_directory /
-                        (options.device->getCapabilities().basic ? "imgui-ui-vertex.dxbc" : "imgui-ui-vertex.spv"));
-    const std::vector<std::uint32_t> fragment_words =
-        loadShaderWords(options.shader_directory /
-                        (options.device->getCapabilities().basic ? "imgui-ui-fragment.dxbc" : "imgui-ui-fragment.spv"));
+    const std::vector<std::uint32_t> vertex_words = loadShaderWords(
+        options.shader_directory /
+        (options.device->getCapabilities().supportsDxbc ? "imgui-ui-vertex.dxbc" : "imgui-ui-vertex.spv"));
+    const std::vector<std::uint32_t> fragment_words = loadShaderWords(
+        options.shader_directory /
+        (options.device->getCapabilities().supportsDxbc ? "imgui-ui-fragment.dxbc" : "imgui-ui-fragment.spv"));
     if (vertex_words.empty() || fragment_words.empty()) {
         return std::unexpected(UiError{"Missing ImGui shaders in " + options.shader_directory.string()});
     }
@@ -501,7 +501,7 @@ std::expected<std::unique_ptr<ImGuiLayer>, UiError> ImGuiLayer::create(const ImG
     io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
     if (options.native_window) {
         implementation->sdl_backend =
-            (options.device->getCapabilities().basic ? ImGui_ImplSDL3_InitForD3D : ImGui_ImplSDL3_InitForVulkan)(
+            (options.device->getCapabilities().supportsDxbc ? ImGui_ImplSDL3_InitForD3D : ImGui_ImplSDL3_InitForVulkan)(
                 static_cast<SDL_Window *>(options.native_window));
         if (implementation->sdl_backend && options.enable_platform_viewports &&
             (io.BackendFlags & ImGuiBackendFlags_PlatformHasViewports) != 0) {

@@ -237,6 +237,7 @@ class BasicDevice final : public Device {
         m_caps.supportsPresentation = m_window != nullptr;
         m_caps.supportsValidation = info.enableValidation;
         m_caps.basic = true;
+        m_caps.supportsDxbc = true;
         return {};
     }
     const Capabilities &getCapabilities() const noexcept override { return m_caps; }

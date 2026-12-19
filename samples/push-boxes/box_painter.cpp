@@ -110,9 +110,9 @@ static bool outsideFrustum(const glm::mat4 &clip) {
 
 BoxPainter::BoxPainter(rhi::Device &device, rhi::TextureFormat format, const SampleContent &assets) : m_device(device) {
     const auto vert =
-        assets.shader(device.getCapabilities().basic ? "push-boxes-vertex.dxbc" : "push-boxes-vertex.spv");
+        assets.shader(device.getCapabilities().supportsDxbc ? "push-boxes-vertex.dxbc" : "push-boxes-vertex.spv");
     const auto frag =
-        assets.shader(device.getCapabilities().basic ? "push-boxes-fragment.dxbc" : "push-boxes-fragment.spv");
+        assets.shader(device.getCapabilities().supportsDxbc ? "push-boxes-fragment.dxbc" : "push-boxes-fragment.spv");
     m_vertex = require(device.createShaderModule(rhi::ShaderModuleDesc::fromWords(
                            rhi::ShaderStage::Vertex, vert, "Push Boxes Vertex", device.getCapabilities())),
                        "Cannot create level vertex shader");

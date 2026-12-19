@@ -114,6 +114,18 @@ $env:VK_LAYER_VALIDATE_SYNC = '1'
 
 同时设置 `STAR_TEST_WINDOWS_VULKAN=ON` 和 `STAR_TEST_VULKAN=ON` 可运行 Windows Vulkan 专项及通用 Vulkan 场景和三角形样例测试。
 
+## 验证 D3D12 可采样渲染目标
+
+按[完整构建指南](build.md)构建 Windows x64 Development full。配置时启用 `STAR_BUILD_D3D12`、
+`STAR_TEST_D3D12`、测试和原生示例。需要支持 Shader Model 6.6 的硬件、桌面会话及程序旁的
+`D3D12/D3D12Core.dll`。在构建目录运行 `ctest -L d3d12 --output-on-failure -V`。
+`sprite-d3d12` 上传 3×2 图案，经过两次带深度目标的绘制后逐像素核对回读结果。
+应用测试检查显式 `--d3d12` 和默认启动的 `RHI=d3d12 tier=Modern`、适配器、帧数与退出码，
+并将编辑器截图写入构建目录的 `tests/editor-d3d12-*.ppm`。
+
+编辑器和示例在两个 Direct3D 后端共用 DXBC 着色器。选择这组着色器时检查
+`Capabilities::supportsDxbc`，`basic` 只表示能力档位。D3D12 原有的 DXIL 路径仍用于计算和间接绘制。
+
 ## 运行 D3D11 Basic
 
 在 Windows x64 使用支持 DXBC 的 Slang 和 Windows SDK。编辑器需要 `STAR_BUILD_EDITOR=ON`。
@@ -122,7 +134,7 @@ Shipping 打包另需单体构建、运行库目录和许可文件。
 启用 D3D12 时将 Agility 许可加入 `STAR_SAMPLE_LICENSE_FILES`，输出到新的 `STAR_SAMPLE_PACKAGE_DIR`。
 
 在相应构建目录的 bin 下运行以下命令。省略后端参数将按 D3D12、Vulkan、D3D11 顺序尝试。
-显式选择仅尝试指定后端。当前 D3D12 呈现接口无法提供这些应用所需的采样渲染目标。
+显式选择仅尝试指定后端。
 若日志显示 `RHI=d3d11 tier=Basic`，再核对帧数和退出码。SDL 便携版无法用于此项验收。
 
 ```powershell
@@ -131,8 +143,9 @@ Shipping 打包另需单体构建、运行库目录和许可文件。
 ./star-push-boxes.exe --d3d11 --demo --frames=300
 ```
 
-在对应构建根目录运行 `ctest -R d3d11 --output-on-failure`。应用测试只在子进程中指定不存在的 Vulkan
-驱动清单，检查失败顺序、最终后端和显式请求失败行为。在 Shipping 构建目录运行
+在对应构建根目录运行 `ctest -R d3d11 --output-on-failure`。应用测试在临时副本中省略 Agility SDK，
+通过无效 Vulkan 驱动清单验证回退到 D3D11，再用 SDL 虚拟视频驱动检查三个后端都失败时的诊断与退出码。
+开启 `STAR_TEST_WINDOWS_VULKAN` 还会检查仅 D3D12 不可用时回退到 Vulkan。在 Shipping 构建目录运行
 `cmake --build . --target StarWindowsSampleKit`，将两个 ZIP、哈希文件和脚本复制到同一目录，
 在该目录用 PowerShell 7 运行 `./verify_windows_samples.ps1 -RequireHashes -CheckD3D11`。
-保留完整日志和驱动信息。
+在支持三个后端的机器上追加 `-CheckD3D12 -CheckVulkan` 检查两个 Shipping 包的显式启动。保留完整日志和驱动信息。

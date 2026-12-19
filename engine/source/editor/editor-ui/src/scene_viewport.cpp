@@ -57,11 +57,11 @@ SceneViewport::~SceneViewport() {
 std::expected<void, UiError> SceneViewport::initialize(const std::filesystem::path &shader_directory) {
     m_models = std::make_unique<SceneModels>(m_device, shader_directory);
     const auto vertex =
-        readShaderWords(shader_directory / (m_device.getCapabilities().basic ? "scene-viewport-vertex.dxbc"
-                                                                             : "scene-viewport-vertex.spv"));
+        readShaderWords(shader_directory / (m_device.getCapabilities().supportsDxbc ? "scene-viewport-vertex.dxbc"
+                                                                                    : "scene-viewport-vertex.spv"));
     const auto fragment =
-        readShaderWords(shader_directory / (m_device.getCapabilities().basic ? "scene-viewport-fragment.dxbc"
-                                                                             : "scene-viewport-fragment.spv"));
+        readShaderWords(shader_directory / (m_device.getCapabilities().supportsDxbc ? "scene-viewport-fragment.dxbc"
+                                                                                    : "scene-viewport-fragment.spv"));
     const auto vertex_shader = m_device.createShaderModule(rhi::ShaderModuleDesc::fromWords(
         rhi::ShaderStage::Vertex, vertex, "scene-viewport vertex", m_device.getCapabilities()));
     if (!vertex_shader) {

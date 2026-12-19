@@ -138,6 +138,7 @@ struct Capabilities {
     bool supportsBindlessBuffers = false;
     bool supportsIndirectDraw = false;
     bool basic = false;
+    bool supportsDxbc = false;
 };
 
 struct DeviceCreateInfo {
@@ -202,7 +203,7 @@ struct ShaderModuleDesc {
     static ShaderModuleDesc fromWords(ShaderStage stage, std::span<const std::uint32_t> words,
                                       std::string_view name, const Capabilities &caps) {
         ShaderModuleDesc desc{stage, {}, name};
-        if (caps.basic) {
+        if (caps.supportsDxbc) {
             desc.dxbc = std::as_bytes(words);
         } else {
             desc.spirv = words;

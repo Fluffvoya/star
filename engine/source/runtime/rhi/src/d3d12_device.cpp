@@ -8,6 +8,8 @@
 #include "resource_pool.hpp"
 
 #include <SDL3/SDL_video.h>
+#include <d3d11shader.h>
+#include <d3dcompiler.h>
 #include <directx/d3dx12.h>
 
 #include <algorithm>
@@ -27,6 +29,37 @@ const LogCategory k_log_category("RHI.D3D12", LogLevel::Info);
 constexpr UINT k_image_count = 3;
 constexpr UINT k_bindless_descriptors = 1'000'000;
 
+template <typename T = void> using Result = std::expected<T, DeviceError>;
+constexpr auto invalid = std::unexpected(DeviceError::InvalidDescriptor);
+constexpr auto stale = std::unexpected(DeviceError::InvalidHandle);
+constexpr auto unsupported = std::unexpected(DeviceError::Unsupported);
+
+struct DescriptorHeap {
+    ComPtr<ID3D12DescriptorHeap> heap;
+    UINT stride = 0;
+
+    HRESULT create(ID3D12Device *device, D3D12_DESCRIPTOR_HEAP_TYPE type, UINT count) {
+        const D3D12_DESCRIPTOR_HEAP_DESC desc{type, count, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0};
+        stride = device->GetDescriptorHandleIncrementSize(type);
+        return device->CreateDescriptorHeap(&desc, IID_PPV_ARGS(&heap));
+    }
+    D3D12_CPU_DESCRIPTOR_HANDLE cpu(UINT index) const {
+        return CD3DX12_CPU_DESCRIPTOR_HANDLE(heap->GetCPUDescriptorHandleForHeapStart(), index, stride);
+    }
+    D3D12_GPU_DESCRIPTOR_HANDLE gpu(UINT index) const {
+        return CD3DX12_GPU_DESCRIPTOR_HANDLE(heap->GetGPUDescriptorHandleForHeapStart(), index, stride);
+    }
+};
+
+constexpr UINT k_max_views = 65536;
+constexpr UINT k_max_samplers = D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE;
+constexpr UINT k_max_bindings = 16;
+using Entries = std::vector<BindGroupLayoutEntry>;
+struct Group {
+    BindGroupLayoutHandle layout;
+    std::vector<BindGroupEntry> entries;
+};
+
 struct Shader {
     ShaderStage stage;
     std::vector<std::byte> bytecode;
@@ -36,6 +69,7 @@ struct Layout {
     ComPtr<ID3D12RootSignature> signature;
     std::uint32_t constants_size = 0;
     bool bindless = false;
+    BindGroupLayoutHandle group{};
 };
 
 struct ComputePipeline {
@@ -48,6 +82,8 @@ struct Pipeline {
     Layout layout;
     D3D12_PRIMITIVE_TOPOLOGY topology;
     TextureFormat color_format;
+    bool has_depth;
+    UINT stride = 0;
 };
 
 struct Buffer {
@@ -68,10 +104,16 @@ struct Swapchain {
     bool acquired = false;
 };
 
-struct Backbuffer {
+struct Texture {
+    ComPtr<D3D12MA::Allocation> allocation;
+    ComPtr<ID3D12DescriptorHeap> attachment;
     ComPtr<ID3D12Resource> resource;
     D3D12_CPU_DESCRIPTOR_HANDLE descriptor;
     SwapchainHandle chain;
+    TextureDesc desc{};
+    // Abandoned and rejected lists must not commit their transitions.
+    D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON;
+    D3D12_RESOURCE_STATES pending = D3D12_RESOURCE_STATE_COMMON;
 };
 
 [[nodiscard]] DeviceError reportError(HRESULT result, std::string_view operation) noexcept {
@@ -91,6 +133,10 @@ struct Backbuffer {
         return DXGI_FORMAT_D24_UNORM_S8_UINT;
     }
     return DXGI_FORMAT_UNKNOWN;
+}
+
+bool has(TextureUsage usage, TextureUsage bit) noexcept {
+    return (static_cast<UINT>(usage) & static_cast<UINT>(bit)) != 0;
 }
 
 struct BufferSync {
@@ -143,10 +189,22 @@ class D3D12CommandList final : public PresentationCommandList {
     std::expected<void, DeviceError> dispatch(std::uint32_t x, std::uint32_t y, std::uint32_t z) noexcept override;
     std::expected<void, DeviceError> drawIndirect(BufferHandle handle, std::uint64_t offset,
                                                   std::uint32_t count) noexcept override;
+    void bindVertexBuffer(BufferHandle buffer, std::uint64_t offset) noexcept override;
+    void bindIndexBuffer(BufferHandle buffer, std::uint64_t offset, bool index32) noexcept override;
+    void drawIndexed(UINT count, UINT instances, UINT first, int base, UINT first_instance) noexcept override;
+    void copyBufferToTexture(BufferHandle source, TextureHandle destination) noexcept override {
+        copyTexture(source, destination, true);
+    }
+    void copyTextureToBuffer(TextureHandle source, BufferHandle destination) noexcept override {
+        copyTexture(destination, source, false);
+    }
     void copyBuffer(BufferHandle source, BufferHandle destination, std::uint64_t size) noexcept override;
 
   private:
     friend class D3D12Device;
+    void copyTexture(BufferHandle buffer, TextureHandle texture, bool upload) noexcept;
+    void transition(Texture &texture, D3D12_RESOURCE_STATES state) noexcept;
+    Result<> bindGroup(const Layout &layout, BindGroupHandle group) noexcept;
     void transitionBackbuffer(bool begin_pass) noexcept;
     void bindLayout(const Layout &layout, bool compute) noexcept;
 
@@ -155,7 +213,11 @@ class D3D12CommandList final : public PresentationCommandList {
     ComPtr<ID3D12GraphicsCommandList> m_commands;
     ComPtr<ID3D12GraphicsCommandList7> m_enhanced_commands;
     ID3D12Resource *m_target = nullptr;
-    SwapchainHandle m_rendered_chain;
+    std::vector<ComPtr<D3D12MA::Allocation>> m_staging;
+    TextureHandle m_color;
+    bool m_has_depth = false;
+    D3D12_VERTEX_BUFFER_VIEW m_vertex{};
+    UINT m_indices = 0;
     TextureFormat m_target_format = TextureFormat::Bgra8Unorm;
     bool m_bound_pipeline = false;
     bool m_bound_compute = false;
@@ -171,6 +233,16 @@ class D3D12Device final : public PresentationDevice {
 
     [[nodiscard]] const Capabilities &getCapabilities() const noexcept override { return m_capabilities; }
     [[nodiscard]] std::string_view getDeviceName() const noexcept override { return m_name; }
+    Result<TextureHandle> createTexture(const TextureDesc &desc) override;
+    Result<TextureViewHandle> createTextureView(const TextureViewDesc &desc) override;
+    Result<SamplerHandle> createSampler(const SamplerDesc &desc) override;
+    Result<BindGroupLayoutHandle> createBindGroupLayout(const BindGroupLayoutDesc &desc) override;
+    Result<BindGroupHandle> createBindGroup(const BindGroupDesc &desc) override;
+    Result<> destroy(TextureHandle handle) noexcept override;
+    Result<> destroy(TextureViewHandle handle) noexcept override { return erase(m_views, handle); }
+    Result<> destroy(SamplerHandle handle) noexcept override { return erase(m_samplers, handle); }
+    Result<> destroy(BindGroupLayoutHandle handle) noexcept override { return erase(m_entries, handle); }
+    Result<> destroy(BindGroupHandle handle) noexcept override { return erase(m_groups, handle); }
     [[nodiscard]] std::expected<BufferHandle, DeviceError> createBuffer(const BufferDesc &desc) override;
     [[nodiscard]] std::expected<void, DeviceError> writeBuffer(BufferHandle handle, std::span<const std::byte> data,
                                                                std::uint64_t offset) override;
@@ -208,7 +280,7 @@ class D3D12Device final : public PresentationDevice {
     [[nodiscard]] std::expected<void, DeviceError> destroy(SwapchainHandle handle) noexcept override;
     [[nodiscard]] bool isAlive(TextureHandle texture) const noexcept override {
         const std::lock_guard lock(m_mutex);
-        return m_backbuffers.contains(texture);
+        return m_textures.contains(texture);
     }
     [[nodiscard]] std::expected<SwapchainHandle, DeviceError> createSwapchain(const SwapchainDesc &desc) override;
     [[nodiscard]] std::expected<SwapchainInfo, DeviceError> getSwapchainInfo(SwapchainHandle handle) const override;
@@ -259,7 +331,13 @@ class D3D12Device final : public PresentationDevice {
     bool m_recording = false;
     bool m_queue_failed = false;
     ResourcePool<Swapchain, SwapchainHandle> m_swapchains;
-    ResourcePool<Backbuffer, TextureHandle> m_backbuffers;
+    ResourcePool<Texture, TextureHandle> m_textures;
+    DescriptorHeap m_view_heap;
+    DescriptorHeap m_sampler_heap;
+    ResourcePool<TextureHandle, TextureViewHandle> m_views;
+    ResourcePool<D3D12_SAMPLER_DESC, SamplerHandle> m_samplers;
+    ResourcePool<Entries, BindGroupLayoutHandle> m_entries;
+    ResourcePool<Group, BindGroupHandle> m_groups;
     ResourcePool<Shader, ShaderModuleHandle> m_shaders;
     ResourcePool<Buffer, BufferHandle> m_buffers;
     ResourcePool<Layout, PipelineLayoutHandle> m_layouts;
@@ -270,7 +348,8 @@ class D3D12Device final : public PresentationDevice {
 
 D3D12Device::D3D12Device(D3D12Runtime runtime, SDL_Window *window, bool validation)
     : m_runtime(std::move(runtime)), m_window(window),
-      m_capabilities{.supportsValidation = validation, .supportsPresentation = window != nullptr} {
+      m_capabilities{
+          .supportsValidation = validation, .supportsPresentation = window != nullptr, .supportsDxbc = true} {
     DXGI_ADAPTER_DESC1 description{};
     std::array<char, 512> name{};
     if (SUCCEEDED(m_runtime.adapter->GetDesc1(&description))) {
@@ -303,6 +382,13 @@ std::expected<void, DeviceError> D3D12Device::initialize() {
         return std::unexpected(reportError(result, "Create draw command signature"));
     }
     m_capabilities.supportsIndirectDraw = true;
+    result = m_view_heap.create(m_runtime.device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, k_max_views);
+    if (SUCCEEDED(result)) {
+        result = m_sampler_heap.create(m_runtime.device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, k_max_samplers);
+    }
+    if (FAILED(result)) {
+        return std::unexpected(reportError(result, "Create D3D12 texture descriptor heaps"));
+    }
 
     D3D12_FEATURE_DATA_D3D12_OPTIONS options{};
     if (SUCCEEDED(m_runtime.device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options))) &&
@@ -461,37 +547,217 @@ std::expected<void, DeviceError> D3D12Device::readBuffer(BufferHandle handle, st
     return {};
 }
 
+Result<TextureHandle> D3D12Device::createTexture(const TextureDesc &desc) {
+    const bool depth = has(desc.usage, TextureUsage::DepthStencil);
+    const bool color = has(desc.usage, TextureUsage::RenderTarget);
+    if (!desc.width || !desc.height || desc.width > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
+        desc.height > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION || desc.usage == TextureUsage::None ||
+        depth != (desc.format == TextureFormat::D24UnormS8Uint) || (depth && color) ||
+        toDxgiFormat(desc.format) == DXGI_FORMAT_UNKNOWN) {
+        return invalid;
+    }
+    if (desc.depth != 1 || desc.mipLevels != 1 || desc.arrayLayers != 1 || desc.memory != MemoryType::GpuOnly ||
+        has(desc.usage, TextureUsage::Storage) || (depth && desc.usage != TextureUsage::DepthStencil)) {
+        return unsupported;
+    }
+    Texture texture{};
+    texture.desc = desc;
+    texture.desc.debugName = {};
+    const auto flags = depth   ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL
+                       : color ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET
+                               : D3D12_RESOURCE_FLAG_NONE;
+    const auto native =
+        CD3DX12_RESOURCE_DESC::Tex2D(toDxgiFormat(desc.format), desc.width, desc.height, 1, 1, 1, 0, flags);
+    D3D12MA::ALLOCATION_DESC allocation{};
+    allocation.HeapType = D3D12_HEAP_TYPE_DEFAULT;
+    auto result =
+        m_runtime.allocator->CreateResource(&allocation, &native, texture.state, nullptr,
+                                            texture.allocation.GetAddressOf(), IID_PPV_ARGS(&texture.resource));
+    if (FAILED(result)) {
+        return std::unexpected(reportDeviceError(result, "Allocate D3D12 texture"));
+    }
+    if (depth || color) {
+        const D3D12_DESCRIPTOR_HEAP_DESC heap{depth ? D3D12_DESCRIPTOR_HEAP_TYPE_DSV : D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
+                                              1};
+        result = m_runtime.device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&texture.attachment));
+        if (FAILED(result)) {
+            return std::unexpected(reportDeviceError(result, "Create D3D12 attachment heap"));
+        }
+        texture.descriptor = texture.attachment->GetCPUDescriptorHandleForHeapStart();
+        if (depth) {
+            m_runtime.device->CreateDepthStencilView(texture.resource.Get(), nullptr, texture.descriptor);
+        } else {
+            m_runtime.device->CreateRenderTargetView(texture.resource.Get(), nullptr, texture.descriptor);
+        }
+    }
+    const std::lock_guard lock(m_mutex);
+    return m_textures.emplace(std::move(texture));
+}
+
+Result<> D3D12Device::destroy(TextureHandle handle) noexcept {
+    const std::lock_guard lock(m_mutex);
+    const auto *texture = m_textures.get(handle);
+    if (!texture)
+        return stale;
+    if (m_recording || texture->chain.isValid())
+        return std::unexpected(DeviceError::InvalidState);
+    m_textures.erase(handle);
+    return {};
+}
+
+Result<TextureViewHandle> D3D12Device::createTextureView(const TextureViewDesc &desc) {
+    const std::lock_guard lock(m_mutex);
+    const auto *texture = m_textures.get(desc.texture);
+    if (!texture)
+        return stale;
+    if (!has(texture->desc.usage, TextureUsage::Sampled))
+        return invalid;
+    auto handle = m_views.emplace(desc.texture);
+    if (!handle)
+        return handle;
+    if (handle->getIndex() >= k_max_views) {
+        m_views.erase(*handle);
+        return std::unexpected(DeviceError::OutOfMemory);
+    }
+    m_runtime.device->CreateShaderResourceView(texture->resource.Get(), nullptr, m_view_heap.cpu(handle->getIndex()));
+    return handle;
+}
+
+Result<SamplerHandle> D3D12Device::createSampler(const SamplerDesc &desc) {
+    const auto address = [](AddressMode mode) {
+        return mode == AddressMode::Repeat           ? D3D12_TEXTURE_ADDRESS_MODE_WRAP
+               : mode == AddressMode::MirroredRepeat ? D3D12_TEXTURE_ADDRESS_MODE_MIRROR
+                                                     : D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    };
+    const auto filter = [](FilterMode mode) {
+        return mode == FilterMode::Linear ? D3D12_FILTER_TYPE_LINEAR : D3D12_FILTER_TYPE_POINT;
+    };
+    D3D12_SAMPLER_DESC sampler{};
+    sampler.Filter = D3D12_ENCODE_BASIC_FILTER(filter(desc.min_filter), filter(desc.mag_filter),
+                                               D3D12_FILTER_TYPE_POINT, D3D12_FILTER_REDUCTION_TYPE_STANDARD);
+    sampler.AddressU = address(desc.address_u);
+    sampler.AddressV = address(desc.address_v);
+    sampler.AddressW = address(desc.address_w);
+    sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+    sampler.MaxAnisotropy = 1;
+    const std::lock_guard lock(m_mutex);
+    auto handle = m_samplers.emplace(sampler);
+    if (!handle)
+        return handle;
+    if (handle->getIndex() >= k_max_samplers) {
+        m_samplers.erase(*handle);
+        return std::unexpected(DeviceError::OutOfMemory);
+    }
+    m_runtime.device->CreateSampler(&sampler, m_sampler_heap.cpu(handle->getIndex()));
+    return handle;
+}
+
+Result<BindGroupLayoutHandle> D3D12Device::createBindGroupLayout(const BindGroupLayoutDesc &desc) try {
+    if (desc.entries.size() > k_max_bindings)
+        return unsupported;
+    for (const auto &entry : desc.entries) {
+        if (entry.visibility == ShaderStage::Compute || entry.type == BindingType::StorageBuffer)
+            return unsupported;
+        if (std::ranges::count(desc.entries, entry.binding, &BindGroupLayoutEntry::binding) != 1)
+            return invalid;
+    }
+    const std::lock_guard lock(m_mutex);
+    return m_entries.emplace(Entries(desc.entries.begin(), desc.entries.end()));
+} catch (const std::bad_alloc &) {
+    return std::unexpected(DeviceError::OutOfMemory);
+}
+
+Result<BindGroupHandle> D3D12Device::createBindGroup(const BindGroupDesc &desc) try {
+    const std::lock_guard lock(m_mutex);
+    const auto *entries = m_entries.get(desc.layout);
+    if (!entries)
+        return stale;
+    if (desc.entries.size() != entries->size())
+        return invalid;
+    Group group{desc.layout, {}};
+    for (const auto &slot : *entries) {
+        const auto it = std::ranges::find(desc.entries, slot.binding, &BindGroupEntry::binding);
+        if (it == desc.entries.end())
+            return invalid;
+        if (slot.type == BindingType::UniformBuffer) {
+            const auto *buffer = m_buffers.get(it->buffer);
+            if (!buffer)
+                return stale;
+            if ((buffer->usage & BufferUsage::Constant) == BufferUsage::None || buffer->memory != MemoryType::Upload ||
+                it->offset % D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT || it->offset >= buffer->size ||
+                it->size > buffer->size - it->offset)
+                return invalid;
+        } else {
+            const auto *view = m_views.get(it->texture_view);
+            if (!view || !m_textures.contains(*view) || !m_samplers.contains(it->sampler))
+                return stale;
+        }
+        group.entries.push_back(*it);
+    }
+    return m_groups.emplace(std::move(group));
+} catch (const std::bad_alloc &) {
+    return std::unexpected(DeviceError::OutOfMemory);
+}
+
 std::expected<ShaderModuleHandle, DeviceError> D3D12Device::createShaderModule(const ShaderModuleDesc &desc) {
     constexpr char signature[] = "DXBC";
-    if (desc.dxil.size() < 32 || std::memcmp(desc.dxil.data(), signature, sizeof(signature) - 1) != 0) {
+    const auto bytes = desc.dxil.empty() ? desc.dxbc : desc.dxil;
+    if (bytes.size() < 32 || std::memcmp(bytes.data(), signature, sizeof(signature) - 1) != 0) {
         return std::unexpected(DeviceError::InvalidDescriptor);
     }
     try {
         const std::lock_guard lock(m_mutex);
-        return m_shaders.emplace(Shader{desc.stage, {desc.dxil.begin(), desc.dxil.end()}});
+        return m_shaders.emplace(Shader{desc.stage, {bytes.begin(), bytes.end()}});
     } catch (const std::bad_alloc &) {
         return std::unexpected(DeviceError::OutOfMemory);
     }
 }
 
 std::expected<PipelineLayoutHandle, DeviceError> D3D12Device::createPipelineLayout(const PipelineLayoutDesc &desc) {
-    if (!desc.bind_groups.empty() || (desc.bindless_buffers && !m_bindless_heap)) {
+    if (desc.bind_groups.size() > 1 || (desc.bindless_buffers && (!m_bindless_heap || !desc.bind_groups.empty()))) {
         return std::unexpected(DeviceError::Unsupported);
     }
     if (desc.push_constant_size > 128 || desc.push_constant_size % sizeof(UINT) != 0) {
         return std::unexpected(DeviceError::InvalidDescriptor);
     }
-    D3D12_ROOT_PARAMETER1 parameter{};
-    parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-    parameter.Constants.Num32BitValues = static_cast<UINT>(desc.push_constant_size / sizeof(UINT));
-    parameter.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    const std::lock_guard lock(m_mutex);
+    Layout layout{{}, desc.push_constant_size, desc.bindless_buffers};
+    std::array<CD3DX12_ROOT_PARAMETER1, 1 + 2 * k_max_bindings> parameters{};
+    std::array<CD3DX12_DESCRIPTOR_RANGE1, 2 * k_max_bindings> ranges{};
+    UINT range_count = 0;
+    UINT count = 0;
+    if (desc.push_constant_size) {
+        parameters[count++].InitAsConstants(desc.push_constant_size / 4, 0);
+    }
+    if (!desc.bind_groups.empty()) {
+        layout.group = desc.bind_groups.front();
+        const auto *entries = m_entries.get(layout.group);
+        if (!entries)
+            return stale;
+        // FXC assigns consecutive registers per stage and resource class. Push constants occupy b0.
+        UINT images[2]{};
+        UINT uniforms[2]{count, count};
+        for (const auto &entry : *entries) {
+            const bool vertex = entry.visibility == ShaderStage::Vertex;
+            const auto visibility = vertex ? D3D12_SHADER_VISIBILITY_VERTEX : D3D12_SHADER_VISIBILITY_PIXEL;
+            if (entry.type == BindingType::UniformBuffer) {
+                parameters[count++].InitAsConstantBufferView(uniforms[vertex]++, 0, D3D12_ROOT_DESCRIPTOR_FLAG_NONE,
+                                                             visibility);
+            } else {
+                const auto reg = images[vertex]++;
+                for (auto type : {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER}) {
+                    auto &range = ranges[range_count++];
+                    range.Init(type, 1, reg);
+                    parameters[count++].InitAsDescriptorTable(1, &range, visibility);
+                }
+            }
+        }
+    }
     D3D12_VERSIONED_ROOT_SIGNATURE_DESC signature{};
     signature.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
     signature.Desc_1_1.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
-    if (desc.push_constant_size != 0) {
-        signature.Desc_1_1.NumParameters = 1;
-        signature.Desc_1_1.pParameters = &parameter;
-    }
+    signature.Desc_1_1.NumParameters = count;
+    signature.Desc_1_1.pParameters = parameters.data();
     if (desc.bindless_buffers) {
         signature.Desc_1_1.Flags |= D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED;
     }
@@ -501,25 +767,24 @@ std::expected<PipelineLayoutHandle, DeviceError> D3D12Device::createPipelineLayo
     if (FAILED(result)) {
         return std::unexpected(reportError(result, "Serialize root signature"));
     }
-    Layout layout{{}, desc.push_constant_size, desc.bindless_buffers};
     result = m_runtime.device->CreateRootSignature(0, bytecode->GetBufferPointer(), bytecode->GetBufferSize(),
                                                    IID_ID3D12RootSignature,
                                                    reinterpret_cast<void **>(layout.signature.GetAddressOf()));
     if (FAILED(result)) {
         return std::unexpected(reportError(result, "Create root signature"));
     }
-    const std::lock_guard lock(m_mutex);
     return m_layouts.emplace(std::move(layout));
 }
 
 std::expected<GraphicsPipelineHandle, DeviceError>
 D3D12Device::createGraphicsPipeline(const GraphicsPipelineDesc &desc) {
-    if (desc.color_formats.size() != 1 || !desc.vertex_buffers.empty() || desc.has_depth || desc.depth_test ||
-        desc.depth_write) {
+    if (desc.color_formats.size() != 1 || desc.vertex_buffers.size() > 1 ||
+        (desc.has_depth && desc.depth_format != TextureFormat::D24UnormS8Uint) ||
+        (!desc.has_depth && (desc.depth_test || desc.depth_write))) {
         return std::unexpected(DeviceError::Unsupported);
     }
     const auto color = desc.color_formats.front();
-    if (color != TextureFormat::Rgba8Unorm && color != TextureFormat::Bgra8Unorm) {
+    if (color != TextureFormat::R8Unorm && color != TextureFormat::Rgba8Unorm && color != TextureFormat::Bgra8Unorm) {
         return std::unexpected(DeviceError::Unsupported);
     }
     const std::lock_guard lock(m_mutex);
@@ -544,6 +809,13 @@ D3D12Device::createGraphicsPipeline(const GraphicsPipelineDesc &desc) {
         target.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
         target.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
     }
+    native.DepthStencilState = CD3DX12_DEPTH_STENCIL_DESC(D3D12_DEFAULT);
+    native.DepthStencilState.DepthEnable = desc.depth_test;
+    native.DepthStencilState.DepthWriteMask =
+        desc.depth_write ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO;
+    native.DepthStencilState.DepthFunc = static_cast<D3D12_COMPARISON_FUNC>(UINT(desc.depth_compare) + 1);
+    if (desc.has_depth)
+        native.DSVFormat = toDxgiFormat(desc.depth_format);
     native.SampleMask = UINT_MAX;
     native.RasterizerState = CD3DX12_RASTERIZER_DESC(D3D12_DEFAULT);
     switch (desc.cull) {
@@ -563,7 +835,36 @@ D3D12Device::createGraphicsPipeline(const GraphicsPipelineDesc &desc) {
     native.NumRenderTargets = 1;
     native.RTVFormats[0] = toDxgiFormat(color);
     native.SampleDesc.Count = 1;
-    Pipeline pipeline{{}, *layout, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST, color};
+    Pipeline pipeline{{}, *layout, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST, color, desc.has_depth};
+    ComPtr<ID3D11ShaderReflection> reflection;
+    std::array<D3D12_INPUT_ELEMENT_DESC, D3D12_IA_VERTEX_INPUT_STRUCTURE_ELEMENT_COUNT> inputs{};
+    if (!desc.vertex_buffers.empty()) {
+        const auto &vb = desc.vertex_buffers.front();
+        if (!vb.stride || vb.stride > D3D12_REQ_MULTI_ELEMENT_STRUCTURE_SIZE_IN_BYTES ||
+            vb.attributes.size() > inputs.size() ||
+            FAILED(D3DReflect(native.VS.pShaderBytecode, native.VS.BytecodeLength, IID_PPV_ARGS(&reflection))))
+            return invalid;
+        constexpr DXGI_FORMAT formats[]{DXGI_FORMAT_R32_FLOAT,       DXGI_FORMAT_R32G32_FLOAT,
+                                        DXGI_FORMAT_R32G32B32_FLOAT, DXGI_FORMAT_R32G32B32A32_FLOAT,
+                                        DXGI_FORMAT_R8G8B8A8_UNORM,  DXGI_FORMAT_R8G8B8A8_UINT};
+        constexpr UINT sizes[]{4, 8, 12, 16, 4, 4};
+        for (const auto &a : vb.attributes) {
+            D3D11_SIGNATURE_PARAMETER_DESC sig{};
+            if (UINT(a.format) >= std::size(formats) || a.offset >= vb.stride ||
+                sizes[UINT(a.format)] > vb.stride - a.offset ||
+                FAILED(reflection->GetInputParameterDesc(a.location, &sig)))
+                return invalid;
+            inputs[native.InputLayout.NumElements++] = {sig.SemanticName,
+                                                        sig.SemanticIndex,
+                                                        formats[UINT(a.format)],
+                                                        0,
+                                                        a.offset,
+                                                        D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,
+                                                        0};
+        }
+        native.InputLayout.pInputElementDescs = inputs.data();
+        pipeline.stride = vb.stride;
+    }
     switch (desc.topology) {
     case PrimitiveTopology::TriangleList:
         break;
@@ -589,6 +890,8 @@ std::expected<ComputePipelineHandle, DeviceError> D3D12Device::createComputePipe
     if (!layout || !shader) {
         return std::unexpected(DeviceError::InvalidHandle);
     }
+    if (layout->group.isValid())
+        return unsupported;
     if (shader->stage != ShaderStage::Compute) {
         return std::unexpected(DeviceError::InvalidDescriptor);
     }
@@ -613,7 +916,13 @@ std::expected<void, DeviceError> D3D12Device::createBackbuffers(SwapchainHandle 
     chain.render_targets->GetCPUDescriptorHandleForHeapStart(&descriptor);
 #endif
     for (UINT index = 0; index < k_image_count; ++index) {
-        Backbuffer image{{}, descriptor, handle};
+        Texture image{};
+        image.descriptor = descriptor;
+        image.chain = handle;
+        image.desc = {.width = chain.info.width,
+                      .height = chain.info.height,
+                      .format = chain.info.format,
+                      .usage = TextureUsage::RenderTarget};
         const auto result = chain.native->GetBuffer(index, IID_ID3D12Resource,
                                                     reinterpret_cast<void **>(image.resource.GetAddressOf()));
         if (FAILED(result)) {
@@ -621,7 +930,7 @@ std::expected<void, DeviceError> D3D12Device::createBackbuffers(SwapchainHandle 
             return std::unexpected(reportDeviceError(result, "Get swapchain resource"));
         }
         m_runtime.device->CreateRenderTargetView(image.resource.Get(), nullptr, descriptor);
-        const auto texture = m_backbuffers.emplace(std::move(image));
+        const auto texture = m_textures.emplace(std::move(image));
         if (!texture) {
             releaseBackbuffers(chain);
             return std::unexpected(texture.error());
@@ -634,7 +943,7 @@ std::expected<void, DeviceError> D3D12Device::createBackbuffers(SwapchainHandle 
 
 void D3D12Device::releaseBackbuffers(Swapchain &chain) noexcept {
     for (auto &image : chain.images) {
-        static_cast<void>(m_backbuffers.erase(image));
+        static_cast<void>(m_textures.erase(image));
         image = {};
     }
 }
@@ -884,9 +1193,10 @@ std::expected<CommandList *, DeviceError> D3D12Device::beginCommandList(QueueTyp
     if (FAILED(result)) {
         return std::unexpected(reportDeviceError(result, "Begin D3D12 graphics command list"));
     }
+    m_textures.visit([](Texture &texture) { texture.pending = texture.state; });
+    m_list.m_staging.clear();
     m_list.resetError();
     m_list.m_target = nullptr;
-    m_list.m_rendered_chain = {};
     m_list.m_bound_pipeline = false;
     m_list.m_bound_compute = false;
     m_list.m_constants_size = 0;
@@ -909,14 +1219,17 @@ std::expected<SubmitToken, DeviceError> D3D12Device::submit(QueueType queue, std
     m_recording = false;
     const auto result = m_list.m_commands->Close();
     if (FAILED(result)) {
+        m_list.m_target = nullptr;
         m_list.m_enhanced_commands.Reset();
         m_list.m_commands.Reset();
         return std::unexpected(reportDeviceError(result, "Close command list"));
     }
     if (const auto error = m_list.getError()) {
+        m_list.m_target = nullptr;
         return std::unexpected(*error);
     }
     if (m_list.m_target) {
+        m_list.m_target = nullptr;
         return std::unexpected(DeviceError::InvalidState);
     }
     ID3D12CommandList *native[]{m_list.m_commands.Get()};
@@ -924,12 +1237,15 @@ std::expected<SubmitToken, DeviceError> D3D12Device::submit(QueueType queue, std
     if (auto waited = waitForQueue(); !waited) {
         return std::unexpected(waited.error());
     }
+    m_textures.visit([](Texture &texture) { texture.state = texture.pending; });
+    m_list.m_staging.clear();
     return SubmitToken{m_submitted};
 }
 
 void D3D12Device::endFrame() noexcept {
     const std::lock_guard lock(m_mutex);
     if (m_recording) {
+        m_list.m_target = nullptr;
         static_cast<void>(m_list.m_commands->Close());
         m_list.m_enhanced_commands.Reset();
         m_list.m_commands.Reset();
@@ -964,16 +1280,131 @@ void D3D12CommandList::transitionBackbuffer(bool begin_pass) noexcept {
     }
 }
 
-void D3D12CommandList::barrier(std::span<const BufferBarrier> buffers,
-                               std::span<const TextureBarrier> textures) noexcept {
-    if (!textures.empty()) {
-        m_error = DeviceError::Unsupported;
+void D3D12CommandList::transition(Texture &texture, D3D12_RESOURCE_STATES state) noexcept {
+    if (texture.pending == state)
+        return;
+    const auto barrier = CD3DX12_RESOURCE_BARRIER::Transition(texture.resource.Get(), texture.pending, state);
+    m_commands->ResourceBarrier(1, &barrier);
+    texture.pending = state;
+}
+
+void D3D12CommandList::copyTexture(BufferHandle buffer, TextureHandle texture, bool upload) noexcept try {
+    const std::lock_guard lock(m_device.m_mutex);
+    const auto *b = m_device.m_buffers.get(buffer);
+    auto *t = m_device.m_textures.get(texture);
+    if (!b || !t) {
+        m_error = DeviceError::InvalidHandle;
         return;
     }
+    if (!m_device.m_recording || m_target) {
+        m_error = DeviceError::InvalidState;
+        return;
+    }
+    const auto desc = t->resource->GetDesc();
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
+    UINT64 row_bytes = 0, total = 0;
+    m_device.m_runtime.device->GetCopyableFootprints(&desc, 0, 1, 0, &footprint, nullptr, &row_bytes, &total);
+    if (!has(t->desc.usage, upload ? TextureUsage::CopyDestination : TextureUsage::CopySource) ||
+        (b->usage & (upload ? BufferUsage::CopySource : BufferUsage::CopyDestination)) == BufferUsage::None ||
+        b->memory != (upload ? MemoryType::Upload : MemoryType::Readback) || b->size < row_bytes * desc.Height) {
+        m_error = DeviceError::InvalidDescriptor;
+        return;
+    }
+    auto *packed = b->allocation->GetResource();
+    auto *aligned = packed;
+    const UINT64 pitch = footprint.Footprint.RowPitch;
+    // RHI rows are tightly packed. Keep padding private to the command list, including for readbacks.
+    if (pitch != row_bytes && desc.Height > 1) {
+        const auto native = CD3DX12_RESOURCE_DESC::Buffer(total);
+        D3D12MA::ALLOCATION_DESC allocation{};
+        allocation.HeapType = D3D12_HEAP_TYPE_DEFAULT;
+        auto &scratch = m_staging.emplace_back();
+        const auto hr =
+            m_device.m_runtime.allocator->CreateResource(&allocation, &native, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                         scratch.GetAddressOf(), IID_ID3D12Resource, nullptr);
+        if (FAILED(hr)) {
+            m_error = m_device.reportDeviceError(hr, "Allocate D3D12 row staging buffer");
+            return;
+        }
+        aligned = scratch->GetResource();
+    }
+    const auto to_source = [&] {
+        const auto barrier = CD3DX12_RESOURCE_BARRIER::Transition(aligned, D3D12_RESOURCE_STATE_COPY_DEST,
+                                                                  D3D12_RESOURCE_STATE_COPY_SOURCE);
+        m_commands->ResourceBarrier(1, &barrier);
+    };
+    const CD3DX12_TEXTURE_COPY_LOCATION linear(aligned, footprint);
+    const CD3DX12_TEXTURE_COPY_LOCATION image(t->resource.Get(), 0);
+    if (upload) {
+        if (aligned != packed) {
+            for (UINT y = 0; y < desc.Height; ++y)
+                m_commands->CopyBufferRegion(aligned, y * pitch, packed, y * row_bytes, row_bytes);
+            to_source();
+        }
+        transition(*t, D3D12_RESOURCE_STATE_COPY_DEST);
+        m_commands->CopyTextureRegion(&image, 0, 0, 0, &linear, nullptr);
+    } else {
+        transition(*t, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        m_commands->CopyTextureRegion(&linear, 0, 0, 0, &image, nullptr);
+        if (aligned != packed) {
+            to_source();
+            for (UINT y = 0; y < desc.Height; ++y)
+                m_commands->CopyBufferRegion(packed, y * row_bytes, aligned, y * pitch, row_bytes);
+        }
+    }
+    if (has(t->desc.usage, TextureUsage::Sampled))
+        transition(*t, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+} catch (const std::bad_alloc &) {
+    m_error = DeviceError::OutOfMemory;
+}
+
+void D3D12CommandList::barrier(std::span<const BufferBarrier> buffers,
+                               std::span<const TextureBarrier> textures) noexcept {
     const std::lock_guard lock(m_device.m_mutex);
     if (!m_device.m_recording || m_target) {
         m_error = DeviceError::InvalidState;
         return;
+    }
+    for (const auto &barrier : textures) {
+        auto *texture = m_device.m_textures.get(barrier.texture);
+        if (!texture || texture->chain.isValid()) {
+            m_error = DeviceError::InvalidHandle;
+            return;
+        }
+        const auto state = [&](TextureState requested) -> Result<D3D12_RESOURCE_STATES> {
+            const auto usage = texture->desc.usage;
+            switch (requested) {
+            case TextureState::Sampled:
+                if (has(usage, TextureUsage::Sampled))
+                    return D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
+                break;
+            case TextureState::ColorAttachment:
+                if (has(usage, TextureUsage::RenderTarget))
+                    return D3D12_RESOURCE_STATE_RENDER_TARGET;
+                break;
+            case TextureState::DepthAttachment:
+                if (has(usage, TextureUsage::DepthStencil))
+                    return D3D12_RESOURCE_STATE_DEPTH_WRITE;
+                break;
+            case TextureState::CopySource:
+                if (has(usage, TextureUsage::CopySource))
+                    return D3D12_RESOURCE_STATE_COPY_SOURCE;
+                break;
+            case TextureState::CopyDestination:
+                if (has(usage, TextureUsage::CopyDestination))
+                    return D3D12_RESOURCE_STATE_COPY_DEST;
+                break;
+            default:
+                break;
+            }
+            return invalid;
+        };
+        const auto after = state(barrier.after);
+        if (!after || (barrier.before != TextureState::Undefined && state(barrier.before) != texture->pending)) {
+            m_error = DeviceError::InvalidDescriptor;
+            return;
+        }
+        transition(*texture, *after);
     }
     for (const auto &barrier : buffers) {
         const auto *buffer = m_device.m_buffers.get(barrier.buffer);
@@ -1012,43 +1443,66 @@ void D3D12CommandList::barrier(std::span<const BufferBarrier> buffers,
 }
 
 void D3D12CommandList::beginRenderPass(const RenderPassBeginInfo &desc) noexcept {
-    if (!desc.present_after || desc.depth_target.isValid()) {
-        m_error = DeviceError::Unsupported;
-        return;
-    }
     const std::lock_guard lock(m_device.m_mutex);
-    if (!m_device.m_recording || m_target || m_rendered_chain.isValid()) {
+    if (!m_device.m_recording || m_target) {
         m_error = DeviceError::InvalidState;
         return;
     }
-    const auto *image = m_device.m_backbuffers.get(desc.color_target);
-    if (!image) {
+    auto *image = m_device.m_textures.get(desc.color_target);
+    auto *depth = m_device.m_textures.get(desc.depth_target);
+    if (!image || (desc.depth_target.isValid() && !depth)) {
         m_error = DeviceError::InvalidHandle;
         return;
     }
-    const auto *chain = m_device.m_swapchains.get(image->chain);
-    if (!chain || !chain->acquired || chain->images[chain->native->GetCurrentBackBufferIndex()] != desc.color_target) {
-        m_error = DeviceError::InvalidState;
+    const auto &color = image->desc;
+    if (image->chain.isValid() != desc.present_after || !has(color.usage, TextureUsage::RenderTarget) ||
+        (depth && (!has(depth->desc.usage, TextureUsage::DepthStencil) || depth->desc.width != color.width ||
+                   depth->desc.height != color.height))) {
+        m_error = DeviceError::InvalidDescriptor;
         return;
     }
-    m_target = image->resource.Get();
-    m_target_format = chain->info.format;
-    m_rendered_chain = image->chain;
-    transitionBackbuffer(true);
-    m_commands->OMSetRenderTargets(1, &image->descriptor, TRUE, nullptr);
-    if (desc.clear) {
-        m_commands->ClearRenderTargetView(image->descriptor, desc.clear_color.data(), 0, nullptr);
+    if (desc.present_after) {
+        const auto *chain = m_device.m_swapchains.get(image->chain);
+        if (!chain || !chain->acquired ||
+            chain->images[chain->native->GetCurrentBackBufferIndex()] != desc.color_target) {
+            m_error = DeviceError::InvalidState;
+            return;
+        }
     }
-    setViewport(0.0F, 0.0F, static_cast<float>(chain->info.width), static_cast<float>(chain->info.height));
-    setScissor(0, 0, chain->info.width, chain->info.height);
+    m_target = image->resource.Get();
+    m_target_format = color.format;
+    m_color = desc.color_target;
+    m_has_depth = depth != nullptr;
+    m_indices = 0;
+    m_vertex = {};
+    if (desc.present_after) {
+        transitionBackbuffer(true);
+    } else {
+        transition(*image, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    }
+    if (depth) {
+        transition(*depth, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        m_commands->ClearDepthStencilView(depth->descriptor, D3D12_CLEAR_FLAG_DEPTH, 1, 0, 0, nullptr);
+    }
+    m_commands->OMSetRenderTargets(1, &image->descriptor, TRUE, depth ? &depth->descriptor : nullptr);
+    if (desc.clear)
+        m_commands->ClearRenderTargetView(image->descriptor, desc.clear_color.data(), 0, nullptr);
+    setViewport(0, 0, static_cast<float>(color.width), static_cast<float>(color.height));
+    setScissor(0, 0, color.width, color.height);
 }
 
 void D3D12CommandList::endRenderPass() noexcept {
-    if (!m_target) {
+    const std::lock_guard lock(m_device.m_mutex);
+    if (!m_device.m_recording || !m_target) {
         m_error = m_error.value_or(DeviceError::InvalidState);
         return;
     }
-    transitionBackbuffer(false);
+    auto &image = *m_device.m_textures.get(m_color);
+    if (image.chain.isValid()) {
+        transitionBackbuffer(false);
+    } else if (has(image.desc.usage, TextureUsage::Sampled)) {
+        transition(image, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+    }
     m_target = nullptr;
     m_bound_pipeline = false;
 }
@@ -1075,21 +1529,100 @@ void D3D12CommandList::setScissor(std::int32_t x, std::int32_t y, std::uint32_t 
 
 void D3D12CommandList::bindGraphicsPipeline(GraphicsPipelineHandle handle,
                                             std::span<const BindGroupHandle> groups) noexcept {
-    if (!groups.empty()) {
-        m_error = DeviceError::Unsupported;
-        return;
-    }
     const std::lock_guard lock(m_device.m_mutex);
     const auto *pipeline = m_device.m_pipelines.get(handle);
-    if (!pipeline || !m_target || pipeline->color_format != m_target_format) {
+    if (!pipeline || !m_target || pipeline->color_format != m_target_format || pipeline->has_depth != m_has_depth ||
+        groups.size() != static_cast<size_t>(pipeline->layout.group.isValid())) {
         m_error = m_error.value_or(pipeline ? DeviceError::InvalidState : DeviceError::InvalidHandle);
         return;
     }
     bindLayout(pipeline->layout, false);
+    if (!groups.empty()) {
+        if (auto bound = bindGroup(pipeline->layout, groups.front()); !bound) {
+            m_error = bound.error();
+            return;
+        }
+    }
+    m_vertex.StrideInBytes = pipeline->stride;
+    if (m_vertex.BufferLocation && pipeline->stride)
+        m_commands->IASetVertexBuffers(0, 1, &m_vertex);
     m_commands->SetPipelineState(pipeline->state.Get());
     m_commands->IASetPrimitiveTopology(pipeline->topology);
     m_bound_pipeline = true;
     m_bound_compute = false;
+}
+
+Result<> D3D12CommandList::bindGroup(const Layout &layout, BindGroupHandle handle) noexcept {
+    const auto *group = m_device.m_groups.get(handle);
+    const auto *entries = m_device.m_entries.get(layout.group);
+    if (!group || !entries)
+        return stale;
+    if (group->layout != layout.group)
+        return invalid;
+    ID3D12DescriptorHeap *heaps[]{m_device.m_view_heap.heap.Get(), m_device.m_sampler_heap.heap.Get()};
+    m_commands->SetDescriptorHeaps(2, heaps);
+    UINT root = layout.constants_size ? 1 : 0;
+    for (size_t i = 0; i < entries->size(); ++i) {
+        const auto &entry = group->entries[i];
+        if ((*entries)[i].type == BindingType::UniformBuffer) {
+            const auto *buffer = m_device.m_buffers.get(entry.buffer);
+            if (!buffer)
+                return stale;
+            m_commands->SetGraphicsRootConstantBufferView(
+                root++, buffer->allocation->GetResource()->GetGPUVirtualAddress() + entry.offset);
+        } else {
+            const auto *view = m_device.m_views.get(entry.texture_view);
+            const auto *texture = view ? m_device.m_textures.get(*view) : nullptr;
+            if (!texture || !m_device.m_samplers.contains(entry.sampler))
+                return stale;
+            if (texture->pending != D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE)
+                return std::unexpected(DeviceError::InvalidState);
+            m_commands->SetGraphicsRootDescriptorTable(root++, m_device.m_view_heap.gpu(entry.texture_view.getIndex()));
+            m_commands->SetGraphicsRootDescriptorTable(root++, m_device.m_sampler_heap.gpu(entry.sampler.getIndex()));
+        }
+    }
+    return {};
+}
+
+void D3D12CommandList::bindVertexBuffer(BufferHandle handle, std::uint64_t offset) noexcept {
+    const std::lock_guard lock(m_device.m_mutex);
+    const auto *buffer = m_device.m_buffers.get(handle);
+    if (!m_target || !buffer || buffer->memory == MemoryType::Readback ||
+        (buffer->usage & BufferUsage::Vertex) == BufferUsage::None || offset >= buffer->size ||
+        buffer->size - offset > UINT_MAX) {
+        m_error = buffer ? DeviceError::InvalidDescriptor : DeviceError::InvalidHandle;
+        return;
+    }
+    m_vertex.BufferLocation = buffer->allocation->GetResource()->GetGPUVirtualAddress() + offset;
+    m_vertex.SizeInBytes = UINT(buffer->size - offset);
+    if (m_vertex.StrideInBytes)
+        m_commands->IASetVertexBuffers(0, 1, &m_vertex);
+}
+
+void D3D12CommandList::bindIndexBuffer(BufferHandle handle, std::uint64_t offset, bool index32) noexcept {
+    const std::lock_guard lock(m_device.m_mutex);
+    const auto *buffer = m_device.m_buffers.get(handle);
+    const UINT size = index32 ? 4 : 2;
+    if (!m_target || !buffer || buffer->memory == MemoryType::Readback || offset % size ||
+        (buffer->usage & BufferUsage::Index) == BufferUsage::None || offset >= buffer->size ||
+        buffer->size - offset > UINT_MAX) {
+        m_error = buffer ? DeviceError::InvalidDescriptor : DeviceError::InvalidHandle;
+        return;
+    }
+    const D3D12_INDEX_BUFFER_VIEW view{buffer->allocation->GetResource()->GetGPUVirtualAddress() + offset,
+                                       UINT(buffer->size - offset),
+                                       index32 ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT};
+    m_indices = view.SizeInBytes / size;
+    m_commands->IASetIndexBuffer(&view);
+}
+
+void D3D12CommandList::drawIndexed(UINT count, UINT instances, UINT first, int base, UINT first_instance) noexcept {
+    if (!m_target || !m_bound_pipeline || !m_indices || first > m_indices || count > m_indices - first ||
+        (m_vertex.StrideInBytes && !m_vertex.BufferLocation)) {
+        m_error = m_error.value_or(DeviceError::InvalidState);
+        return;
+    }
+    m_commands->DrawIndexedInstanced(count, instances, first, base, first_instance);
 }
 
 void D3D12CommandList::bindLayout(const Layout &layout, bool compute) noexcept {
@@ -1106,7 +1639,7 @@ void D3D12CommandList::bindLayout(const Layout &layout, bool compute) noexcept {
 }
 
 void D3D12CommandList::pushConstants(const void *data, std::uint32_t size) noexcept {
-    if (size == 0) {
+    if (m_error || size == 0) {
         return;
     }
     if (!data || size > m_constants_size || size % sizeof(UINT) != 0) {
@@ -1195,6 +1728,11 @@ void D3D12CommandList::draw(std::uint32_t vertex_count, std::uint32_t instance_c
                             std::uint32_t first_instance) noexcept {
     if (!m_target || !m_bound_pipeline) {
         m_error = m_error.value_or(DeviceError::InvalidState);
+        return;
+    }
+    if (m_vertex.StrideInBytes &&
+        (UINT64(first_vertex) + vertex_count) * m_vertex.StrideInBytes > m_vertex.SizeInBytes) {
+        m_error = DeviceError::InvalidDescriptor;
         return;
     }
     m_commands->DrawInstanced(vertex_count, instance_count, first_vertex, first_instance);
