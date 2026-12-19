@@ -23,6 +23,12 @@ struct EditorShellStatus {
     std::string_view device_name;
 };
 
+// Borrowed for diagnostics. The viewport owns both targets and can replace them during draw().
+struct EditorViewportTargets {
+    rhi::TextureHandle color;
+    rhi::TextureHandle depth;
+};
+
 // Host-rendered controls keep extensions independent of the private ImGui context.
 class STAR_EDITORUI_API PanelUi final {
   public:
@@ -51,6 +57,8 @@ class STAR_EDITORUI_API EditorShell final {
 
     void setDocument(std::shared_ptr<EditorDocument> document);
     [[nodiscard]] std::shared_ptr<EditorDocument> getDocument() const;
+    // Use the same unsaved-changes prompt as opening a scene from the content browser.
+    [[nodiscard]] std::expected<void, UiError> requestOpenScene(const std::filesystem::path &path);
     void setProjectRoot(std::filesystem::path root);
     void setProject(std::shared_ptr<EditorProject> project);
     [[nodiscard]] const std::filesystem::path &getProjectRoot() const noexcept;
@@ -60,6 +68,7 @@ class STAR_EDITORUI_API EditorShell final {
 
     void draw(const EditorShellStatus &status);
     void renderViewport(rhi::CommandList &commands);
+    [[nodiscard]] EditorViewportTargets getViewportTargets() const noexcept;
 
     [[nodiscard]] bool shouldQuit() const noexcept;
     void requestQuit();

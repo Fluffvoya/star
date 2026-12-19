@@ -357,6 +357,18 @@ struct EditorShell::Impl {
         }
     }
 
+    [[nodiscard]] std::expected<void, UiError> requestOpenScene(const std::filesystem::path &path) {
+        if (confirm_transition) {
+            return std::unexpected(UiError{"A scene transition is already pending"});
+        }
+        auto opened = document ? document->openScene(path) : EditorDocument::open(path);
+        if (!opened) {
+            return std::unexpected(UiError{std::move(opened.error().message)});
+        }
+        requestTransition(std::move(*opened));
+        return {};
+    }
+
     void drawUnsavedChanges() {
         constexpr const char *title = "Unsaved Changes";
         if (confirm_transition && !ImGui::IsPopupOpen(title)) {
@@ -1260,7 +1272,7 @@ struct EditorShell::Impl {
         };
         const auto model_assets =
             scene_viewport ? scene_viewport->getModelAssets() : std::span<const SceneModelAsset>{};
-        std::shared_ptr<EditorDocument> pending;
+        std::filesystem::path pending;
         for (const std::filesystem::path &scene : scenes) {
             if (!accept(1, scene))
                 continue;
@@ -1268,19 +1280,17 @@ struct EditorShell::Impl {
             const bool is_open = document && document->getPath().lexically_normal() == scene.lexically_normal();
             if (assetItem(scene, "Scene", IM_COL32(94, 192, 255, 255), is_open) &&
                 ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !is_open) {
-                if (auto opened = document ? document->openScene(scene) : EditorDocument::open(scene); opened) {
-                    pending = *opened;
-                } else {
-                    log::error(k_log_category, "Open failed: {}", opened.error().message);
-                }
+                pending = scene;
             }
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("%s", scene.string().c_str());
             }
             ImGui::PopID();
         }
-        if (pending) {
-            requestTransition(std::move(pending));
+        if (!pending.empty()) {
+            if (auto opened = requestOpenScene(pending); !opened) {
+                log::error(k_log_category, "Open failed: {}", opened.error().message);
+            }
         }
         if (!tilemaps.empty()) {
             for (const auto &path : tilemaps) {
@@ -1698,6 +1708,13 @@ void EditorShell::setDocument(std::shared_ptr<EditorDocument> document) {
 
 std::shared_ptr<EditorDocument> EditorShell::getDocument() const { return m_impl ? m_impl->document : nullptr; }
 
+std::expected<void, UiError> EditorShell::requestOpenScene(const std::filesystem::path &path) {
+    if (m_impl->drawing) {
+        return std::unexpected(UiError{"Cannot replace the scene during a panel draw"});
+    }
+    return m_impl->requestOpenScene(path);
+}
+
 void EditorShell::setProjectRoot(std::filesystem::path root) {
     m_impl->project_root = std::move(root);
     if (m_impl->scene_viewport) {
@@ -1749,6 +1766,10 @@ void EditorShell::renderViewport(rhi::CommandList &commands) {
     if (m_impl->scene_viewport) {
         m_impl->scene_viewport->render(commands);
     }
+}
+
+EditorViewportTargets EditorShell::getViewportTargets() const noexcept {
+    return m_impl->scene_viewport ? m_impl->scene_viewport->getTargets() : EditorViewportTargets{};
 }
 
 bool EditorShell::shouldQuit() const noexcept { return !m_impl || m_impl->quit; }

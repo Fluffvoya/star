@@ -27,7 +27,7 @@ class BoxPainter {
     BoxPainter &operator=(const BoxPainter &) = delete;
 
     void render(rhi::CommandList &commands, rhi::TextureHandle target, std::uint32_t width, std::uint32_t height,
-                math::Vec3 center, std::span<const Box> boxes);
+                math::Vec3 center, std::span<const Box> boxes, bool present_after);
 
   private:
     rhi::Device &m_device;

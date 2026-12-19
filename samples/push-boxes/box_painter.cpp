@@ -168,7 +168,7 @@ BoxPainter::~BoxPainter() {
 }
 
 void BoxPainter::render(rhi::CommandList &commands, rhi::TextureHandle target, std::uint32_t width,
-                        std::uint32_t height, math::Vec3 center, std::span<const Box> boxes) {
+                        std::uint32_t height, math::Vec3 center, std::span<const Box> boxes, bool present_after) {
     if (width != m_width || height != m_height) {
         release(m_device, m_depth);
         m_depth = require(m_device.createTexture({.width = width,
@@ -187,7 +187,7 @@ void BoxPainter::render(rhi::CommandList &commands, rhi::TextureHandle target, s
     const auto camera = glm::lookAtRH(focus + glm::vec3(-4.5F, 5.8F, 7.2F), focus, {0, 1, 0});
     const auto camera_clip = projection * camera;
     commands.beginRenderPass({.color_target = target,
-                              .present_after = true,
+                              .present_after = present_after,
                               .clear_color = {0.025F, 0.041F, 0.065F, 1.0F},
                               .debugName = "Push Boxes",
                               .depth_target = m_depth});

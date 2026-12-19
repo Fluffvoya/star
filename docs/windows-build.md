@@ -160,13 +160,29 @@ ctest --test-dir $dev -V -R '^star-(editor|platformer|push-boxes)-(d3d12|vulkan|
 ```
 
 九项测试各显式运行 12 帧，核对实际 RHI、档位、适配器日志、完成帧数和退出码。
-D3D12 测试另查默认启动，D3D11 测试包含回退和失败路径。编辑器截图保存在构建树的
-`tests/editor-<backend>-<mode>.ppm`，自动检查尺寸、数据长度和画面是否为纯色。
-示例只检查呈现日志，仍需单独复核画面和输入。
+D3D12 测试另查默认启动，D3D11 测试包含回退和失败路径。三个应用均将同帧绘制重放到离屏纹理，
+截图保存在构建树的 `tests/<editor|platformer|push-boxes>-<backend>-<mode>.ppm`。
+脚本检查尺寸、数据长度和画面是否为纯色，跨后端对照时还应检查字体、场景视口、角色和关卡。
+
+显式启动编辑器时，Windows 测试构建用 `--verify-lifecycle` 打开 Starter，重开场景并缩放窗口各三次，
+检查旧文档释放、视口纹理句柄失效、交换链尺寸、字体图集和视口绘制。两个原生示例用 `--check-input`
+向 SDL 队列注入 D 键按下及松开事件，以固定步长验证动作绑定和角色移动。该检查不能覆盖物理键盘或手柄。
+可在构建目录复现单项检查。
+
+```powershell
+./bin/star-platformer.exe --d3d12 --check-input --frames=12 --screenshot=platformer.ppm
+./bin/star-push-boxes.exe --vulkan --check-input --frames=12 --screenshot=boxes.ppm
+```
 
 ### Shipping 示例包
 
 在 Shipping 构建目录运行
 `cmake --build . --target StarWindowsSampleKit`，将两个 ZIP、哈希文件和脚本复制到同一目录，
 在该目录用 PowerShell 7 运行 `./verify_windows_samples.ps1 -RequireHashes -CheckD3D11`。
-在支持三个后端的机器上追加 `-CheckD3D12 -CheckVulkan` 检查两个 Shipping 包的显式启动。保留完整日志和驱动信息。
+在支持三个后端的机器上追加 `-CheckD3D12 -CheckVulkan -CaptureDirectory ./captures`。
+脚本在解压副本中检查实际后端、输入、截图、自动回退、指定后端不可用、全部失败及缺失 Pak 的诊断，
+将逐项日志和成功运行的 PPM 放入指定目录。省略 `-CaptureDirectory` 时从输出中的临时目录获取结果。
+保留完整日志和驱动信息。
+
+编辑器视口及这两个示例经 RHI 绘制。单独的 `ForwardRenderer` 实现仍直接依赖 Vulkan，
+这些测试不覆盖其跨后端移植。[ADR-0019](adr/0019-renderer-vulkan-boundary.md) 仍为提议。

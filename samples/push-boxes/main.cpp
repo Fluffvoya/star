@@ -1,6 +1,7 @@
 #include "box_painter.hpp"
 
 #include "../sample_input.hpp"
+#include "../sample_presentation.hpp"
 #include "../sample_render.hpp"
 #if defined(STAR_PORTABLE_SAMPLES)
 #include "../portable_surface.hpp"
@@ -14,7 +15,6 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <iostream>
@@ -36,28 +36,19 @@ constexpr std::array<Box, 5> level{{{{0, -0.30F, 0}, {9, 0.30F, 4}, {}, {0.15F, 
 constexpr math::Vec3 crate_start{-1.0F, 0.55F, 0.0F};
 constexpr float goal_x = 4.0F;
 
-struct Options {
-    std::string_view backend;
+struct Options : PresentationOptions {
     std::filesystem::path profile_path = "push-boxes-bindings.yaml";
     bool verify = false;
     bool demo = false;
     bool validation = false;
-    unsigned frames = 0;
 };
 
 Options parseOptions(int argc, char **argv) {
     Options options;
     for (int index = 1; index < argc; ++index) {
         const std::string_view argument(argv[index]);
-        if (argument == "--d3d11" || argument == "--vulkan" || argument == "--d3d12") {
-#if defined(STAR_PORTABLE_SAMPLES)
-            throw std::runtime_error("Native RHI selection requires STAR_PORTABLE_SAMPLES=OFF");
-#else
-            if (!options.backend.empty())
-                throw std::runtime_error("Select only one RHI");
-            options.backend = argument;
+        if (options.parse(argument)) {
             continue;
-#endif
         }
         if (argument == "--verify") {
             options.verify = true;
@@ -67,17 +58,12 @@ Options parseOptions(int argc, char **argv) {
             options.validation = true;
         } else if (argument.starts_with("--bindings=") && argument.size() > 11) {
             options.profile_path = argument.substr(11);
-        } else if (argument.starts_with("--frames=")) {
-            const auto value = argument.substr(9);
-            const auto parsed = std::from_chars(value.data(), value.data() + value.size(), options.frames);
-            if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || options.frames == 0) {
-                throw std::runtime_error("Frame limit must be a positive integer");
-            }
         } else {
             throw std::runtime_error("Usage: star-push-boxes [--bindings=path] [--verify] [--demo] [--validation] "
-                                     "[--d3d11|--vulkan|--d3d12] [--frames=N]");
+                                     "[--d3d11|--vulkan|--d3d12] [--frames=N] [--check-input] [--screenshot=path]");
         }
     }
+    options.validate(options.verify, options.demo);
     return options;
 }
 
@@ -268,9 +254,11 @@ void run(const Options &options, const SampleContent &assets, const ImpactSound 
     bool won = false;
     std::vector<Box> boxes;
     boxes.reserve(level.size() + 4 + 8);
+    const InputCheck check(game.playerState().position.x);
     unsigned presented = 0;
     while (options.frames == 0 || presented < options.frames) {
-        const auto events = surface.window().pollEvents();
+        const auto events =
+            options.check_input ? check.poll(surface.window(), presented) : surface.window().pollEvents();
         if (surface.window().shouldClose()) {
             break;
         }
@@ -290,7 +278,7 @@ void run(const Options &options, const SampleContent &assets, const ImpactSound 
                 }
             }
         }
-        const double frame_seconds = clock.tick();
+        const double frame_seconds = options.check_input ? physics3d::PhysicsScene::fixed_step : clock.tick();
         input.update(events, static_cast<float>(frame_seconds));
         const double delta = std::min(0.25, frame_seconds);
         elapsed += options.demo ? physics3d::PhysicsScene::fixed_step : delta;
@@ -307,6 +295,9 @@ void run(const Options &options, const SampleContent &assets, const ImpactSound 
         }
 
         const auto player = game.playerState().position;
+        if (options.check_input) {
+            check.verify(presented, input.read("Gameplay", "Move").value.x, player.x);
+        }
         const auto crate = game.crateState();
         boxes.assign(level.begin(), level.end());
         game.appendDust(boxes);
@@ -320,8 +311,10 @@ void run(const Options &options, const SampleContent &assets, const ImpactSound 
         });
 #else
         const bool rendered = surface.render(
-            [&](rhi::CommandList &commands, rhi::TextureHandle target, std::uint32_t width, std::uint32_t height) {
-                painter.render(commands, target, width, height, {player.x + 1.3F, 0.4F, player.z}, boxes);
+            options.capturePath(presented), [&](rhi::CommandList &commands, rhi::TextureHandle target,
+                                                std::uint32_t width, std::uint32_t height, bool present_after) {
+                painter.render(commands, target, width, height, {player.x + 1.3F, 0.4F, player.z}, boxes,
+                               present_after);
             });
 #endif
         if (rendered) {

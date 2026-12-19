@@ -27,6 +27,7 @@ struct ImGuiLayerOptions {
     float font_size = 16.0F;
     void *native_window = nullptr;
     bool enable_platform_viewports = true;
+    bool persist_layout = true;
 };
 
 // Owns the ImGui context and records its draw data through the engine RHI.
@@ -57,6 +58,9 @@ class STAR_EDITORUI_API ImGuiLayer final {
                 const std::array<float, 4> &clear_color);
     [[nodiscard]] std::uint32_t getDrawListCount() const noexcept;
     [[nodiscard]] std::uint32_t getDrawCallCount() const noexcept;
+    // Excludes the font atlas, which is owned by the layer.
+    [[nodiscard]] std::uint32_t getRegisteredTextureCount() const noexcept;
+    [[nodiscard]] std::uint32_t getImageDrawCallCount() const noexcept;
 
   private:
     struct Impl;
