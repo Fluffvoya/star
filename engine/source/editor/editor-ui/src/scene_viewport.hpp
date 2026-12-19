@@ -1,7 +1,7 @@
 #pragma once
 
 #include "core/math.hpp"
-#include "editor-ui/imgui_layer.hpp"
+#include "editor-ui/editor_shell.hpp"
 #include "scene/components.hpp"
 #include "scene_models.hpp"
 
@@ -31,6 +31,7 @@ class SceneViewport final {
 #endif
     void draw(EditorDocument &document, float delta_seconds, bool game_view);
     void render(rhi::CommandList &commands);
+    [[nodiscard]] EditorViewportTargets getTargets() const noexcept { return {m_target, m_depth}; }
 
   private:
     struct Vertex {

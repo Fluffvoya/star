@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../engine/source/programs/common/screenshot.hpp"
 #include "../engine/source/programs/common/window_renderer.hpp"
 #include "platform/window.hpp"
 
@@ -63,6 +64,12 @@ class SampleSurface {
     rhi::TextureFormat colorFormat() const { return m_info.format; }
 
     template <class Record> bool render(Record &&record) {
+        return render(nullptr, [&](auto &commands, auto target, auto width, auto height, bool) {
+            record(commands, target, width, height);
+        });
+    }
+
+    template <class Record> bool render(const std::filesystem::path *screenshot, Record &&record) {
         const auto [width, height] = m_window->getPixelSize();
         if (width <= 0 || height <= 0) {
             return false;
@@ -80,6 +87,7 @@ class SampleSurface {
             m_outdated = false;
         }
 
+        Screenshot capture(*m_device);
         m_device->beginFrame();
         struct EndFrame {
             rhi::Device &device;
@@ -91,8 +99,19 @@ class SampleSurface {
             return false;
         }
         const auto target = require(image, "Swapchain acquisition failed");
+        if (screenshot) {
+            // Submit separately so the swapchain pass can safely reuse the scene's depth target.
+            auto *commands = require(m_device->beginCommandList(rhi::QueueType::Graphics), "Cannot start screenshot");
+            if (!capture.record(*commands, m_info, [&](rhi::TextureHandle texture) {
+                    record(*commands, texture, m_info.width, m_info.height, false);
+                })) {
+                throw std::runtime_error("Cannot allocate sample screenshot");
+            }
+            const std::array lists{commands};
+            require(m_device->submit(rhi::QueueType::Graphics, lists, {}), "Cannot submit sample screenshot");
+        }
         auto *commands = require(m_device->beginCommandList(rhi::QueueType::Graphics), "Cannot start command list");
-        record(*commands, target, m_info.width, m_info.height);
+        record(*commands, target, m_info.width, m_info.height, true);
         const std::array lists{commands};
         require(m_device->submit(rhi::QueueType::Graphics, lists, {}), "Cannot submit sample frame");
         const auto presented = m_device->present(m_swapchain);
@@ -101,6 +120,9 @@ class SampleSurface {
             return false;
         }
         require(presented, "Cannot present sample frame");
+        if (screenshot && !capture.save(*screenshot)) {
+            throw std::runtime_error("Cannot save sample screenshot: " + screenshot->string());
+        }
         return true;
     }
 

@@ -277,6 +277,7 @@ struct ImGuiLayer::Impl {
     std::string ini_path;
     std::uint32_t draw_list_count = 0;
     std::uint32_t draw_call_count = 0;
+    std::uint32_t image_draw_call_count = 0;
 
     void recordDrawData(rhi::CommandList &commands, ImDrawData *draw_data, rhi::TextureHandle target,
                         bool present_after, const std::array<float, 4> &clear_color);
@@ -408,7 +409,7 @@ std::expected<std::unique_ptr<ImGuiLayer>, UiError> ImGuiLayer::create(const ImG
         io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
     }
     std::error_code error;
-    if (std::filesystem::create_directories("Saved/Editor", error) || !error) {
+    if (options.persist_layout && (std::filesystem::create_directories("Saved/Editor", error) || !error)) {
         implementation->ini_path = "Saved/Editor/Layout.ini";
         io.IniFilename = implementation->ini_path.c_str();
     } else {
@@ -635,10 +636,12 @@ void ImGuiLayer::renderPlatformWindows() {
     if (usesPlatformViewports()) {
         const auto primary_lists = m_impl->draw_list_count;
         const auto primary_calls = m_impl->draw_call_count;
+        const auto primary_images = m_impl->image_draw_call_count;
         ImGui::UpdatePlatformWindows();
         ImGui::RenderPlatformWindowsDefault();
         m_impl->draw_list_count = primary_lists;
         m_impl->draw_call_count = primary_calls;
+        m_impl->image_draw_call_count = primary_images;
     }
 }
 
@@ -674,6 +677,7 @@ void ImGuiLayer::Impl::recordDrawData(rhi::CommandList &commands, ImDrawData *dr
                                       bool present_after, const std::array<float, 4> &clear_color) {
     draw_list_count = 0;
     draw_call_count = 0;
+    image_draw_call_count = 0;
 
     commands.beginRenderPass(rhi::RenderPassBeginInfo{
         .color_target = target,
@@ -759,6 +763,7 @@ void ImGuiLayer::Impl::recordDrawData(rhi::CommandList &commands, ImDrawData *dr
                             continue;
                         }
                         group = texture->second;
+                        ++image_draw_call_count;
                     }
                     if (bound_group != group) {
                         const std::array groups{group};
@@ -878,5 +883,11 @@ void ImGuiLayer::Impl::renderPlatformWindow(ImGuiViewport *viewport, void *) {
 std::uint32_t ImGuiLayer::getDrawListCount() const noexcept { return m_impl ? m_impl->draw_list_count : 0; }
 
 std::uint32_t ImGuiLayer::getDrawCallCount() const noexcept { return m_impl ? m_impl->draw_call_count : 0; }
+
+std::uint32_t ImGuiLayer::getRegisteredTextureCount() const noexcept {
+    return static_cast<std::uint32_t>(m_impl->images.size());
+}
+
+std::uint32_t ImGuiLayer::getImageDrawCallCount() const noexcept { return m_impl->image_draw_call_count; }
 
 } // namespace star::editor

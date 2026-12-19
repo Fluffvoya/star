@@ -2,6 +2,7 @@
 
 #include "../sample_content.hpp"
 #include "../sample_input.hpp"
+#include "../sample_presentation.hpp"
 #include "../sample_render.hpp"
 #if defined(STAR_PORTABLE_SAMPLES)
 #include "../portable_surface.hpp"
@@ -16,7 +17,6 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
-#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <iostream>
@@ -32,48 +32,35 @@ using namespace star::sample;
 using namespace star::sample::platformer;
 using namespace star::renderer;
 
-struct Options {
-    std::string_view backend;
+struct Options : PresentationOptions {
     std::filesystem::path level_path;
     std::filesystem::path profile_path = "platformer-bindings.yaml";
-    bool validate = false;
+    bool validation = false;
     bool verify = false;
-    unsigned frames = 0;
 };
 
 Options parseOptions(int argc, char **argv) {
     Options options;
     for (int index = 1; index < argc; ++index) {
         const std::string_view argument(argv[index]);
-        if (argument == "--d3d11" || argument == "--vulkan" || argument == "--d3d12") {
-#if defined(STAR_PORTABLE_SAMPLES)
-            throw std::runtime_error("Native RHI selection requires STAR_PORTABLE_SAMPLES=OFF");
-#else
-            if (!options.backend.empty())
-                throw std::runtime_error("Select only one RHI");
-            options.backend = argument;
+        if (options.parse(argument)) {
             continue;
-#endif
         }
         if (argument == "--validation") {
-            options.validate = true;
+            options.validation = true;
         } else if (argument == "--verify") {
             options.verify = true;
         } else if (argument.starts_with("--level=") && argument.size() > 8) {
             options.level_path = argument.substr(8);
         } else if (argument.starts_with("--bindings=") && argument.size() > 11) {
             options.profile_path = argument.substr(11);
-        } else if (argument.starts_with("--frames=")) {
-            const auto value = argument.substr(9);
-            const auto parsed = std::from_chars(value.data(), value.data() + value.size(), options.frames);
-            if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || options.frames == 0) {
-                throw std::runtime_error("Frame limit must be a positive integer");
-            }
         } else {
             throw std::runtime_error("Usage: star-platformer [--level=path] [--bindings=path] "
-                                     "[--d3d11|--vulkan|--d3d12] [--frames=N] [--validation] [--verify]");
+                                     "[--d3d11|--vulkan|--d3d12] [--frames=N] [--validation] [--verify] "
+                                     "[--check-input] [--screenshot=path]");
         }
     }
+    options.validate(options.verify);
     return options;
 }
 
@@ -274,12 +261,12 @@ void run(Level level, const Options &options, const SampleContent &assets) {
     const WindowDescriptor descriptor{
         .title = "Star Platformer | A/D Move, Space Jump, Tab Edit", .width = 1280, .height = 720, .gamepads = true};
 #if defined(STAR_PORTABLE_SAMPLES)
-    PortableSurface surface(descriptor, options.validate);
+    PortableSurface surface(descriptor, options.validation);
     const auto pixels = makeAtlasPixels();
     PortableSprites sprite_renderer(surface.renderer(), atlas_width, 8, pixels.data());
     constexpr std::uint32_t atlas = 0;
 #else
-    SampleSurface surface(descriptor, options.validate, options.backend);
+    SampleSurface surface(descriptor, options.validation, options.backend);
     auto sprite_renderer = require(
         SpriteRenderer::create(
             surface.device(), surface.colorFormat(),
@@ -343,9 +330,11 @@ void run(Level level, const Options &options, const SampleContent &assets) {
     char brush = '#';
     double elapsed = 0.0;
     FrameClock clock;
+    const InputCheck check(game.playerState().position.x);
     unsigned presented = 0;
     while (options.frames == 0 || presented < options.frames) {
-        const auto events = surface.window().pollEvents();
+        const auto events =
+            options.check_input ? check.poll(surface.window(), presented) : surface.window().pollEvents();
         bool captured_key = false;
         if (surface.window().shouldClose()) {
             break;
@@ -415,7 +404,7 @@ void run(Level level, const Options &options, const SampleContent &assets) {
                         event.code == SDL_BUTTON_LEFT ? brush : '.');
             }
         }
-        const double frame_seconds = clock.tick();
+        const double frame_seconds = options.check_input ? physics2d::PhysicsScene::fixed_step : clock.tick();
         player_input.update(events, static_cast<float>(frame_seconds));
         const double delta = std::min(0.25, frame_seconds);
         if (!editing) {
@@ -442,6 +431,9 @@ void run(Level level, const Options &options, const SampleContent &assets) {
         }
 
         const auto position = game.playerState().position;
+        if (options.check_input) {
+            check.verify(presented, player_input.read("Gameplay", "Horizontal").value.x, position.x);
+        }
 #if defined(STAR_PORTABLE_SAMPLES)
         const bool rendered = surface.render([&](SDL_Renderer *, float width, float height) {
             const auto area = fitViewport(width, height, level.size());
@@ -456,9 +448,10 @@ void run(Level level, const Options &options, const SampleContent &assets) {
         });
 #else
         const bool rendered = surface.render(
-            [&](rhi::CommandList &commands, rhi::TextureHandle target, std::uint32_t width, std::uint32_t height) {
+            options.capturePath(presented), [&](rhi::CommandList &commands, rhi::TextureHandle target,
+                                                std::uint32_t width, std::uint32_t height, bool present_after) {
                 commands.beginRenderPass({.color_target = target,
-                                          .present_after = true,
+                                          .present_after = present_after,
                                           .clear_color = {0.027F, 0.047F, 0.085F, 1.0F},
                                           .debugName = "Platformer"});
                 const auto area = fitViewport(static_cast<float>(width), static_cast<float>(height), level.size());

@@ -1,3 +1,4 @@
+#include "../common/screenshot.hpp"
 #include "../common/window_renderer.hpp"
 #include "core/core.hpp"
 #include "editor-ui/editor_shell.hpp"
@@ -7,7 +8,10 @@
 #include "platform/platform.hpp"
 #include "rhi/rhi.hpp"
 #include "scene/world.hpp"
-#include <format>
+
+#if defined(STAR_TEST_EDITOR_LIFECYCLE)
+#include "tests/lifecycle_check.hpp"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -15,7 +19,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
-#include <fstream>
+#include <format>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -60,27 +64,6 @@ const star::LogCategory k_log_category("StarEditor", star::LogLevel::Debug);
     return {};
 }
 
-[[nodiscard]] bool write_ppm(const std::filesystem::path &path, std::uint32_t width, std::uint32_t height,
-                             std::span<const std::byte> pixels, bool bgra) {
-    std::ofstream file(path, std::ios::binary);
-    if (!file) {
-        return false;
-    }
-    file << "P6\n" << width << " " << height << "\n255\n";
-    std::vector<char> row(static_cast<std::size_t>(width) * 3U);
-    for (std::size_t y = 0; y < height; ++y) {
-        for (std::size_t x = 0; x < width; ++x) {
-            const std::size_t source = (y * width + x) * 4U;
-            const std::size_t target = x * 3U;
-            row[target + 0] = std::to_integer<char>(pixels[source + (bgra ? 2U : 0U)]);
-            row[target + 1] = std::to_integer<char>(pixels[source + 1U]);
-            row[target + 2] = std::to_integer<char>(pixels[source + (bgra ? 0U : 2U)]);
-        }
-        file.write(row.data(), static_cast<std::streamsize>(row.size()));
-    }
-    return file.good();
-}
-
 [[nodiscard]] bool prepare_saved_directories() {
     std::error_code error;
     std::filesystem::create_directories("Saved/Logs", error);
@@ -93,7 +76,23 @@ const star::LogCategory k_log_category("StarEditor", star::LogLevel::Debug);
 } // namespace
 
 int main(int argc, char **argv) {
-    const std::uint64_t frame_limit = parse_frame_limit(argc, argv);
+    auto frame_limit = parse_frame_limit(argc, argv);
+    const bool verify_lifecycle = has_flag(argc, argv, "--verify-lifecycle");
+#if defined(STAR_TEST_EDITOR_LIFECYCLE)
+    star::editor::tests::LifecycleCheck lifecycle;
+    if (verify_lifecycle) {
+        if (frame_limit != 0 && frame_limit != lifecycle.frame_count) {
+            star::log::error(k_log_category, "--verify-lifecycle requires {} frames", lifecycle.frame_count);
+            return 1;
+        }
+        frame_limit = lifecycle.frame_count;
+    }
+#else
+    if (verify_lifecycle) {
+        star::log::error(k_log_category, "--verify-lifecycle requires a Windows test build");
+        return 1;
+    }
+#endif
     const bool validation = has_flag(argc, argv, "--validation");
     if (!prepare_saved_directories()) {
         star::log::warning(k_log_category, "Log directory unavailable; continuing without a file sink");
@@ -122,9 +121,7 @@ int main(int argc, char **argv) {
     auto &window = surface->window;
     auto &device = surface->device;
     auto swapchain = surface->chain;
-    auto swapchain_info = &surface->info;
-    const auto width = swapchain_info->width;
-    const auto height = swapchain_info->height;
+    auto &swapchain_info = surface->info;
     if (const auto text_input = window->startTextInput(); !text_input) {
         star::log::warning(k_log_category, "Text input unavailable: {}", text_input.error().message);
     }
@@ -133,12 +130,13 @@ int main(int argc, char **argv) {
     const std::filesystem::path executable_dir = std::filesystem::path(argv[0]).parent_path();
     auto layer_result = star::editor::ImGuiLayer::create(star::editor::ImGuiLayerOptions{
         .device = device.get(),
-        .color_format = swapchain_info->format,
+        .color_format = swapchain_info.format,
         .shader_directory = executable_dir,
         .enable_docking = true,
         .font_size = 16.0F,
         .native_window = window->getNativeHandle(),
         .enable_platform_viewports = !has_flag(argc, argv, "--single-window"),
+        .persist_layout = !verify_lifecycle,
     });
     if (!layer_result) {
         star::log::error(k_log_category, "ImGui initialization failed: {}", layer_result.error().message);
@@ -195,6 +193,9 @@ int main(int argc, char **argv) {
         auto opened = star::editor::EditorDocument::openWithModules(scene_path, game_modules);
         if (!opened) {
             star::log::error(k_log_category, "Open failed: {}", opened.error().message);
+            if (verify_lifecycle) {
+                return 1;
+            }
         } else {
             document = *opened;
         }
@@ -212,7 +213,7 @@ int main(int argc, char **argv) {
             document->select(first->getGuid(), false);
         }
     }
-    shell.setDocument(document);
+    shell.setDocument(std::move(document));
     const auto registered =
         shell.registerPanel("Scene Report", [](star::editor::PanelUi &ui, star::editor::EditorDocument *active,
                                                const star::editor::EditorShellStatus &status) {
@@ -238,16 +239,18 @@ int main(int argc, char **argv) {
         star::log::error(k_log_category, "{}", registered.error().message);
     shell.setLayoutFile(parse_path_option(argc, argv, "--layout="));
 
-    auto swapchain_width = width;
-    auto swapchain_height = height;
     const auto recreate_swapchain = [&](std::uint32_t next_width, std::uint32_t next_height) {
         const auto resized = device->resizeSwapchain(swapchain, next_width, next_height);
         if (!resized) {
             star::log::error(k_log_category, "Swapchain resize failed ({})", static_cast<int>(resized.error()));
             return false;
         }
-        swapchain_width = next_width;
-        swapchain_height = next_height;
+        const auto info = device->getSwapchainInfo(swapchain);
+        if (!info || info->format != swapchain_info.format) {
+            star::log::error(k_log_category, "Resized swapchain is incompatible with the editor UI");
+            return false;
+        }
+        swapchain_info = *info;
         return true;
     };
 
@@ -282,7 +285,7 @@ int main(int argc, char **argv) {
         const auto drawable_height = static_cast<std::uint32_t>(std::max(native_height, 0));
         const bool draw_main = drawable_width > 0 && drawable_height > 0;
         // A compositor can keep presenting the old images scaled to the new window without reporting Outdated.
-        if (draw_main && (drawable_width != swapchain_width || drawable_height != swapchain_height) &&
+        if (draw_main && (drawable_width != swapchain_info.width || drawable_height != swapchain_info.height) &&
             !recreate_swapchain(drawable_width, drawable_height)) {
             running = false;
             break;
@@ -333,29 +336,16 @@ int main(int argc, char **argv) {
         commands->beginDebugMarker("Editor Frame");
         shell.renderViewport(*commands);
 
-        star::rhi::TextureHandle capture_texture;
-        star::rhi::BufferHandle capture_readback;
-        const std::uint64_t capture_bytes = static_cast<std::uint64_t>(drawable_width) * drawable_height * 4U;
-        if (image.isValid() && capture_pending && rendered >= 2) {
-            auto texture = device->createTexture(star::rhi::TextureDesc{
-                .width = drawable_width,
-                .height = drawable_height,
-                .format = swapchain_info->format,
-                .usage = star::rhi::TextureUsage::RenderTarget | star::rhi::TextureUsage::Sampled |
-                         star::rhi::TextureUsage::CopySource,
-                .debugName = "Editor Capture",
+        star::Screenshot capture(*device);
+        const bool capture_now = image.isValid() && capture_pending && (verify_lifecycle ? rendered + 1 == frame_limit
+                                                                                        : rendered >= 2);
+        if (capture_now) {
+            const bool recorded = capture.record(*commands, swapchain_info, [&](star::rhi::TextureHandle target) {
+                layer->render(*commands, target, false, clear_color);
             });
-            auto readback = device->createBuffer(star::rhi::BufferDesc{
-                .size = capture_bytes,
-                .usage = star::rhi::BufferUsage::CopyDestination,
-                .memory = star::rhi::MemoryType::Readback,
-                .debugName = "Editor Capture Readback",
-            });
-            if (texture && readback) {
-                capture_texture = *texture;
-                capture_readback = *readback;
-                layer->render(*commands, capture_texture, false, clear_color);
-                commands->copyTextureToBuffer(capture_texture, capture_readback);
+            if (!recorded) {
+                star::log::error(k_log_category, "Cannot allocate screenshot resources");
+                running = false;
             }
         }
 
@@ -371,10 +361,12 @@ int main(int argc, char **argv) {
             device->endFrame();
             break;
         }
+        bool frame_presented = false;
         if (image.isValid()) {
-            if (const auto presented = device->present(swapchain);
-                !presented && (presented.error() != star::rhi::DeviceError::Outdated ||
-                               !recreate_swapchain(drawable_width, drawable_height))) {
+            const auto presented = device->present(swapchain);
+            frame_presented = presented.has_value();
+            if (!frame_presented && (presented.error() != star::rhi::DeviceError::Outdated ||
+                                     !recreate_swapchain(drawable_width, drawable_height))) {
                 star::log::error(k_log_category, "Present failed ({})", static_cast<int>(presented.error()));
                 running = false;
             }
@@ -383,22 +375,28 @@ int main(int argc, char **argv) {
         device->endFrame();
         ++rendered;
 
-        if (capture_texture.isValid()) {
-            std::vector<std::byte> pixels(static_cast<std::size_t>(capture_bytes));
-            const bool read = static_cast<bool>(device->readBuffer(capture_readback, pixels));
-            const bool written = read && write_ppm(screenshot_path, drawable_width, drawable_height, pixels,
-                                                   swapchain_info->format == star::rhi::TextureFormat::Bgra8Unorm);
-            star::log::info(k_log_category, "Screenshot {}: {}", written ? "written" : "failed",
-                            screenshot_path.string());
-            static_cast<void>(device->destroy(capture_texture));
-            static_cast<void>(device->destroy(capture_readback));
+        if (running && capture_now) {
+            if (!capture.save(screenshot_path)) {
+                star::log::error(k_log_category, "Screenshot failed: {}", screenshot_path.string());
+                running = false;
+                break;
+            }
+            star::log::info(k_log_category, "Screenshot written: {}", screenshot_path.string());
             capture_pending = false;
         }
+#if defined(STAR_TEST_EDITOR_LIFECYCLE)
+        if (running && verify_lifecycle) {
+            if (auto check = lifecycle.afterFrame(*surface, shell, *layer, rendered, frame_presented); !check) {
+                star::log::error(k_log_category, "Editor lifecycle failed: {}", check.error().message);
+                running = false;
+            }
+        }
+#endif
     }
 
     star::log::info(k_log_category, "Last frame recorded {} ImGui draw calls", layer->getDrawCallCount());
     static_cast<void>(device->waitIdle());
     static_cast<void>(device->destroy(swapchain));
     star::log::info(k_log_category, "Editor stopped after {} frames", rendered);
-    return running ? 0 : 1;
+    return running && (!verify_lifecycle || rendered == frame_limit) ? 0 : 1;
 }
