@@ -1,0 +1,5 @@
+include("${CMAKE_CURRENT_LIST_DIR}/windows_presentation.cmake")
+check_presentation("${backend}" Modern explicit "--${backend}")
+if(backend STREQUAL "d3d12")
+    check_presentation(d3d12 Modern default)
+endif()
