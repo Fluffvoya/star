@@ -1,7 +1,7 @@
 add_executable(StarTool main.cpp native_project.cpp)
 target_compile_definitions(StarTool PRIVATE STAR_MODULE_SUFFIX="${CMAKE_SHARED_MODULE_SUFFIX}"
     STAR_SDK_CONFIGURATION="$<CONFIG>")
-target_link_libraries(StarTool PRIVATE Star::EditorCore SDL3::SDL3)
+target_link_libraries(StarTool PRIVATE Star::EditorCore Star::Platform Star::Scene SDL3::SDL3)
 set_target_properties(StarTool PROPERTIES OUTPUT_NAME star)
 add_custom_target(StarPackageScripts
     COMMAND "${CMAKE_COMMAND}" -E copy_directory_if_different

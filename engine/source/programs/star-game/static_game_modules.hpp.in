@@ -7,3 +7,5 @@
 @star_game_module_declarations@
 inline constexpr std::array<star::GetGameModuleDescriptor, @star_game_module_count@> static_game_modules{
 @star_game_module_entries@};
+inline constexpr std::array<std::string_view, @star_game_module_count@> static_game_revisions{
+@star_game_module_revisions@};
