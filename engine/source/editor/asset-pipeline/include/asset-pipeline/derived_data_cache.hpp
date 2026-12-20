@@ -33,7 +33,7 @@ makeDerivedDataKey(std::span<const std::byte> source, const AssetMeta &meta, std
 
 class STAR_ASSETPIPELINE_API DerivedDataCache final {
   public:
-    explicit DerivedDataCache(std::filesystem::path root);
+    explicit DerivedDataCache(std::filesystem::path root, bool force_reimport = false);
 
     // A missing file is a cache miss. A successful read may contain an empty payload.
     [[nodiscard]] std::expected<std::optional<std::vector<std::byte>>, DerivedDataError>
@@ -45,6 +45,7 @@ class STAR_ASSETPIPELINE_API DerivedDataCache final {
 
   private:
     std::filesystem::path m_root;
+    bool m_force_reimport;
 };
 
 } // namespace star::asset_pipeline

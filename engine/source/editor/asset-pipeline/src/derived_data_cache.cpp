@@ -56,10 +56,14 @@ std::expected<DerivedDataKey, DerivedDataError> makeDerivedDataKey(std::span<con
     return fingerprintDerivedDataInput(std::as_bytes(std::span(fields)));
 }
 
-DerivedDataCache::DerivedDataCache(std::filesystem::path root) : m_root(std::move(root)) {}
+DerivedDataCache::DerivedDataCache(std::filesystem::path root, bool force_reimport)
+    : m_root(std::move(root)), m_force_reimport(force_reimport) {}
 
 std::expected<std::optional<std::vector<std::byte>>, DerivedDataError>
 DerivedDataCache::read(const DerivedDataKey &key) const {
+    if (m_force_reimport) {
+        return std::nullopt;
+    }
     const auto path = m_root / hexKey(key);
     std::error_code error;
     const auto status = std::filesystem::symlink_status(path, error);

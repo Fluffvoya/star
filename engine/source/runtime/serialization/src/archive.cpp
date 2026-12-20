@@ -538,6 +538,18 @@ bool validateValue(const ArchiveValue &value, unsigned depth) {
     return true;
 }
 
+std::expected<ArchiveDocument, ArchiveError> captureDefaults(const reflect::TypeInfo &type) try {
+    if (type.size == 0 || !std::has_single_bit(type.alignment) || !type.ops.construct || !type.ops.destroy) {
+        return std::unexpected(ArchiveError{ArchiveErrorCode::UnsupportedProperty, "/"});
+    }
+    auto value = allocateObject(type);
+    type.ops.construct(value.get());
+    value.get_deleter().constructed = true;
+    return captureObject(type, value.get());
+} catch (...) {
+    return std::unexpected(ArchiveError{ArchiveErrorCode::OperationFailed, "/"});
+}
+
 std::expected<ArchiveDocument, ArchiveError> captureObject(const reflect::TypeInfo &type, const void *object,
                                                            const ArchiveValue::Mapping &extensions,
                                                            CapturePolicy policy) {
@@ -551,18 +563,11 @@ std::expected<ArchiveDocument, ArchiveError> captureObject(const reflect::TypeIn
         }
         auto mapping = std::get<ArchiveValue::Mapping>(std::move(fields->value));
         if (policy == CapturePolicy::OmitDefaults) {
-            if (type.size == 0 || !std::has_single_bit(type.alignment) || type.ops.construct == nullptr ||
-                type.ops.destroy == nullptr) {
-                return std::unexpected(ArchiveError{ArchiveErrorCode::UnsupportedProperty, "/"});
-            }
-            auto default_value = allocateObject(type);
-            type.ops.construct(default_value.get());
-            default_value.get_deleter().constructed = true;
-            auto defaults = captureFields(type, default_value.get(), {}, "", 0);
+            auto defaults = captureDefaults(type);
             if (!defaults) {
                 return std::unexpected(std::move(defaults.error()));
             }
-            const auto &default_fields = std::get<ArchiveValue::Mapping>(defaults->value);
+            const auto &default_fields = defaults->fields;
             std::erase_if(mapping, [&](const auto &entry) {
                 const auto found = default_fields.find(entry.first);
                 return !extensions.contains(entry.first) && found != default_fields.end() &&

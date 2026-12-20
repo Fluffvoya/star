@@ -24,7 +24,7 @@ if(STAR_BUILD_ASSET_PIPELINE)
         target_compile_definitions(StarEditorCore PRIVATE STAR_COOK_SLANGC="${STAR_SLANGC}"
             $<$<BOOL:${STAR_COOK_D3D12}>:STAR_COOK_DXIL=1>)
     endif()
-    target_sources(StarEditorCore PRIVATE include/editor/project_cook.hpp src/project_cook.cpp src/cook_assets.cpp)
+    target_sources(StarEditorCore PRIVATE include/editor/project_cook.hpp include/editor/prefab.hpp src/prefab.cpp src/project_cook.cpp src/cook_assets.cpp)
     target_compile_definitions(StarEditorCore PUBLIC STAR_WITH_PROJECT_COOK=1)
     target_link_libraries(StarEditorCore PUBLIC Star::AssetPipeline)
     target_link_libraries(StarEditorCore PRIVATE Star::Platform Star::Animation Star::Input)

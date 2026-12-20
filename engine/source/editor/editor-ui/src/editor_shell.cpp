@@ -2,8 +2,15 @@
 
 #include "core/log.hpp"
 #include "editor/command.hpp"
+#if defined(STAR_WITH_PROJECT_COOK)
+#include "asset-pipeline/asset_database.hpp"
+#include "editor/prefab.hpp"
+#include "editor/project_cook.hpp"
+#include "editor/texture_preview.hpp"
+#endif
 #include "project_build.hpp"
 #include "project_picker.hpp"
+#include "scene/scene_archive.hpp"
 #include "scene/world.hpp"
 #include "scene_viewport.hpp"
 #include "sprite_atlas_editor.hpp"
@@ -145,6 +152,15 @@ struct EditorShell::Impl {
     bool show_project_settings = false;
     std::string project_save_error;
     std::vector<std::filesystem::path> scenes;
+#if defined(STAR_WITH_PROJECT_COOK)
+    asset_pipeline::AssetDatabase assets;
+    std::optional<PrefabSource> prefab;
+    std::string prefab_name = "NewPrefab";
+    Guid selected_asset;
+    std::string move_destination;
+    std::string asset_report;
+    std::optional<PrefabSource> preview;
+#endif
     std::vector<std::filesystem::path> tilemaps;
     std::vector<std::filesystem::path> tilesets;
     std::vector<std::filesystem::path> atlases;
@@ -493,6 +509,11 @@ struct EditorShell::Impl {
 
     void rescan_content() {
         scenes.clear();
+#if defined(STAR_WITH_PROJECT_COOK)
+        assets = {};
+        prefab.reset();
+        preview.reset();
+#endif
         tilemaps.clear();
         tilesets.clear();
         atlases.clear();
@@ -526,6 +547,11 @@ struct EditorShell::Impl {
         } catch (...) {
             // A partially listed project is still usable.
         }
+#if defined(STAR_WITH_PROJECT_COOK)
+        if (project) {
+            static_cast<void>(assets.scan(root));
+        }
+#endif
         std::sort(scenes.begin(), scenes.end());
         std::sort(tilemaps.begin(), tilemaps.end());
         std::sort(tilesets.begin(), tilesets.end());
@@ -944,11 +970,42 @@ struct EditorShell::Impl {
             ImGui::SameLine();
             const bool has_selection = active->findSelected() != nullptr;
             ImGui::BeginDisabled(!has_selection);
-            if (ImGui::Button("Delete")) {
+            if (ImGui::Button("Duplicate") && has_selection) {
+                active->execute(std::make_unique<InsertSubtreeCommand>(active->getSelection().front()));
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Delete") && has_selection) {
                 const Guid target = active->getSelection().front();
                 active->execute(std::make_unique<DeleteObjectCommand>(target));
                 rename_target = {};
             }
+#if defined(STAR_WITH_PROJECT_COOK)
+            if (project && !play_document && active->findSelected()) {
+                if (ImGui::Button("Save as Prefab...")) {
+                    ImGui::OpenPopup("Save Prefab");
+                }
+                if (ImGui::BeginPopup("Save Prefab")) {
+                    ImGui::InputText("Asset name", &prefab_name);
+                    const bool valid =
+                        !prefab_name.empty() &&
+                        prefab_name.find_first_not_of(
+                            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == std::string::npos;
+                    ImGui::BeginDisabled(!valid);
+                    if (ImGui::Button("Save in Content")) {
+                        auto result = createPrefabAsset(active->getScene(), active->findSelected()->getHandle(),
+                                                        project_root / "Content" / (prefab_name + ".prefab"));
+                        if (result) {
+                            next_scan = 0;
+                            ImGui::CloseCurrentPopup();
+                        } else {
+                            log::error(k_log_category, "{}", result.error().message);
+                        }
+                    }
+                    ImGui::EndDisabled();
+                    ImGui::EndPopup();
+                }
+            }
+#endif
             ImGui::EndDisabled();
             ImGui::EndDisabled();
             ImGui::Separator();
@@ -1007,9 +1064,17 @@ struct EditorShell::Impl {
         }
     }
 
-    void push_property_command(EditorDocument &target, const Guid &object, reflect::TypeId component,
-                               const std::vector<std::string> &path, std::string text) {
-        target.execute(std::make_unique<SetPropertyCommand>(object, component, path, std::move(text)));
+    void pushPropertyCommand(EditorDocument &target, reflect::TypeId component, const std::vector<std::string> &path,
+                             std::string text) {
+        auto batch = std::make_unique<BatchCommand>();
+        for (const auto guid : target.getSelection()) {
+            if (!resolveProperty(target.getScene(), guid, component, path)) {
+                log::warning(k_log_category, "Selection does not share this property");
+                return;
+            }
+            batch->add(std::make_unique<SetPropertyCommand>(guid, component, path, text));
+        }
+        target.execute(std::move(batch));
     }
 
     static bool beginAxes(const reflect::TypeInfo &type) {
@@ -1027,8 +1092,8 @@ struct EditorShell::Impl {
                                  ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoPadInnerX);
     }
 
-    void draw_properties(EditorDocument &target, const Guid &object, reflect::TypeId component,
-                         const reflect::TypeInfo &type, void *value, std::vector<std::string> &path) {
+    void drawProperties(EditorDocument &target, reflect::TypeId component, const reflect::TypeInfo &type, void *value,
+                        std::vector<std::string> &path) {
         const bool axes = beginAxes(type);
         for (const reflect::PropertyInfo &property : type.properties) {
             const std::string name(property.name);
@@ -1053,7 +1118,7 @@ struct EditorShell::Impl {
                 ImGui::PushID(name.c_str());
                 drawPropertyLabel(name);
                 if (ImGui::Checkbox("##value", &current)) {
-                    push_property_command(target, object, component, path, current ? "true" : "false");
+                    pushPropertyCommand(target, component, path, current ? "true" : "false");
                 }
                 ImGui::PopID();
                 ImGui::EndDisabled();
@@ -1075,19 +1140,16 @@ struct EditorShell::Impl {
                     ImGui::SameLine(0, 4);
                 } else
                     drawPropertyLabel(name);
-                if (property.kind == reflect::PropertyKind::String ||
-                    reflect::hasFlag(property.flags, reflect::PropertyFlags::ReadOnly) || !property.parse_scalar) {
+                if (reflect::hasFlag(property.flags, reflect::PropertyFlags::ReadOnly) || !property.parse_scalar) {
                     ImGui::TextDisabled("%s", current.c_str());
                     ImGui::SetItemTooltip("%s", current.c_str());
                     break;
                 }
-                char input[128]{};
-                current.copy(input, sizeof(input) - 1);
+                std::string input = current;
                 ImGui::PushID(name.c_str());
                 ImGui::SetNextItemWidth(-1.0F);
-                if (ImGui::InputText("##value", input, sizeof(input), ImGuiInputTextFlags_EnterReturnsTrue) &&
-                    current != input) {
-                    push_property_command(target, object, component, path, input);
+                if (ImGui::InputText("##value", &input, ImGuiInputTextFlags_EnterReturnsTrue) && current != input) {
+                    pushPropertyCommand(target, component, path, input);
                 }
                 ImGui::PopID();
                 break;
@@ -1119,7 +1181,7 @@ struct EditorShell::Impl {
                             for (const auto &entry : nested->enum_entries) {
                                 if (ImGui::Selectable(std::string(entry.name).c_str(), &entry == &*current) &&
                                     &entry != &*current) {
-                                    push_property_command(target, object, component, path, std::string(entry.name));
+                                    pushPropertyCommand(target, component, path, std::string(entry.name));
                                 }
                                 if (&entry == &*current) {
                                     ImGui::SetItemDefaultFocus();
@@ -1132,7 +1194,7 @@ struct EditorShell::Impl {
                 } else if (nested->kind == reflect::TypeKind::Struct) {
                     if (ImGui::TreeNodeEx(name.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
                         ImGui::BeginDisabled(reflect::hasFlag(property.flags, reflect::PropertyFlags::ReadOnly));
-                        draw_properties(target, object, component, *nested, member, path);
+                        drawProperties(target, component, *nested, member, path);
                         ImGui::EndDisabled();
                         ImGui::TreePop();
                     }
@@ -1190,12 +1252,55 @@ struct EditorShell::Impl {
         ImGui::EndDisabled();
         ImGui::TextDisabled("Object ID %.8s", selection_id.c_str());
         ImGui::SetItemTooltip("%s", selection_id.c_str());
+        if (active->getSelection().size() > 1) {
+            ImGui::TextWrapped("Editing shared fields on %zu objects. Showing first values.",
+                               active->getSelection().size());
+        }
+        const auto *current_parent = selected->getParent();
+        if (ImGui::BeginCombo("Parent", current_parent ? current_parent->getName().c_str() : "Scene root")) {
+            if (ImGui::Selectable("Scene root", !current_parent) && current_parent) {
+                active->execute(std::make_unique<ReparentCommand>(object, Guid{}));
+            }
+            for (const auto candidate : active->getScene().getObjects()) {
+                const auto *parent = active->getScene().findObject(candidate);
+                auto *ancestor = parent;
+                while (ancestor && ancestor != selected) {
+                    ancestor = ancestor->getParent();
+                }
+                if (!parent || ancestor) {
+                    continue;
+                }
+                ImGui::PushID(parent->getGuid().toString().c_str());
+                if (ImGui::Selectable(parent->getName().c_str(), parent == current_parent) &&
+                    parent != current_parent) {
+                    active->execute(std::make_unique<ReparentCommand>(object, parent->getGuid()));
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        }
         if (play_document && document->getScene().findObject(selected->getGuid()) && ImGui::Button("Keep Transform")) {
             document->execute(std::make_unique<SetTransformCommand>(selected->getGuid(), selected->getTransform()));
         }
 
         Scene &scene = active->getScene();
         const ObjectHandle handle = selected->getHandle();
+#if defined(STAR_WITH_PROJECT_COOK)
+        const auto link = prefabLink(scene, handle);
+        if (!play_document && link && project) {
+            if (const auto *location = assets.findAsset(link->asset)) {
+                if (!prefab || prefab->link.asset != link->asset) {
+                    auto source = inspectPrefab(scene.getWorld(), project_root / "Content" / location->source);
+                    if (source) {
+                        prefab = std::move(*source);
+                    }
+                }
+                ImGui::TextWrapped("Prefab  %s", location->source.string().c_str());
+            } else {
+                ImGui::TextDisabled("Missing prefab source");
+            }
+        }
+#endif
         std::optional<reflect::TypeId> removal;
         ImGui::SeparatorText("Components");
         const float footer_height = ImGui::GetFrameHeightWithSpacing();
@@ -1215,7 +1320,67 @@ struct EditorShell::Impl {
                     removal = component;
                 } else if (expanded) {
                     std::vector<std::string> path;
-                    draw_properties(*active, object, component, *type, value, path);
+                    drawProperties(*active, component, *type, value, path);
+                    if (ImGui::TreeNode("Field values")) {
+                        const auto snapshot = serialization::captureObject(*type, value);
+                        for (const auto &field : type->properties) {
+                            const std::string name(field.name);
+                            if (!snapshot || !snapshot->fields.contains(name) ||
+                                reflect::hasFlag(field.flags, reflect::PropertyFlags::ReadOnly)) {
+                                continue;
+                            }
+                            ImGui::PushID(name.c_str());
+                            const auto edit = [&](std::optional<serialization::ArchiveValue> next) {
+                                auto batch = std::make_unique<BatchCommand>();
+                                for (const auto guid : active->getSelection()) {
+                                    batch->add(std::make_unique<EditFieldCommand>(guid, component, name, next));
+                                }
+                                active->execute(std::move(batch));
+                            };
+                            if (ImGui::SmallButton("Reset")) {
+                                edit({});
+                            }
+                            ImGui::SameLine();
+                            ImGui::TextUnformatted(name.c_str());
+#if defined(STAR_WITH_PROJECT_COOK)
+                            if (!play_document && link && prefab && prefab->link.asset == link->asset &&
+                                prefab->link.source == link->source && prefab->components.contains(component) &&
+                                active->getSelection().size() == 1) {
+                                const auto &base = prefab->components.at(component).fields;
+                                const auto &current = snapshot->fields.at(name);
+                                if (base.contains(name) && base.at(name) != current) {
+                                    ImGui::TextColored({1.F, .76F, .33F, 1.F}, "Override");
+                                    ImGui::SameLine();
+                                    if (ImGui::SmallButton("Revert")) {
+                                        edit(base.at(name));
+                                    }
+                                    ImGui::SameLine();
+                                    if (ImGui::SmallButton("Apply to Prefab")) {
+                                        active->execute(std::make_unique<ApplyPrefabFieldCommand>(*prefab, component,
+                                                                                                  name, current));
+                                        next_scan = 0;
+                                    }
+                                }
+                            }
+#endif
+                            if (field.container || field.kind == reflect::PropertyKind::String) {
+                                if (auto yaml = serialization::writeYamlValue(snapshot->fields.at(name))) {
+                                    ImGui::SetNextItemWidth(-1);
+                                    if (ImGui::InputTextMultiline("##yaml", &*yaml, {0, 65},
+                                                                  ImGuiInputTextFlags_EnterReturnsTrue |
+                                                                      ImGuiInputTextFlags_CtrlEnterForNewLine)) {
+                                        if (auto parsed = serialization::readYamlValue(*yaml)) {
+                                            edit(std::move(*parsed));
+                                        } else {
+                                            log::warning(k_log_category, "Invalid YAML for {}", name);
+                                        }
+                                    }
+                                }
+                            }
+                            ImGui::PopID();
+                        }
+                        ImGui::TreePop();
+                    }
                 }
                 ImGui::PopID();
             }
@@ -1328,6 +1493,73 @@ struct EditorShell::Impl {
         return hit;
     }
 
+#if defined(STAR_WITH_PROJECT_COOK)
+    void drawAssetTools() {
+        if (!project || !document || play_document || !ImGui::CollapsingHeader("Asset tools")) {
+            return;
+        }
+        const auto *location = assets.findAsset(selected_asset);
+        const auto label = location ? location->source.generic_string() : "Choose source";
+        if (ImGui::BeginCombo("Asset", label.c_str())) {
+            for (const auto &path : assets.getSources()) {
+                const auto id = assets.findMeta(path)->guid;
+                if (ImGui::Selectable(path.generic_string().c_str(), selected_asset == id)) {
+                    selected_asset = id;
+                    move_destination = path.generic_string();
+                    asset_report.clear();
+                }
+            }
+            ImGui::EndCombo();
+        }
+        if (!location || assets.findMeta(location->source)->guid != selected_asset) {
+            return;
+        }
+        ImGui::TextWrapped("%s", selected_asset.toString().c_str());
+        ImGui::InputText("Destination", &move_destination);
+        ImGui::BeginDisabled(document->isDirty() || project_build.isRunning() ||
+                             project_root / "Content" / location->source == document->getPath());
+        if (ImGui::Button("Move / Rename")) {
+            const auto moved = moveAsset(*project, selected_asset, move_destination);
+            asset_report = moved ? "Moved with metadata" : moved.error().message;
+            next_scan = 0;
+            if (moved && scene_viewport) {
+                scene_viewport->refreshAssets();
+            }
+        }
+        ImGui::EndDisabled();
+        if (ImGui::Button("Reimport and preview")) {
+            const auto imported = reimportAsset(*project, document->getScene().getWorld(), selected_asset);
+            if (imported) {
+                asset_report = std::format("{} ({} bytes)", imported->type, imported->bytes.size());
+                if (imported->type == "Texture") {
+                    if (const auto texture = readTextureAsset(imported->bytes)) {
+                        for (const auto &row : describeTexture(*texture).rows) {
+                            asset_report += "\n" + row;
+                        }
+                    }
+                }
+                if (scene_viewport) {
+                    scene_viewport->refreshAssets();
+                }
+                next_scan = 0;
+            } else {
+                asset_report = "Reimport failed at " + imported.error().field;
+            }
+        }
+        if (ImGui::Button("Check references before deletion")) {
+            const auto refs = findAssetReferences(*project, document->getScene(), selected_asset);
+            asset_report = refs ? "GUID references (also check path references)" : refs.error().message;
+            if (refs) {
+                asset_report += std::format("  {}", refs->size());
+                for (const auto &path : *refs) {
+                    asset_report += "\n" + path.generic_string();
+                }
+            }
+        }
+        ImGui::TextWrapped("%s", asset_report.c_str());
+    }
+#endif
+
     int asset_count = 0;
     float asset_right = 0;
     void drawContent() {
@@ -1348,7 +1580,7 @@ struct EditorShell::Impl {
         ImGui::SetItemTooltip("%s", (project_root / "Content").string().c_str());
         if (ImGui::GetContentRegionAvail().x > 450)
             ImGui::SameLine();
-        const char *types[] = {"All assets", "Scenes", "Tile Maps", "Tilesets", "Atlases", "Models"};
+        const char *types[] = {"All assets", "Scenes", "Tile Maps", "Tilesets", "Atlases", "Models", "Prefabs"};
         ImGui::SetNextItemWidth(125);
         ImGui::Combo("##asset-type", &asset_type, types, IM_ARRAYSIZE(types));
         ImGui::SameLine();
@@ -1359,6 +1591,9 @@ struct EditorShell::Impl {
         ImGui::SetNextItemWidth(-1);
         ImGui::InputTextWithHint("##asset-search", "Search by name or path...", &content_search);
         ImGui::Separator();
+#if defined(STAR_WITH_PROJECT_COOK)
+        drawAssetTools();
+#endif
         ImGui::BeginChild("assets");
         asset_count = 0;
         asset_right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
@@ -1369,6 +1604,40 @@ struct EditorShell::Impl {
             ++matches;
             return true;
         };
+#if defined(STAR_WITH_PROJECT_COOK)
+        if (project && document && !play_document) {
+            for (const auto &path : assets.getSources()) {
+                if (path.extension() != ".prefab" || !accept(6, path)) {
+                    continue;
+                }
+                ImGui::PushID(path.generic_string().c_str());
+                const bool clicked = assetItem(path, "Prefab", IM_COL32(145, 153, 255, 255));
+                const bool insert = clicked && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+                if (insert || ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+                    const auto full_path = project_root / "Content" / path;
+                    if (!preview || preview->path != full_path || insert) {
+                        auto inspected = inspectPrefab(document->getScene().getWorld(), full_path);
+                        preview = inspected ? std::optional{std::move(*inspected)} : std::nullopt;
+                    }
+                    const auto &source = preview;
+                    if (source && insert) {
+                        document->execute(std::make_unique<InsertSubtreeCommand>(source->text, source->link.asset));
+                    } else if (source) {
+                        ImGui::BeginTooltip();
+                        ImGui::TextUnformatted(source->name.c_str());
+                        for (const auto &[id, component] : source->components) {
+                            ImGui::TextUnformatted(component.type_name.c_str());
+                        }
+                        ImGui::TextDisabled("Double-click to instantiate");
+                        ImGui::EndTooltip();
+                    } else {
+                        ImGui::SetTooltip("Cannot load prefab");
+                    }
+                }
+                ImGui::PopID();
+            }
+        }
+#endif
         const auto model_assets =
             scene_viewport ? scene_viewport->getModelAssets() : std::span<const SceneModelAsset>{};
         std::filesystem::path pending;
@@ -1493,7 +1762,11 @@ struct EditorShell::Impl {
             ImGui::InputText("Output directory", &package_output);
             ImGui::InputText("Runtime search paths", &package_runtime_dirs);
             ImGui::InputText("License files (Name=path)", &package_license_files);
-            ImGui::BeginDisabled(package_build_directory.empty() || package_output.empty());
+            const bool unsaved = document && document->isDirty();
+            if (unsaved) {
+                ImGui::TextWrapped("Save the scene before packaging.");
+            }
+            ImGui::BeginDisabled(package_build_directory.empty() || package_output.empty() || unsaved || play_document);
             if (ImGui::Button("Package Shipping")) {
                 const auto resolve = [&](std::string_view text) {
                     return project->resolve(std::filesystem::path(
@@ -1827,6 +2100,11 @@ std::expected<void, UiError> EditorShell::requestOpenScene(const std::filesystem
 void EditorShell::setProjectRoot(std::filesystem::path root) {
     m_impl->project_build.clearDiagnostics();
     m_impl->project_root = std::move(root);
+#if defined(STAR_WITH_PROJECT_COOK)
+    m_impl->selected_asset = {};
+    m_impl->asset_report.clear();
+    m_impl->move_destination.clear();
+#endif
     if (m_impl->scene_viewport) {
         m_impl->scene_viewport->setProjectRoot(m_impl->project_root);
     }
