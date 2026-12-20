@@ -2,6 +2,7 @@
 #include "asset/pak.hpp"
 #include "editor/file_io.hpp"
 #include "editor/project_cook.hpp"
+#include "native_project.hpp"
 #include "serialization/archive.hpp"
 
 #include <SDL3/SDL_filesystem.h>
@@ -252,6 +253,10 @@ int patchPak(const std::filesystem::path &base, const std::filesystem::path &upd
     return 0;
 }
 
+} // namespace
+
+namespace star::tool {
+
 bool runProcess(std::span<const std::string> arguments) {
     std::vector<const char *> argv;
     for (const auto &argument : arguments) {
@@ -277,6 +282,12 @@ std::string utf8Path(const std::filesystem::path &path) {
 std::filesystem::path pathFromUtf8(std::string_view bytes) {
     return std::filesystem::path(std::u8string_view(reinterpret_cast<const char8_t *>(bytes.data()), bytes.size()));
 }
+
+} // namespace star::tool
+
+namespace {
+
+using namespace star::tool;
 
 int packageGame(std::span<char *> args) try {
 #if defined(_WIN32)
@@ -420,6 +431,12 @@ int packageGame(std::span<char *> args) try {
 } // namespace
 
 int main(int argc, char **argv) {
+    if (argc >= 2) {
+        const std::string_view command(argv[1]);
+        if (command == "new" || command == "add" || command == "build") {
+            return star::tool::nativeProject(command, std::span(argv + 2, static_cast<std::size_t>(argc - 2)));
+        }
+    }
     if (argc >= 2 && std::string_view(argv[1]) == "package") {
         return packageGame(std::span(argv + 2, static_cast<std::size_t>(argc - 2)));
     }

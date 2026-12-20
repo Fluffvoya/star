@@ -3,11 +3,13 @@
 #include "core/log.hpp"
 
 #include <SDL3/SDL_filesystem.h>
+#include <imgui.h>
 
 #include <array>
 #include <chrono>
 #include <fstream>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace star::editor {
@@ -23,8 +25,56 @@ ProjectBuild::~ProjectBuild() {
     }
 }
 
+std::expected<void, std::string> ProjectBuild::startNative(const NativeRequest &request) {
+    if (isRunning()) {
+        return std::unexpected("A build is already in progress");
+    }
+    const auto *base = SDL_GetBasePath();
+    if (!base) {
+        return std::unexpected(SDL_GetError());
+    }
+    std::string tool(base);
+#if defined(_WIN32)
+    tool += "star.exe";
+#else
+    tool += "star";
+#endif
+    std::error_code error;
+    const auto project = std::filesystem::absolute(request.project, error).lexically_normal();
+    if (error) {
+        return std::unexpected(error.message());
+    }
+    const auto path = project.u8string();
+    const auto action = request.command == NativeCommand::Create  ? "new"
+                        : request.command == NativeCommand::Build ? "build"
+                                                                  : "add";
+    const char *option = nullptr;
+    switch (request.command) {
+    case NativeCommand::Create:
+        option = "--template";
+        break;
+    case NativeCommand::AddObject:
+        option = "--object";
+        break;
+    case NativeCommand::AddComponent:
+        option = "--component";
+        break;
+    case NativeCommand::Build:
+        break;
+    }
+    const char *args[]{tool.c_str(),          action, "--project", reinterpret_cast<const char *>(path.c_str()), option,
+                       request.value.c_str(), nullptr};
+    const auto root = project.parent_path();
+    const auto started = startProcess(args, root, root / "Build/native");
+    if (started) {
+        log::info(k_log_category, "star {} --project {}", action, args[3]);
+    }
+    return started;
+}
+
 std::expected<void, std::string> ProjectBuild::start(const std::filesystem::path &directory,
-                                                     std::string_view configuration) {
+                                                     std::string_view configuration,
+                                                     const std::filesystem::path &project_root) {
     if (isRunning()) {
         return std::unexpected("A build is already in progress");
     }
@@ -53,9 +103,9 @@ std::expected<void, std::string> ProjectBuild::start(const std::filesystem::path
                           configuration.empty() ? nullptr : "--config",
                           config.c_str(),
                           nullptr};
-    const auto started = startProcess(args);
+    const auto started = startProcess(args, project_root, directory);
     if (started) {
-        log::info(k_log_category, "Building {}", directory.string());
+        log::info(k_log_category, "Building {}", reinterpret_cast<const char *>(build_path.c_str()));
     }
     return started;
 }
@@ -105,14 +155,16 @@ std::expected<void, std::string> ProjectBuild::startPackage(const std::filesyste
         args.insert(args.end(), {"--license-files", license_files.c_str()});
     }
     args.push_back(nullptr);
-    const auto started = startProcess(args.data());
+    const auto started = startProcess(args.data(), project.parent_path(), directory);
     if (started) {
-        log::info(k_log_category, "Packaging {}", project.string());
+        log::info(k_log_category, "Packaging {}", reinterpret_cast<const char *>(project_path.c_str()));
     }
     return started;
 }
 
-std::expected<void, std::string> ProjectBuild::startProcess(const char **args) {
+std::expected<void, std::string> ProjectBuild::startProcess(const char **args,
+                                                            const std::filesystem::path &project_root,
+                                                            const std::filesystem::path &directory) {
     const auto properties = SDL_CreateProperties();
     if (!properties) {
         return std::unexpected(SDL_GetError());
@@ -132,7 +184,102 @@ std::expected<void, std::string> ProjectBuild::startProcess(const char **args) {
     }
 
     m_pending_line.clear();
+    clearDiagnostics();
+    std::error_code path_error;
+    m_root = std::filesystem::absolute(project_root.empty() ? "." : project_root, path_error);
+    m_build_directory = std::filesystem::absolute(directory, path_error);
     return {};
+}
+
+void ProjectBuild::clearDiagnostics() {
+    m_diagnostic_order.clear();
+    m_diagnostics.clear();
+    m_preview.reset();
+    m_focus_preview = false;
+}
+
+void ProjectBuild::reportLine(std::string_view message) {
+    auto level = LogLevel::Info;
+    if (auto diagnostic = parseBuildDiagnostic(message)) {
+        level = diagnostic->warning ? LogLevel::Warning : LogLevel::Error;
+        // Bound retained messages to the size of the console, even for verbose failed builds.
+        if (!m_diagnostics.contains(message)) {
+            if (auto file = resolveDiagnosticFile(m_root, m_build_directory, diagnostic->file)) {
+                diagnostic->file = std::move(*file);
+                m_diagnostic_order.push_back(m_diagnostics.emplace(message, std::move(*diagnostic)).first);
+                if (m_diagnostic_order.size() > 4096) {
+                    m_diagnostics.erase(m_diagnostic_order.front());
+                    m_diagnostic_order.pop_front();
+                }
+            }
+        }
+    }
+    log::write(k_log_category, level, message);
+}
+
+void ProjectBuild::drawSourceLink(std::string_view message) {
+    const auto found = m_diagnostics.find(message);
+    if (found == m_diagnostics.end()) {
+        return;
+    }
+    if (ImGui::SmallButton("Source")) {
+        m_preview = readSourcePreview(m_root, found->second);
+        m_focus_preview = true;
+    }
+    ImGui::SetItemTooltip("Show source at line %u", found->second.line);
+    ImGui::SameLine();
+}
+
+void ProjectBuild::drawSourcePreview() {
+    if (!m_preview) {
+        return;
+    }
+    if (m_focus_preview) {
+        ImGui::SetNextWindowFocus();
+        ImGui::SetNextWindowCollapsed(false);
+    }
+    ImGui::SetNextWindowSize({800, 420}, ImGuiCond_FirstUseEver);
+    bool open = true;
+    if (ImGui::Begin("Build Source (read-only)", &open)) {
+        if (!*m_preview) {
+            ImGui::TextWrapped("%s", m_preview->error().c_str());
+        } else {
+            const auto &source = **m_preview;
+            if (ImGui::SmallButton("Copy location")) {
+                ImGui::SetClipboardText(source.location.c_str());
+            }
+            ImGui::SameLine();
+            ImGui::TextWrapped("%s", source.location.c_str());
+            ImGui::Separator();
+            ImGui::BeginChild("SourceLines", {}, ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
+            if (m_focus_preview) {
+                ImGui::SetScrollX(0.0F);
+            }
+            auto line = source.first_line;
+            for (const auto &text : source.lines) {
+                const bool highlight = line == source.highlight;
+                if (highlight) {
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{1.0F, 0.77F, 0.30F, 1.0F});
+                }
+                ImGui::Text("%c %5u", highlight ? '>' : ' ', line);
+                ImGui::SameLine(86.0F);
+                ImGui::TextUnformatted(text.c_str());
+                if (highlight) {
+                    if (m_focus_preview) {
+                        ImGui::SetScrollHereY(0.5F);
+                    }
+                    ImGui::PopStyleColor();
+                }
+                ++line;
+            }
+            ImGui::EndChild();
+        }
+        m_focus_preview = false;
+    }
+    ImGui::End();
+    if (!open) {
+        m_preview.reset();
+    }
 }
 
 void ProjectBuild::readOutput() {
@@ -152,13 +299,13 @@ void ProjectBuild::readOutput() {
         for (auto end = m_pending_line.find_first_of("\r\n"); end != std::string::npos;
              end = m_pending_line.find_first_of("\r\n", consumed)) {
             if (end > consumed) {
-                log::info(k_log_category, "{}", std::string_view(m_pending_line).substr(consumed, end - consumed));
+                reportLine(std::string_view(m_pending_line).substr(consumed, end - consumed));
             }
             consumed = end + 1;
         }
         m_pending_line.erase(0, consumed);
         if (m_pending_line.size() >= chunk_size) {
-            log::info(k_log_category, "{}", m_pending_line);
+            reportLine(m_pending_line);
             m_pending_line.clear();
         }
     }
@@ -175,7 +322,7 @@ std::optional<int> ProjectBuild::poll() {
     }
     readOutput();
     if (!m_pending_line.empty()) {
-        log::info(k_log_category, "{}", m_pending_line);
+        reportLine(m_pending_line);
         m_pending_line.clear();
     }
     m_process.reset();

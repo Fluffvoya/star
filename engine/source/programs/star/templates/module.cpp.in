@@ -1,0 +1,22 @@
+#include "game.hpp"
+@includes@
+#if defined(STAR_STATIC_GAME)
+#define GAME_EXPORT
+#define GAME_ENTRY getProjectDescriptor
+#elif defined(_WIN32)
+#define GAME_EXPORT __declspec(dllexport)
+#define GAME_ENTRY StarGetModuleDescriptor
+#else
+#define GAME_EXPORT __attribute__((visibility("default")))
+#define GAME_ENTRY StarGetModuleDescriptor
+#endif
+
+extern "C" GAME_EXPORT const star::GameModuleDescriptor *GAME_ENTRY() noexcept {
+    static const std::array<const star::reflect::TypeInfo *, @components_count@> components{
+@components@    };
+    static const std::array<star::GameObjectType, @objects_count@> objects{
+@objects@    };
+    static const star::GameModuleDescriptor descriptor{
+        star::game_module_abi_version, game::module_id, game::module_name, components, objects};
+    return &descriptor;
+}

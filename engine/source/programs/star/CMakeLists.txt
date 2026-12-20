@@ -1,7 +1,16 @@
-add_executable(StarTool main.cpp)
+add_executable(StarTool main.cpp native_project.cpp)
+target_compile_definitions(StarTool PRIVATE STAR_MODULE_SUFFIX="${CMAKE_SHARED_MODULE_SUFFIX}"
+    STAR_SDK_CONFIGURATION="$<CONFIG>")
 target_link_libraries(StarTool PRIVATE Star::EditorCore SDL3::SDL3)
 set_target_properties(StarTool PROPERTIES OUTPUT_NAME star)
 add_custom_target(StarPackageScripts
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/templates" "$<TARGET_FILE_DIR:StarTool>/star-package/templates"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "${PROJECT_SOURCE_DIR}/samples/starter/starter.starproject"
+        "${PROJECT_SOURCE_DIR}/samples/starter/Content/start.scene"
+        "${PROJECT_SOURCE_DIR}/samples/starter/Content/start.scene.meta"
+        "$<TARGET_FILE_DIR:StarTool>/star-package/templates"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:StarTool>/star-package/dependencies"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different
         "${PROJECT_SOURCE_DIR}/cmake/dependencies/PackageManifest.cmake"

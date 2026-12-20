@@ -1,0 +1,12 @@
+#pragma once
+
+#include "scene/game_module.hpp"
+
+#include <array>
+
+namespace game {
+
+inline constexpr star::reflect::ModuleId module_id = 0x%ID%ULL;
+inline constexpr auto module_name = "%PROJECT%";
+
+} // namespace game

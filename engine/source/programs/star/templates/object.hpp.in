@@ -1,0 +1,19 @@
+#pragma once
+
+#include "game.hpp"
+
+namespace game {
+
+class %TYPE% final : public star::GameObject {
+  public:
+    %TYPE%() { setTickEnabled(true); }
+
+  private:
+    void onTick(float) noexcept override {}
+};
+
+namespace type_%STEM% {
+inline star::GameObjectType describe() { return star::makeGameObjectType<%TYPE%>("game::%TYPE%"); }
+} // namespace type_%STEM%
+
+} // namespace game

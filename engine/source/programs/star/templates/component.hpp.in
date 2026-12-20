@@ -1,0 +1,24 @@
+#pragma once
+
+#include "game.hpp"
+
+namespace game {
+struct %TYPE% {
+    int count = 0;
+};
+} // namespace game
+
+template <> struct star::ComponentTraits<game::%TYPE%> {
+    static constexpr auto name = "game::%TYPE%";
+};
+
+namespace game::type_%STEM% {
+inline const star::reflect::TypeInfo *describe() {
+    using T = game::%TYPE%;
+    static const std::array properties{star::reflect::makeProperty<T, int, &T::count>("count")};
+    static const star::reflect::TypeInfo type{
+        star::componentTypeId<T>(), star::ComponentTraits<T>::name, star::reflect::TypeKind::Struct,
+        sizeof(T), alignof(T), properties, star::reflect::makeTypeOps<T>(), game::module_id, 1, nullptr};
+    return &type;
+}
+} // namespace game::type_%STEM%
