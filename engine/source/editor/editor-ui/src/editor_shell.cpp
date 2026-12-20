@@ -3,6 +3,7 @@
 #include "core/log.hpp"
 #include "editor/command.hpp"
 #include "project_build.hpp"
+#include "project_picker.hpp"
 #include "scene/world.hpp"
 #include "scene_viewport.hpp"
 #include "sprite_atlas_editor.hpp"
@@ -125,6 +126,8 @@ struct EditorShell::Impl {
     bool step_requested = false;
     std::string reload_status;
     ProjectBuild project_build;
+    ProjectPicker project_picker;
+    std::optional<NativeRequest> native_request;
     bool quit_after_build = false;
 #if defined(STAR_EDITOR_PACKAGE)
     bool show_package = false;
@@ -239,8 +242,8 @@ struct EditorShell::Impl {
 
     void startBuild() {
         const auto &settings = project->getSettings();
-        const auto started =
-            project_build.start(project->resolve(settings.build_directory), settings.build_configuration);
+        const auto started = project_build.start(project->resolve(settings.build_directory),
+                                                 settings.build_configuration, project->getRoot());
         if (!started) {
             reload_status = started.error();
             log::error(k_log_category, "Build could not start: {}", reload_status);
@@ -249,7 +252,80 @@ struct EditorShell::Impl {
         }
     }
 
+    [[nodiscard]] const char *projectSwitchBlocker() const {
+        if (confirm_transition || quit || project_build.isRunning()) {
+            return "Finish the current operation before switching projects";
+        }
+        if (play_document) {
+            return "Stop Play before switching projects";
+        }
+        if (document && document->isRecovering()) {
+            return "The active scene is in recovery mode";
+        }
+        if ((document && document->isDirty()) || tilemap_editor.isDirty() || atlas_editor.isDirty()) {
+            return "Save the current scene and edited assets before switching projects";
+        }
+        if (show_project_settings) {
+            return "Save or cancel Project Settings before switching projects";
+        }
+#if defined(STAR_EDITOR_MODEL_IMPORT)
+        if (convex_bake_task.valid()) {
+            return "Finish baking convex colliders before switching projects";
+        }
+#endif
+        return nullptr;
+    }
+
+    void startNative(NativeRequest request) {
+        show_console = focus_console = true;
+        if (auto started = project_build.startNative(request); started) {
+            native_request = std::move(request);
+            reload_status.clear();
+        } else {
+            reload_status = started.error();
+            log::error(k_log_category, "Project command could not start: {}", reload_status);
+        }
+    }
+
+    // Complete native project operations before any panel borrows the active document for this frame.
+    void pollNative(EditorShell &shell) {
+        if (!native_request) {
+            return;
+        }
+        const auto status = project_build.poll();
+        if (!status) {
+            return;
+        }
+        auto request = std::move(*native_request);
+        native_request.reset();
+        if (std::exchange(quit_after_build, false)) {
+            requestTransition({}, true);
+            return;
+        }
+        if (*status != 0) {
+            reload_status = std::format("Project command failed with exit code {}", *status);
+            log::error(k_log_category, "{}", reload_status);
+            show_console = focus_console = true;
+            return;
+        }
+        if (request.command == NativeCommand::Create) {
+            startNative({NativeCommand::Build, std::move(request.project), {}});
+        } else if (request.command == NativeCommand::Build) {
+            // Only a successful creation followed by a successful build permits automatic module loading.
+            if (auto opened = shell.openProject(request.project, true); !opened) {
+                reload_status = std::move(opened.error().message);
+                log::error(k_log_category, "Project built. Use File > Open Project when ready: {}", reload_status);
+                show_console = focus_console = true;
+            }
+        } else {
+            startBuild();
+        }
+    }
+
     void pollBuild() {
+        if (native_request) {
+            return;
+        }
         const auto status = project_build.poll();
         if (!status) {
             return;
@@ -488,6 +564,22 @@ struct EditorShell::Impl {
         ImGui::TextUnformatted("STAR");
         ImGui::SameLine(0, 20);
         if (ImGui::BeginMenu("File")) {
+            const auto *blocker = projectSwitchBlocker();
+#if defined(STAR_EDITOR_PACKAGE)
+            if (ImGui::MenuItem("New C++ Project...", nullptr, false, !blocker)) {
+                project_picker.request(ProjectPicker::Mode::Create);
+            }
+            if (blocker && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                ImGui::SetTooltip("%s", blocker);
+            }
+#endif
+            if (ImGui::MenuItem("Open Project...", nullptr, false, !blocker)) {
+                project_picker.request(ProjectPicker::Mode::Open);
+            }
+            if (blocker && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                ImGui::SetTooltip("%s", blocker);
+            }
+            ImGui::Separator();
             if (ImGui::MenuItem("New Scene")) {
                 if (auto created = document ? document->newScene("Untitled") : EditorDocument::createEmpty("Untitled");
                     created) {
@@ -535,6 +627,13 @@ struct EditorShell::Impl {
             }
             ImGui::Separator();
             const bool can_reload = !gameModulePaths().empty() && !project_build.isRunning();
+#if defined(STAR_EDITOR_PACKAGE)
+            if (ImGui::MenuItem("Add C++ Type...", nullptr, false,
+                                can_reload && project && canSave() && !show_project_settings &&
+                                    !project->getSettings().build_directory.empty())) {
+                project_picker.request(ProjectPicker::Mode::AddType, project->getPath());
+            }
+#endif
             if (ImGui::MenuItem("Reload Game Modules", nullptr, false, can_reload)) {
                 reloadActiveModules();
             }
@@ -1507,6 +1606,7 @@ struct EditorShell::Impl {
             return;
         }
         if (ImGui::Button("Clear")) {
+            project_build.clearDiagnostics();
             std::scoped_lock lock(mutex);
             entries.clear();
         }
@@ -1529,6 +1629,7 @@ struct EditorShell::Impl {
             snapshot.assign(entries.begin(), entries.end());
         }
         ImGui::BeginChild("ConsoleScroll", ImVec2(0.0F, 0.0F), false, ImGuiWindowFlags_HorizontalScrollbar);
+        int row_id = 0;
         for (const ConsoleEntry &entry : snapshot) {
             if (entry.level < minimum_level ||
                 (!matchesSearch(entry.category, log_search) && !matchesSearch(entry.message, log_search))) {
@@ -1537,6 +1638,11 @@ struct EditorShell::Impl {
             ImGui::PushStyleColor(ImGuiCol_Text, level_color(entry.level));
             ImGui::TextUnformatted(entry.category.c_str());
             ImGui::SameLine();
+            if (entry.category == "CMake") {
+                ImGui::PushID(row_id++);
+                project_build.drawSourceLink(entry.message);
+                ImGui::PopID();
+            }
             ImGui::TextUnformatted(entry.message.c_str());
             ImGui::PopStyleColor();
         }
@@ -1575,7 +1681,8 @@ struct EditorShell::Impl {
     }
 
     void handleShortcuts() {
-        if (!ImGui::GetIO().KeyCtrl || ImGui::GetIO().WantTextInput || confirm_transition || !document) {
+        if (!ImGui::GetIO().KeyCtrl || ImGui::GetIO().WantTextInput || confirm_transition || !document ||
+            project_picker.isOpen()) {
             return;
         }
         auto *active = activeDocument();
@@ -1646,6 +1753,7 @@ struct EditorShell::Impl {
             ImGui::SetNextWindowFocus();
         }
         draw_console();
+        project_build.drawSourcePreview();
         draw_statistics(status);
         drawUnsavedChanges();
         if (show_demo) {
@@ -1672,9 +1780,10 @@ bool PanelUi::checkbox(const char *label, bool &value) { return ImGui::Checkbox(
 bool PanelUi::input(const char *label, std::string &value) { return ImGui::InputText(label, &value); }
 
 std::expected<void, UiError> EditorShell::registerPanel(std::string id, PanelDraw draw) {
-    if (id.find_first_not_of(' ') == std::string::npos || id == "Project Settings" || id == "Tile Map" ||
-        id == "Sprite Atlas" || id == "Build and Package" || id == "Dear ImGui Demo" || m_impl->drawing || !draw ||
-        id.empty() || id.size() > 80 || id.find_first_of("#<>\"\r\n\t") != std::string::npos || id.contains('\0') ||
+    if (id.find_first_not_of(' ') == std::string::npos || id == "Open Project" || id == "Project Settings" ||
+        id == "New C++ Project" || id == "Add C++ Type" || id == "Tile Map" || id == "Sprite Atlas" ||
+        id == "Build and Package" || id == "Dear ImGui Demo" || m_impl->drawing || !draw || id.empty() ||
+        id.size() > 80 || id.find_first_of("#<>\"\r\n\t") != std::string::npos || id.contains('\0') ||
         m_impl->panelFlags().contains(id))
         return std::unexpected(UiError{"Invalid or duplicate panel"});
     m_impl->extensions.emplace(std::move(id), Impl::Extension{std::move(draw)});
@@ -1716,6 +1825,7 @@ std::expected<void, UiError> EditorShell::requestOpenScene(const std::filesystem
 }
 
 void EditorShell::setProjectRoot(std::filesystem::path root) {
+    m_impl->project_build.clearDiagnostics();
     m_impl->project_root = std::move(root);
     if (m_impl->scene_viewport) {
         m_impl->scene_viewport->setProjectRoot(m_impl->project_root);
@@ -1743,7 +1853,83 @@ const std::filesystem::path &EditorShell::getProjectRoot() const noexcept {
     return m_impl ? m_impl->project_root : empty;
 }
 
+void EditorShell::enableProjectHistory(std::filesystem::path file) {
+    m_impl->project_picker.enableHistory(std::move(file));
+    if (m_impl->project && m_impl->document &&
+        (m_impl->project->getSettings().startup_scene.empty() || !m_impl->document->getPath().empty())) {
+        m_impl->project_picker.remember(m_impl->project->getPath());
+    }
+}
+
+std::span<const std::filesystem::path> EditorShell::getRecentProjects() const noexcept {
+    return m_impl->project_picker.recent();
+}
+
+std::expected<void, UiError> EditorShell::openProject(const std::filesystem::path &path, bool trust_modules) try {
+    auto &state = *m_impl;
+    if (state.drawing) {
+        return std::unexpected(UiError{"Cannot switch projects during a panel draw"});
+    }
+    if (const auto *blocker = state.projectSwitchBlocker()) {
+        return std::unexpected(UiError{blocker});
+    }
+    if (path.extension() != ".starproject" || path.native().contains(std::filesystem::path::value_type{})) {
+        return std::unexpected(UiError{"Select a .starproject file"});
+    }
+    auto project = EditorProject::open(std::filesystem::absolute(path).lexically_normal());
+    if (!project) {
+        return std::unexpected(UiError{std::move(project.error().message)});
+    }
+    const auto &settings = (*project)->getSettings();
+    if (!settings.modules.empty() && !trust_modules) {
+        return std::unexpected(
+            UiError{"This project loads native C++ code. Allow modules only if you trust the project."});
+    }
+    std::vector<std::filesystem::path> modules;
+    for (const auto &module : settings.modules) {
+        modules.push_back((*project)->resolve(module));
+    }
+    const auto scene = (*project)->resolve(settings.startup_scene);
+    auto opened = scene.empty() ? EditorDocument::createEmptyWithModules("Untitled", modules)
+                                : EditorDocument::openWithModules(scene, modules);
+    if (!opened) {
+        return std::unexpected(UiError{std::move(opened.error().message)});
+    }
+    if (const auto objects = (*opened)->getScene().getObjects(); !objects.empty()) {
+        if (const auto *first = (*opened)->getScene().findObject(objects.front())) {
+            (*opened)->select(first->getGuid(), false);
+        }
+    }
+
+    // Commit only after loading the startup scene and all its modules succeeded.
+    state.tilemap_editor = {};
+    state.atlas_editor = {};
+    state.reload_status.clear();
+    state.project_save_error.clear();
+    state.content_search.clear();
+    state.hierarchy_search.clear();
+    state.asset_type = 0;
+#if defined(STAR_EDITOR_PACKAGE)
+    state.show_package = false;
+    state.package_build_directory.clear();
+    state.package_output = "Build/Release";
+    state.package_runtime_dirs.clear();
+    state.package_license_files.clear();
+    state.package_status.clear();
+#endif
+    setProject(std::move(*project));
+    setDocument(std::move(*opened));
+    state.project_picker.remember(state.project->getPath());
+    return {};
+} catch (const std::system_error &error) {
+    return std::unexpected(UiError{error.what()});
+}
+
 void EditorShell::draw(const EditorShellStatus &status) {
+    m_impl->pollNative(*this);
+    if (auto request = m_impl->project_picker.draw(*this)) {
+        m_impl->startNative(std::move(*request));
+    }
     ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
     ImGuizmo::BeginFrame();
     m_impl->drawing = true;

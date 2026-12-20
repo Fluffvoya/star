@@ -25,7 +25,9 @@ foreach(module IN ITEMS Core Reflection Serialization Scene RHI Jobs Platform In
         list(APPEND test_source "${module_source_dir}/tests/sprite_atlas_importer_tests.cpp")
         list(APPEND test_source "${module_source_dir}/tests/convex_decomposition_tests.cpp")
     elseif(module STREQUAL "EditorUI")
-        set(test_source "${module_source_dir}/tests/editor_ui_tests.cpp")
+        set(test_source "${module_source_dir}/tests/editor_ui_tests.cpp"
+            "${module_source_dir}/tests/build_diagnostic_tests.cpp"
+            "${module_source_dir}/src/build_diagnostic.cpp")
     elseif(module MATCHES "^(Serialization|Scene|Input|Audio|Physics|Asset|Animation|Renderer|EditorCore|UI)$")
         set(test_source "${module_source_dir}/tests/${module_slug}_tests.cpp")
     else()
@@ -380,6 +382,12 @@ if(NOT STAR_MONOLITHIC)
             "STAR_AUXILIARY_MODULE_PATH=\"${auxiliary_fixture_file}\""
             "STAR_FAILING_AUXILIARY_MODULE_PATH=\"${failing_auxiliary_fixture_file}\"")
         target_link_libraries(StarEditorCoreTests PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    if(TARGET StarEditorUITests)
+        add_dependencies(StarEditorUITests StarIndependentGameModuleFixture)
+        target_compile_definitions(StarEditorUITests PRIVATE
+            "STAR_GAME_MODULE_PATH=\"${game_fixture_file}\""
+            "STAR_FAILING_MODULE_PATH=\"${failing_fixture_file}\"")
     endif()
     add_test(NAME game-module-tests COMMAND StarGameModuleTests)
 endif()

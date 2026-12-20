@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -62,6 +63,12 @@ class STAR_EDITORUI_API EditorShell final {
     void setProjectRoot(std::filesystem::path root);
     void setProject(std::shared_ptr<EditorProject> project);
     [[nodiscard]] const std::filesystem::path &getProjectRoot() const noexcept;
+    // Open between frames. Trust is local to this call and is never stored in project history.
+    [[nodiscard]] std::expected<void, UiError> openProject(const std::filesystem::path &path,
+                                                           bool trust_modules = false);
+    // An empty path selects the current user's editor preferences. Without this call history stays in memory.
+    void enableProjectHistory(std::filesystem::path file = {});
+    [[nodiscard]] std::span<const std::filesystem::path> getRecentProjects() const noexcept;
     // The device and layer outlive the shell.
     [[nodiscard]] std::expected<void, UiError> initializeViewport(rhi::Device &device, ImGuiLayer &layer,
                                                                   const std::filesystem::path &shader_directory);

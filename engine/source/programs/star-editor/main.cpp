@@ -214,6 +214,9 @@ int main(int argc, char **argv) {
         }
     }
     shell.setDocument(std::move(document));
+    if (frame_limit == 0) {
+        shell.enableProjectHistory();
+    }
     const auto registered =
         shell.registerPanel("Scene Report", [](star::editor::PanelUi &ui, star::editor::EditorDocument *active,
                                                const star::editor::EditorShellStatus &status) {

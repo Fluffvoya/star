@@ -4,6 +4,7 @@
 
 - [编辑与发布](#course)用 `course` 做场景，练习保存、预览、Cook 和打包。
 - [物理实验](#fall)用 `fall-game` 配置刚体和碰撞体，观察落球。
+- [1.1 开发版快速入门](#native-template)用模板创建独立 C++ 项目，添加类型并验证编译失败恢复。
 - [C++ 开发](#native)用 `runner-game` 自定义组件、对象和模块，运行一帧并验证数值，最后[发布带模块的游戏](#static)。
 
 <a id="course"></a>
@@ -149,6 +150,34 @@ GameObjects:
    若属性控件不可编辑，关闭编辑器后修改 YAML 中的 radius 再打开。
 4. 如果球不动，检查是否暂停、是否启用物理、Ball 是否为 Dynamic。若球穿过平台，检查两者 X、
    平台的半宽、碰撞体和刚体是否在同一对象。可按[二维物理手册](engine-guide.md#physics2d)替换形状练习。
+
+<a id="native-template"></a>
+
+## 1.1 开发版　从模板创建独立 C++ 项目
+
+本节需要带有 `bin/star-package/templates` 的开发包。在 x64 MSVC 开发终端中打开 PowerShell，
+切到开发包根目录。选择一个新的或空的项目目录，项目名以字母或数字开头，只使用英文字母、数字、连字符和下划线。
+
+```powershell
+. ./environment.ps1
+$project = Join-Path $HOME 'Star Games/Drop/Drop.starproject'
+./bin/star.exe new --project $project --template 3d
+./bin/star.exe add --project $project --component HitPoints
+./bin/star.exe add --project $project --object EnemyAI
+./bin/star.exe build --project $project
+if ($LASTEXITCODE) { throw 'Check the compiler output before opening the project.' }
+./bin/star-editor.exe "--project=$project" --d3d11
+```
+
+省略 `--template` 时创建空项目。`2d` 和 `3d` 都会生成地面、带刚体的球和计步组件。
+在启动场景中选中 Ball，进入 Play 后检查 `game::Steps` 的 `count` 是否从 5 开始增长。
+在编辑器中也可用 **File → New C++ Project** 创建、构建并打开项目，用 **Project → Add C++ Type**
+添加类型。生成的头文件放在 `source/objects` 和 `source/components`，CMake 在 `Build/native` 生成注册代码。
+
+停止 Play，在 `source/objects/runner.hpp` 末尾临时加入 `#error test`，选择 **Project → Build and Reload**。
+编译失败后旧模块仍可使用。打开 Console，点击错误旁的 **Source** 查看源文件和行号。
+删除该行，保存后再次构建。关闭项目后可从 **File → Open Project** 的最近列表重开，
+仅对可信项目允许运行原生模块。若只复制了源码和内容，先运行 `star build --project` 并传入项目文件路径。
 
 <a id="native"></a>
 
