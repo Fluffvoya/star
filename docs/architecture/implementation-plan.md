@@ -2,6 +2,12 @@
 
 **[决定]** Windows x64 与 macOS arm64 是编辑器和发布游戏的完整支持目标。Windows 仅保证 MSVC（19.40+），Clang/clang-cl、GCC/MinGW 不保证构建；反射仍要求 libclang 18+ 和匹配的 Clang 驱动。macOS 暂仅维护代码兼容性，无实机验收；Intel Mac 尽力支持。Linux 不保证构建，不阻塞发布。
 
+## 长期方向与后续路线
+
+**[决定]** 引擎和游戏逻辑长期使用 C++，当前统一采用 C++23。开发时编辑器加载游戏动态库，发布时游戏与引擎静态链接。当前路线不安排游戏脚本语言或可视化脚本。详见 [ADR-0009](../adr/0009-game-code-iteration.md) 和 [ADR-0017](../adr/0017-build-artifacts.md)。
+
+**[建议]** 先补齐 Windows 图形后端验收，再让独立项目用同一份 C++ 源码完成编辑、调试和发布。随后以可玩的关卡验证玩法工具和渲染能力，用完整游戏验证 SDK 升级与交付。各阶段的依赖、交付物和退出条件见[设计参考 §20](design-reference.md#roadmap)。当前可用流程见 [1.0 教程](../tutorials.md#native)。
+
 ## 发布验收
 
 - Windows：C++23、CMake 3.28+、Ninja、MSVC x64。运行本地测试、编辑器、独立 SDK 模块和 Shipping 双示例；分别核对 D3D12、Vulkan、D3D11 与自动回退，不能以回退代替通过。
@@ -29,7 +35,7 @@
 | [ADR-0006](../adr/0006-build-and-dependencies.md) | 构建与依赖 | CMake + Ninja；Linux/macOS 系统包优先 + vcpkg 回退；Windows vcpkg；发布构建走 vcpkg 与固定源码依赖 | 开发便利与发布可移植性兼顾 |
 | [ADR-0007](../adr/0007-physics.md) | 物理 | Jolt（3D）+ Box2D v3（2D） | 性能与 PhysX 同量级、多核扩展好、原生 macOS 支持、MIT 许可 |
 | [ADR-0008](../adr/0008-editor-ui.md) | 编辑器 UI | Dear ImGui docking，RHI 自绘后端 | 开发速度快，四个后端统一 |
-| [ADR-0009](../adr/0009-game-code-iteration.md) | 游戏代码迭代 | 游戏模块动态库 + 保留编辑数据、支持失败回滚的快照式热重载 | 不引入脚本语言的前提下提供快速迭代 |
+| [ADR-0009](../adr/0009-game-code-iteration.md) | 游戏代码迭代 | 引擎与游戏长期使用 C++；开发期动态模块与快照式热重载 | 缩短迭代时间，保留编辑数据并支持失败回滚 |
 | [ADR-0010](../adr/0010-cpp-modules.md) | C++ Modules | 第一版不用，保留迁移路径 | 三平台工具链支持不一致；生成器处理头文件更简单 |
 | [ADR-0011](../adr/0011-asset-formats.md) | 资产格式 | 编辑期 YAML + `.meta`，发布期二进制 + pak | 版本控制友好，发布期加载快 |
 | [ADR-0012](../adr/0012-network.md) | 网络 | 不内置 | 缩小范围；对象 GUID 与确定性物理为游戏自行实现留出空间 |
