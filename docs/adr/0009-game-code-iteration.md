@@ -2,7 +2,7 @@
 
 - 状态：已确认
 - 日期：2026-11-20
-- 关联：[Star Engine 实现方案](../architecture/implementation-plan.md) §2.1、§16；[ADR-0001](0001-gameplay-model.md)、[ADR-0011](0011-asset-formats.md)、[ADR-0017](0017-build-artifacts.md)、[ADR-0018](0018-implementation-baseline.md)
+- 关联：[实施基线](../architecture/implementation-plan.md)、[设计参考](../architecture/design-reference.md) §2.1、§16、[§20](../architecture/design-reference.md#roadmap)；[ADR-0001](0001-gameplay-model.md)、[ADR-0011](0011-asset-formats.md)、[ADR-0017](0017-build-artifacts.md)、[ADR-0018](0018-implementation-baseline.md)
 
 ## 背景
 
@@ -15,6 +15,8 @@
 - 游戏模块动态库加快照式热重载。能够保留编辑数据和撤销记录，但需要严格的模块清理和失败回滚流程。
 
 ## 决定
+
+2026-12-19 补充：引擎与游戏逻辑长期使用 C++，当前标准为 C++23。优先改善原生模块的增量编译、调试和热重载体验，当前路线不引入游戏脚本运行时。编辑器中的属性、动画状态机和 UI 布局由数据描述，游戏行为由 C++ 实现。
 
 游戏模块在开发配置中编译为动态库，编辑器在安全点执行热重载。引擎先捕获自有快照，再停止旧模块任务、清理实例和注册、卸载旧模块、加载新模块并恢复快照。注册、启动或恢复失败时回滚到旧模块和同一快照。第一版在 PIE 期间先停止 PIE，不迁移运行中的模拟状态。
 

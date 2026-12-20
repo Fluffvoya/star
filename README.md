@@ -10,7 +10,8 @@ The Windows x64 development kit includes a starter project, the SDK, and two pla
   See the [dependency bootstrap guide](docs/architecture/dependency-bootstrap.md) for locked tools and presets.
 - Release on Windows x64 with MSVC: `pwsh -File tools/build_windows_engine.ps1`.
   macOS arm64 is a full target pending hardware validation. Linux builds are not guaranteed.
-- See the [implementation plan](docs/architecture/implementation-plan.md) and
+- Follow the [C++ engine and game development roadmap](docs/architecture/design-reference.md#roadmap)
+  for proposed milestones after 1.0. See the [implementation plan](docs/architecture/implementation-plan.md) and
   [architecture decisions](docs/adr/README.md) for the design baseline.
 
 ## Manual configuration
