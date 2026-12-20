@@ -204,6 +204,12 @@ StartupScene: Content/start.scene
   Cook 从启动场景收集依赖，未被引用但需运行时加载的资产可在项目顶层用 `AlwaysCook` 列出
   32 位十六进制 GUID 字符串。检查生成的登记表确认资产已进入包体。
 
+在 1.1 开发版中展开 **Content → Asset tools**，选择带元数据的源文件。**Move / Rename** 使用
+相对于 Content 的目标路径，父目录须存在，保留原扩展名。移动前保存场景，启动场景不能直接移动。
+**Reimport and preview** 跳过已有导入缓存，显示结果类型、大小及纹理信息。
+**Check references before deletion** 检查当前场景、启动设置、AlwaysCook 和 Content 下的 GUID 文本。
+路径引用或其他二进制编码的依赖需要另行检查。此操作不会删除文件。
+
 <a id="objects"></a>
 
 ## 对象手册
@@ -215,7 +221,16 @@ StartupScene: Content/start.scene
 ### 从编辑器或场景文件创建
 
 用 **Create Object** 创建普通对象，改名后按 Enter。选中对象，在 **Add Component** 选类型，
-悬停确认完整类型名。列表排除已有组件。Ctrl+S 后重开验证。需要精确写入数组、资源引用或派生类型时，
+悬停确认完整类型名。列表排除已有组件。Ctrl+S 后重开验证。
+
+1.1 开发版可按住 Ctrl 多选。Inspector 显示首个对象的值，修改共享字段后可一次撤销。
+**Duplicate** 复制首个对象及其子树，**Parent** 保持世界变换并调整父节点，视口 **Snap** 打开变换吸附。
+在 **Field values** 中用 **Reset** 恢复构造默认值。数组按 YAML 输入，GUID 引用用带引号的
+32 位十六进制字符串。按 Enter 提交，Ctrl+Enter 换行。对象和资产引用要分别使用目标对象或元数据中的 GUID。
+成为 Prefab 实例的根对象可逐字段还原或应用到源文件。应用时当前场景中仍使用原值的实例会一起更新。
+嵌套实例随子树保存，Cook 拒绝循环依赖。
+
+需要直接修改场景文件时，
 关闭编辑器，备份场景，用 UTF-8 编辑 `.scene`。以下是一份完整的小场景，可在练习副本中替换
 `Content/start.scene` 内容，保留原 `.meta`。重开后检查 Camera2D 与 PixelPerfectCamera2D 同在一个对象上。
 

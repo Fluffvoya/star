@@ -11,6 +11,8 @@
 #define GAME_ENTRY StarGetModuleDescriptor
 #endif
 
+extern "C" GAME_EXPORT const char *StarProjectRevision() noexcept { return "@revision@"; }
+
 extern "C" GAME_EXPORT const star::GameModuleDescriptor *GAME_ENTRY() noexcept {
     static const std::array<const star::reflect::TypeInfo *, @components_count@> components{
 @components@    };

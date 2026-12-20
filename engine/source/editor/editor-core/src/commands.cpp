@@ -89,6 +89,105 @@ bool writePropertyText(const PropertySlot &slot, std::string_view text) {
     return slot.info->parse_scalar != nullptr && slot.info->parse_scalar(text, slot.value);
 }
 
+void BatchCommand::add(std::unique_ptr<EditorCommand> command) {
+    if (command) {
+        m_commands.push_back(std::move(command));
+    }
+}
+
+bool BatchCommand::execute(EditorDocument &document) {
+    for (std::size_t i = 0; i < m_commands.size(); ++i) {
+        if (!m_commands[i]->execute(document)) {
+            while (i > 0) {
+                if (!m_commands[--i]->undo(document)) {
+                    log::error(k_log_category, "Selection rollback failed");
+                }
+            }
+            return false;
+        }
+    }
+    return !m_commands.empty();
+}
+
+bool BatchCommand::undo(EditorDocument &document) {
+    for (auto i = m_commands.size(); i > 0; --i) {
+        if (!m_commands[i - 1]->undo(document)) {
+            for (; i < m_commands.size(); ++i) {
+                if (!m_commands[i]->execute(document)) {
+                    log::error(k_log_category, "Selection replay failed");
+                }
+            }
+            return false;
+        }
+    }
+    return !m_commands.empty();
+}
+
+EditFieldCommand::EditFieldCommand(Guid object, reflect::TypeId component, std::string field,
+                                   std::optional<serialization::ArchiveValue> value)
+    : m_object(object), m_component(component), m_field(std::move(field)), m_value(std::move(value)) {}
+
+bool EditFieldCommand::execute(EditorDocument &document) { return apply(document, false); }
+bool EditFieldCommand::undo(EditorDocument &document) { return apply(document, true); }
+
+bool EditFieldCommand::apply(EditorDocument &document, bool undo) {
+    using namespace serialization;
+    auto &scene = document.getScene();
+    const auto *object = scene.findObject(m_object);
+    const auto *type = scene.findComponentType(m_component);
+    const auto *field = type ? findProperty(*type, m_field) : nullptr;
+    if (!object || !field || reflect::hasFlag(field->flags, reflect::PropertyFlags::ReadOnly)) {
+        return false;
+    }
+    auto *value = scene.findComponent(object->getHandle(), m_component);
+    auto current = captureObject(*type, value);
+    if (!current || !current->fields.contains(m_field)) {
+        return false;
+    }
+    if (!undo) {
+        m_before = current->fields.at(m_field);
+        if (!m_value) {
+            const auto defaults = captureDefaults(*type);
+            if (!defaults || !defaults->fields.contains(m_field)) {
+                return false;
+            }
+            m_value = defaults->fields.at(m_field);
+        }
+    }
+    const auto &next = undo ? m_before : m_value;
+    if (!next ||
+        !applyObject({current->type_name, current->version, {{m_field, *next}}}, *type, value, LoadPolicy::Strict)) {
+        return false;
+    }
+    document.markDirty();
+    return true;
+}
+
+bool ReparentCommand::apply(EditorDocument &document, Guid parent, bool keep_world) {
+    auto &scene = document.getScene();
+    auto *child = scene.findObject(m_object);
+    const auto *target = scene.findObject(parent);
+    if (!child || (parent.isValid() && !target)) {
+        return false;
+    }
+    if (keep_world) {
+        m_before = child->getParent() ? child->getParent()->getGuid() : Guid{};
+        m_local = child->getTransform();
+    }
+    if (!scene.queueSetParent(child->getHandle(), target ? target->getHandle() : ObjectHandle{}, keep_world) ||
+        !scene.commitCommands() || child->getParent() != target) {
+        return false;
+    }
+    if (!keep_world) {
+        child->setTransform(m_local);
+    }
+    document.markDirty();
+    return true;
+}
+
+bool ReparentCommand::execute(EditorDocument &document) { return apply(document, m_parent, true); }
+bool ReparentCommand::undo(EditorDocument &document) { return apply(document, m_before, false); }
+
 CreateObjectCommand::CreateObjectCommand(std::string name, Guid parent, std::string type_name)
     : m_name(std::move(name)), m_type_name(std::move(type_name)), m_parent(parent), m_guid(Guid::generate()) {}
 
@@ -139,6 +238,59 @@ bool CreateObjectCommand::undo(EditorDocument &document) {
     return true;
 }
 
+bool InsertSubtreeCommand::execute(EditorDocument &document) {
+    auto &scene = document.getScene();
+    if (m_original.isValid() && m_snapshot.empty()) {
+        const auto *object = scene.findObject(m_original);
+        if (!object) {
+            return false;
+        }
+        auto snapshot = snapshotSubtree(scene, object->getHandle(), true);
+        if (!snapshot) {
+            return false;
+        }
+        m_snapshot = std::move(*snapshot);
+        m_parent = object->getParent() ? object->getParent()->getGuid() : Guid{};
+        m_asset = Guid::generate();
+    }
+    const auto *parent = scene.findObject(m_parent);
+    if (m_parent.isValid() && !parent) {
+        return false;
+    }
+    auto inserted = m_snapshot.empty() ? instantiatePrefabYaml(scene, m_prefab, m_asset)
+                                       : instantiatePrefabYaml(scene, m_snapshot, m_asset, {},
+                                                               serialization::LoadPolicy::Preserve, true);
+    if (!inserted) {
+        return false;
+    }
+    const auto root = inserted->root;
+    if (parent && (!scene.queueSetParent(root, parent->getHandle(), false) || !scene.commitCommands())) {
+        static_cast<void>(scene.queueDestroy(root));
+        static_cast<void>(scene.commitCommands());
+        return false;
+    }
+    m_root = scene.findObject(root)->getGuid();
+    document.select(m_root, false);
+    document.markDirty();
+    return true;
+}
+
+bool InsertSubtreeCommand::undo(EditorDocument &document) {
+    auto &scene = document.getScene();
+    auto *object = scene.findObject(m_root);
+    if (!object) {
+        return false;
+    }
+    auto snapshot = snapshotSubtree(scene, object->getHandle());
+    if (!snapshot || !scene.queueDestroy(object->getHandle()) || !scene.commitCommands()) {
+        return false;
+    }
+    m_snapshot = std::move(*snapshot);
+    document.clearSelection();
+    document.markDirty();
+    return true;
+}
+
 DeleteObjectCommand::DeleteObjectCommand(Guid object) : m_object(object) {}
 
 std::string_view DeleteObjectCommand::getName() const noexcept { return "Delete Object"; }
@@ -151,7 +303,7 @@ bool DeleteObjectCommand::execute(EditorDocument &document) {
     }
     const auto *parent = object->getParent();
     m_parent = parent ? parent->getGuid() : Guid{};
-    auto snapshot = savePrefabYaml(scene, object->getHandle());
+    auto snapshot = snapshotSubtree(scene, object->getHandle());
     if (!snapshot) {
         log::warning(k_log_category, "Cannot snapshot the object before deleting it");
         return false;
@@ -159,8 +311,9 @@ bool DeleteObjectCommand::execute(EditorDocument &document) {
     m_snapshot = std::move(*snapshot);
     m_captured = true;
     m_prefab_asset = Guid::generate();
-    static_cast<void>(scene.queueDestroy(object->getHandle()));
-    static_cast<void>(scene.commitCommands());
+    if (!scene.queueDestroy(object->getHandle()) || !scene.commitCommands()) {
+        return false;
+    }
     document.clearSelection();
     document.markDirty();
     return true;

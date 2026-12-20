@@ -5,6 +5,9 @@
 #include "editor/document.hpp"
 #include "editor/project.hpp"
 #include "editor/project_cook.hpp"
+#if defined(STAR_WITH_PROJECT_COOK)
+#include "editor/prefab.hpp"
+#endif
 #include "editor/sprite_atlas_editor.hpp"
 #include "editor/texture_preview.hpp"
 #include "scene/components.hpp"
@@ -78,6 +81,68 @@ STAR_TEST(documentEditsTransformPropertiesThroughCommands) {
     STAR_CHECK(document->redo());
     const auto *again = document->getScene().findComponent<star::Transform>(object->getHandle());
     STAR_CHECK(again != nullptr && std::abs(again->position.x - 2.5F) < 0.001F);
+}
+
+STAR_TEST(batchFieldsAndHierarchyRoundTripAsSingleEdits) {
+    using namespace star;
+    using namespace star::editor;
+    auto document = EditorDocument::createEmpty("Selection").value();
+    auto &scene = document->getScene();
+    const auto a = *scene.createObject("Parent");
+    const auto b = *scene.createObject("Child");
+    const auto first = scene.findObject(a)->getGuid();
+    const auto second = scene.findObject(b)->getGuid();
+    document->select(first, false);
+    document->select(second, true);
+    const auto transform = componentTypeId<Transform>();
+    auto batch = std::make_unique<BatchCommand>();
+    for (auto id : document->getSelection()) {
+        batch->add(std::make_unique<SetPropertyCommand>(id, transform, std::vector<std::string>{"position", "x"}, "4"));
+    }
+    document->execute(std::move(batch));
+    STAR_CHECK(scene.findObject(a)->getTransform().position.x == 4 &&
+               scene.findObject(b)->getTransform().position.x == 4);
+    STAR_CHECK(document->undo() && !document->canUndo());
+    STAR_CHECK(scene.findObject(a)->getTransform().position.x == 0 &&
+               scene.findObject(b)->getTransform().position.x == 0);
+    STAR_CHECK(document->redo());
+    document->execute(std::make_unique<EditFieldCommand>(first, transform, "position"));
+    STAR_CHECK(scene.findObject(a)->getTransform().position.x == 0 && document->undo());
+    document->execute(std::make_unique<ReparentCommand>(second, first));
+    STAR_CHECK(scene.findObject(b)->getParent() == scene.findObject(a));
+    STAR_CHECK(scene.findObject(b)->getTransform().position.x == 0);
+    STAR_CHECK(!ReparentCommand(first, second).execute(*document));
+    document->execute(std::make_unique<InsertSubtreeCommand>(first));
+    const auto copy = document->findSelected()->getGuid();
+    STAR_CHECK(copy != first && scene.getObjectCount() == 4);
+    STAR_CHECK(document->undo() && scene.getObjectCount() == 2);
+    STAR_CHECK(document->redo() && scene.findObject(copy) && scene.getObjectCount() == 4);
+    STAR_CHECK(document->undo() && document->undo() && !scene.findObject(b)->getParent());
+    STAR_CHECK(scene.findObject(b)->getTransform().position.x == 4);
+    BatchCommand failed;
+    failed.add(std::make_unique<EditFieldCommand>(second, transform, "position"));
+    failed.add(std::make_unique<EditFieldCommand>(first, transform, "missing"));
+    STAR_CHECK(!failed.execute(*document) && scene.findObject(b)->getTransform().position.x == 4);
+}
+
+STAR_TEST(arrayFieldsValidateGuidsAndUndo) {
+    using namespace star;
+    using namespace star::editor;
+    using namespace star::serialization;
+    auto document = EditorDocument::createEmpty("Array").value();
+    auto &scene = document->getScene();
+    const auto handle = *scene.createObject("Mesh");
+    const auto object = scene.findObject(handle)->getGuid();
+    const auto mesh = componentTypeId<MeshRenderer>();
+    document->execute(std::make_unique<AddComponentCommand>(object, mesh));
+    const auto material = Guid::generate();
+    const ArchiveValue list{ArchiveValue::Sequence{ArchiveValue{material.toString()}}};
+    document->execute(std::make_unique<EditFieldCommand>(object, mesh, "materials", list));
+    STAR_CHECK(scene.findComponent<MeshRenderer>(handle)->materials == std::vector{material});
+    const ArchiveValue invalid{ArchiveValue::Sequence{ArchiveValue{std::string("broken")}}};
+    STAR_CHECK(!EditFieldCommand(object, mesh, "materials", invalid).execute(*document));
+    STAR_CHECK(scene.findComponent<MeshRenderer>(handle)->materials == std::vector{material});
+    STAR_CHECK(document->undo() && scene.findComponent<MeshRenderer>(handle)->materials.empty());
 }
 
 STAR_TEST(documentEditsReflectedMotionWithUndo) {
@@ -317,6 +382,66 @@ FutureSetting: {Mode: retained}
 }
 
 #if defined(STAR_WITH_PROJECT_COOK)
+STAR_TEST(prefabOverridesApplyRevertAndSurviveAssetMoves) {
+    using namespace star;
+    using namespace star::editor;
+    auto document = EditorDocument::createEmpty("Prefabs").value();
+    auto &scene = document->getScene();
+    const auto root = *scene.createObject("Root");
+    const auto content = temp_scene_path(Guid::generate().toString()).replace_extension() / "Content";
+    const auto path = content / "root.prefab";
+    const auto id = createPrefabAsset(scene, root, path);
+    STAR_CHECK(id && !createPrefabAsset(scene, root, path));
+    const auto base = inspectPrefab(scene.getWorld(), path);
+    STAR_CHECK(base && base->link.asset == *id);
+    const auto insert = [&] {
+        document->execute(std::make_unique<InsertSubtreeCommand>(base->text, *id));
+        return document->findSelected()->getGuid();
+    };
+    const auto a = insert();
+    const auto b = insert();
+    const auto c = insert();
+    const auto transform = componentTypeId<Transform>();
+    const auto change = [&](Guid object, const char *value) {
+        document->execute(
+            std::make_unique<SetPropertyCommand>(object, transform, std::vector<std::string>{"position", "x"}, value));
+    };
+    const auto x = [&](Guid object) { return scene.findObject(object)->getTransform().position.x; };
+    change(a, "3");
+    change(b, "9");
+    STAR_CHECK(x(a) == 3 && x(b) == 9 && x(c) == 0);
+    const auto value = serialization::captureObject(*scene.findComponentType(transform),
+                                                    scene.findComponent(scene.findObject(a)->getHandle(), transform));
+    STAR_CHECK(value);
+    document->execute(
+        std::make_unique<ApplyPrefabFieldCommand>(*base, transform, "position", value->fields.at("position")));
+    STAR_CHECK(x(a) == 3 && x(b) == 9 && x(c) == 3);
+    STAR_CHECK(document->undo() && x(c) == 0 && x(b) == 9);
+    STAR_CHECK(document->redo() && x(c) == 3);
+    const auto updated = inspectPrefab(scene.getWorld(), path);
+    STAR_CHECK(updated);
+    document->execute(std::make_unique<EditFieldCommand>(b, transform, "position",
+                                                         updated->components.at(transform).fields.at("position")));
+    STAR_CHECK(x(b) == 3 && document->undo() && x(b) == 9);
+    document->execute(std::make_unique<DeleteObjectCommand>(a));
+    STAR_CHECK(!scene.findObject(a) && document->undo() && x(a) == 3);
+    std::filesystem::create_directories(content / "moved");
+    const auto moved = content / "moved/renamed.prefab";
+    std::filesystem::rename(path, moved);
+    std::filesystem::rename(content / "root.prefab.meta", content / "moved/renamed.prefab.meta");
+    STAR_CHECK(document->save(content / "start.scene"));
+    const auto opened = EditorDocument::open(content / "start.scene");
+    STAR_CHECK(opened);
+    auto &loaded = (*opened)->getScene();
+    const auto *instance = loaded.findObject(b);
+    STAR_CHECK(instance && instance->getTransform().position.x == 9);
+    const auto link = prefabLink(loaded, instance->getHandle());
+    STAR_CHECK(link && link->asset == *id);
+    const auto yaml = saveSceneYaml(loaded);
+    STAR_CHECK(yaml && yaml->contains("Components/star::Transform/position"));
+    std::filesystem::remove_all(content.parent_path());
+}
+
 STAR_TEST(projectCookPlansContentRootsAndRejectsMissingReferences) {
     using namespace star;
     using namespace star::asset_pipeline;
@@ -411,6 +536,35 @@ STAR_TEST(projectCookPlansContentRootsAndRejectsMissingReferences) {
     STAR_CHECK(target);
     const auto instance = instantiatePrefabBinary(**target, with_prefab->assets.at(prefab).bytes, prefab);
     STAR_CHECK(instance);
+    const auto references = findAssetReferences(**project, **target, prefab);
+    STAR_CHECK(references && std::ranges::find(*references, "start.scene") != references->end());
+    STAR_CHECK(!moveAsset(**project, prefab, "../outside.prefab"));
+    STAR_CHECK(!moveAsset(**project, prefab, "sprite.prefab"));
+    std::filesystem::create_directory(content / "props");
+    STAR_CHECK(moveAsset(**project, prefab, "props/moved.prefab"));
+    const auto moved = cookProjectAssets(**project, CookPlatform::Windows);
+    STAR_CHECK(moved && moved->plan.reachable.at(prefab).location.source == "props/moved.prefab");
+    const auto preview = reimportAsset(**project, world, extra);
+    STAR_CHECK(preview && preview->bytes == cooked->assets.at(extra).bytes);
+    STAR_CHECK(moveAsset(**project, prefab, "sprite.prefab"));
+    const Guid nested = Guid::generate();
+    const auto nested_source = [&](Guid target_id) {
+        return "StarFile: Prefab\nVersion: 1\nGameObjects:\n  - Guid: \"" + prefab_root.toString() +
+               "\"\n    Name: Parent\n  - Guid: \"" + Guid::generate().toString() +
+               "\"\n    Name: Child\n    Components:\n      - {Type: \"star::Hierarchy\", parent: \"" +
+               prefab_root.toString() + "\", sibling_index: 0}\n    PrefabInstance:\n      Prefab: \"" +
+               target_id.toString() + "\"\n      RootGuidInPrefab: \"" + prefab_root.toString() +
+               "\"\n      Overrides: []\n";
+    };
+    write_asset("sprite.prefab", prefab, "Prefab", nested_source(nested));
+    write_asset("nested.prefab", nested, "Prefab",
+                "StarFile: Prefab\nVersion: 1\nGameObjects:\n  - Guid: \"" + prefab_root.toString() +
+                    "\"\n    Name: Nested\n");
+    const auto tree = cookProjectAssets(**project, CookPlatform::Windows);
+    STAR_CHECK(tree && tree->plan.reachable.at(prefab).dependencies == std::vector{nested});
+    write_asset("nested.prefab", nested, "Prefab", nested_source(prefab));
+    const auto cycle = cookProjectAssets(**project, CookPlatform::Windows);
+    STAR_CHECK(!cycle && cycle.error().field == "/PrefabInstance/Cycle");
     const auto wrong_target = scene_text + "    PrefabInstance:\n      Prefab: \"" + extra.toString() +
                               "\"\n      RootGuidInPrefab: \"" + prefab_root.toString() + "\"\n      Overrides: []\n";
     write_asset("start.scene", scene, "Scene", wrong_target);

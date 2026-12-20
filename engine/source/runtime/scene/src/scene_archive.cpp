@@ -3,6 +3,7 @@
 #include "scene/world.hpp"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <optional>
 #include <set>
@@ -126,9 +127,6 @@ std::expected<SceneDocument, ArchiveError> decodeDocument(ArchiveValue source, s
         if (object->contains("Order") && !order) {
             return invalid(path + "/Order");
         }
-        if (kind == "Prefab" && object->contains("PrefabInstance")) {
-            return invalid(path + "/PrefabInstance");
-        }
         bool active = true;
         if (object->contains("Active")) {
             const auto *flag = field<PlainScalar>(*object, "Active");
@@ -204,7 +202,7 @@ std::expected<SceneDocument, ArchiveError> decodeDocument(ArchiveValue source, s
         }
         roots += !object.parent.isValid();
     }
-    if (kind == "Prefab" && roots != 1) {
+    if ((kind == "Prefab" || kind == "Subtree") && roots != 1) {
         return invalid("/GameObjects");
     }
     std::ranges::stable_sort(result.objects, {}, &ArchivedObject::order);
@@ -415,14 +413,122 @@ std::expected<std::string, ArchiveError> savePrefabYaml(const Scene &scene, Obje
         if (!objects) {
             return std::unexpected(std::move(objects.error()));
         }
-        if (std::ranges::any_of(*objects,
-                                [](const auto &object) { return object.fields.contains("PrefabInstance"); })) {
+        if (std::ranges::any_of(*objects, [](const auto &object) {
+                return !object.parent.isValid() && object.fields.contains("PrefabInstance");
+            })) {
             return invalid("/GameObjects/PrefabInstance");
         }
         return writeDocument({{}, std::move(*objects)}, "Prefab");
     } catch (...) {
         return failed();
     }
+}
+
+namespace {
+// Object IDs are stable within an instance, independent of sibling order.
+void remapSubtree(std::vector<ArchivedObject> &objects, Guid source_root) {
+    const auto instance = Guid::generate();
+    std::map<Guid, Guid> ids{{source_root, instance}};
+    for (const auto &object : objects) {
+        if (object.guid == source_root) {
+            continue;
+        }
+        const auto key = instance.toString() + object.guid.toString();
+        const auto low = reflect::makeTypeId(key);
+        const auto high = reflect::makeTypeId("child:" + key);
+        std::array<std::uint8_t, 16> bytes{};
+        for (std::size_t i = 0; i < 8; ++i) {
+            bytes[i] = static_cast<std::uint8_t>(low >> (8 * i));
+            bytes[i + 8] = static_cast<std::uint8_t>(high >> (8 * i));
+        }
+        ids.emplace(object.guid, Guid::fromBytes(bytes));
+    }
+    for (auto &object : objects) {
+        object.guid = ids.at(object.guid);
+        if (object.parent.isValid()) {
+            object.parent = ids.at(object.parent);
+        }
+    }
+}
+} // namespace
+
+std::expected<std::string, ArchiveError> snapshotSubtree(const Scene &scene, ObjectHandle root, bool duplicate) try {
+    if (root == ObjectHandle{}) {
+        return invalid("/GameObjects");
+    }
+    auto objects = SceneArchiveAccess::capture(scene, root, CapturePolicy::AllFields);
+    if (!objects) {
+        return std::unexpected(std::move(objects.error()));
+    }
+    if (duplicate) {
+        remapSubtree(*objects, scene.findObject(root)->getGuid());
+        objects->front().name += " Copy";
+    }
+    return writeDocument({{}, std::move(*objects)}, "Subtree");
+} catch (...) {
+    return failed();
+}
+
+namespace {
+Mapping *instanceFields(Scene &scene, ObjectHandle root) {
+    auto *fields = SceneArchiveAccess::objectFields(scene, root);
+    if (!fields || !fields->contains("PrefabInstance")) {
+        return nullptr;
+    }
+    return std::get_if<Mapping>(&fields->at("PrefabInstance").value);
+}
+} // namespace
+
+std::optional<PrefabLink> prefabLink(Scene &scene, ObjectHandle root) {
+    const auto *instance = instanceFields(scene, root);
+    if (instance) {
+        const auto asset = guid(*instance, "Prefab");
+        const auto source = guid(*instance, "RootGuidInPrefab");
+        if (asset && source) {
+            return PrefabLink{*asset, *source};
+        }
+    }
+    return {};
+}
+
+bool recordPrefabOverride(Scene &scene, ObjectHandle root, std::string_view path, const ArchiveValue *value) {
+    const auto link = prefabLink(scene, root);
+    auto *instance = instanceFields(scene, root);
+    if (!link || !instance || !instance->contains("Overrides") || SceneArchiveAccess::isBusy(scene)) {
+        return false;
+    }
+    auto *edits = std::get_if<Sequence>(&instance->at("Overrides").value);
+    if (!edits) {
+        return false;
+    }
+    std::erase_if(*edits, [&](const ArchiveValue &entry) {
+        const auto *edit = std::get_if<Mapping>(&entry.value);
+        const auto *key = edit ? field<std::string>(*edit, "Path") : nullptr;
+        return key && *key == path && guid(*edit, "Object") == link->source;
+    });
+    if (value) {
+        edits->push_back(ArchiveValue{Mapping{{"Object", ArchiveValue{link->source.toString()}},
+                                              {"Path", ArchiveValue{std::string(path)}},
+                                              {"Value", *value}}});
+    }
+    return true;
+}
+
+std::expected<std::string, ArchiveError> applyPrefabOverrides(std::string_view source,
+                                                              std::span<const PrefabOverride> overrides) try {
+    auto document = readDocument(source, "Prefab");
+    if (!document) {
+        return std::unexpected(std::move(document.error()));
+    }
+    for (const auto &change : overrides) {
+        auto object = std::ranges::find(document->objects, change.object, &ArchivedObject::guid);
+        if (object == document->objects.end() || !applyOverride(*object, change)) {
+            return invalid("/Overrides/" + std::string(change.path));
+        }
+    }
+    return writeDocument(std::move(*document), "Prefab");
+} catch (...) {
+    return failed();
 }
 
 namespace {
@@ -444,6 +550,15 @@ instantiatePrefab(Scene &scene, std::expected<SceneDocument, ArchiveError> docum
         }
         auto root =
             std::ranges::find_if(document->objects, [](const auto &object) { return !object.parent.isValid(); });
+        if (root == document->objects.end() || (!preserve_guids && root->fields.contains("PrefabInstance"))) {
+            return invalid("/GameObjects/PrefabInstance");
+        }
+        for (const auto &object : document->objects) {
+            const auto *link = field<Mapping>(object.fields, "PrefabInstance");
+            if (link && guid(*link, "Prefab") == prefab_asset) {
+                return invalid("/GameObjects/PrefabInstance/Cycle");
+            }
+        }
         Sequence edits;
         for (const auto &change : overrides) {
             auto object = std::ranges::find(document->objects, change.object, &ArchivedObject::guid);
@@ -459,16 +574,7 @@ instantiatePrefab(Scene &scene, std::expected<SceneDocument, ArchiveError> docum
                 "PrefabInstance", ArchiveValue{Mapping{{"Prefab", ArchiveValue{prefab_asset.toString()}},
                                                        {"RootGuidInPrefab", ArchiveValue{root->guid.toString()}},
                                                        {"Overrides", ArchiveValue{std::move(edits)}}}});
-            std::map<Guid, Guid> remap;
-            for (const auto &object : document->objects) {
-                remap.emplace(object.guid, Guid::generate());
-            }
-            for (auto &object : document->objects) {
-                object.guid = remap.at(object.guid);
-                if (object.parent.isValid()) {
-                    object.parent = remap.at(object.parent);
-                }
-            }
+            remapSubtree(document->objects, root->guid);
         }
         PrefabInstance result{};
         if (auto restored = SceneArchiveAccess::restore(scene, document->objects, policy, result.diagnostics, mode);
@@ -489,8 +595,11 @@ std::expected<PrefabInstance, ArchiveError> instantiatePrefabYaml(Scene &scene, 
                                                                   std::span<const PrefabOverride> overrides,
                                                                   LoadPolicy policy, bool preserve_guids,
                                                                   SceneSnapshotRestore mode) try {
-    return instantiatePrefab(scene, readDocument(source, "Prefab"), prefab_asset, overrides, policy, preserve_guids,
-                            mode);
+    auto document = readDocument(source, "Prefab");
+    if (!document && preserve_guids && document.error().code == ArchiveErrorCode::TypeMismatch) {
+        document = readDocument(source, "Subtree");
+    }
+    return instantiatePrefab(scene, std::move(document), prefab_asset, overrides, policy, preserve_guids, mode);
 } catch (...) {
     return failed();
 }

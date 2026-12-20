@@ -119,6 +119,26 @@ Guid readGuidField(const ArchiveValue::Mapping &object, std::string_view name) {
     return {};
 }
 
+std::expected<void, CookPlanError> scanPrefabLinks(const ArchiveValue &yaml, std::vector<CookReference> &references) {
+    const auto &root = std::get<ArchiveValue::Mapping>(yaml.value);
+    for (const auto &item : std::get<ArchiveValue::Sequence>(root.at("GameObjects").value)) {
+        const auto &object = std::get<ArchiveValue::Mapping>(item.value);
+        if (const auto found = object.find("PrefabInstance"); found != object.end()) {
+            const auto *instance = std::get_if<ArchiveValue::Mapping>(&found->second.value);
+            const auto object_guid = readGuidField(object, "Guid");
+            const auto prefab = instance ? readGuidField(*instance, "Prefab") : Guid{};
+            if (!prefab.isValid() || !readGuidField(*instance, "RootGuidInPrefab").isValid() ||
+                !instance->contains("Overrides") || instance->size() != 3 ||
+                !std::holds_alternative<ArchiveValue::Sequence>(instance->at("Overrides").value)) {
+                return invalidAsset("Scene", "/GameObjects/PrefabInstance", object_guid);
+            }
+            addReference(references, prefab, "Scene", "/PrefabInstance/Prefab", object_guid, "Prefab");
+        }
+    }
+
+    return {};
+}
+
 std::expected<ConvertedAsset, CookPlanError> convertScene(World &world, std::string_view source) {
     auto loaded = loadSceneYaml(world, source, LoadPolicy::Strict, {}, SceneSnapshotRestore::Cook);
     if (!loaded) {
@@ -139,20 +159,8 @@ std::expected<ConvertedAsset, CookPlanError> convertScene(World &world, std::str
     if (!yaml) {
         return invalidAsset("Scene", yaml.error().path);
     }
-    const auto &root = std::get<ArchiveValue::Mapping>(yaml->value);
-    for (const auto &item : std::get<ArchiveValue::Sequence>(root.at("GameObjects").value)) {
-        const auto &object = std::get<ArchiveValue::Mapping>(item.value);
-        if (const auto found = object.find("PrefabInstance"); found != object.end()) {
-            const auto *instance = std::get_if<ArchiveValue::Mapping>(&found->second.value);
-            const auto object_guid = readGuidField(object, "Guid");
-            const auto prefab = instance ? readGuidField(*instance, "Prefab") : Guid{};
-            if (!prefab.isValid() || !readGuidField(*instance, "RootGuidInPrefab").isValid() ||
-                !instance->contains("Overrides") || instance->size() != 3 ||
-                !std::holds_alternative<ArchiveValue::Sequence>(instance->at("Overrides").value)) {
-                return invalidAsset("Scene", "/GameObjects/PrefabInstance", object_guid);
-            }
-            addReference(references, prefab, "Scene", "/PrefabInstance/Prefab", object_guid, "Prefab");
-        }
+    if (auto result = scanPrefabLinks(*yaml, references); !result) {
+        return std::unexpected(std::move(result.error()));
     }
 
     auto binary = saveSceneBinary(*loaded->scene);
@@ -670,6 +678,9 @@ std::expected<ConvertedAsset, CookPlanError> convertAsset(World &world, [[maybe_
         auto converted =
             encodeAsset("Prefab", writeBinary({"Prefab", 1, std::get<ArchiveValue::Mapping>(yaml->value)}));
         if (converted) {
+            if (auto result = scanPrefabLinks(*yaml, converted->references); !result) {
+                return std::unexpected(std::move(result.error()));
+            }
             scanSceneReferences(**scene, converted->references);
         }
         return converted;
@@ -715,6 +726,33 @@ std::expected<ConvertedAsset, CookPlanError> convertAsset(World &world, [[maybe_
 }
 
 } // namespace
+
+std::expected<CookedAsset, asset_pipeline::CookPlanError> reimportAsset(const EditorProject &project, World &world,
+                                                                        Guid asset) {
+    const auto content = project.getRoot() / "Content";
+    AssetDatabase database;
+    if (world.isPlaying() || !database.scan(content)) {
+        return invalidAsset("Project", "/Content");
+    }
+    const auto *location = database.findAsset(asset);
+    if (!location) {
+        return invalidAsset("Asset", "/Guid");
+    }
+#if defined(_WIN32)
+    constexpr auto scope = "windows-cook-1";
+#elif defined(__APPLE__)
+    constexpr auto scope = "macos-cook-1";
+#else
+    constexpr auto scope = "linux-cook-1";
+#endif
+    SkinCache skins;
+    const DerivedDataCache cache(project.getRoot() / "Intermediate" / "DDC" / scope, true);
+    auto converted = convertAsset(world, skins, content, *location, *database.findMeta(location->source), scope, cache);
+    if (!converted) {
+        return std::unexpected(std::move(converted.error()));
+    }
+    return std::move(converted->payload);
+}
 
 std::expected<CookedProject, asset_pipeline::CookPlanError> cookProjectAssets(const EditorProject &project,
                                                                               CookPlatform platform) try {
@@ -775,6 +813,48 @@ std::expected<CookedProject, asset_pipeline::CookPlanError> cookProjectAssets(co
         });
     if (!plan) {
         return std::unexpected(std::move(plan.error()));
+    }
+    // Only prefab containment must be acyclic. Ordinary asset references may form cycles.
+    std::map<Guid, std::size_t> incoming;
+    for (const auto &[id, asset] : cooked.assets) {
+        if (asset.type == "Prefab") {
+            incoming.emplace(id, 0);
+        }
+    }
+    for (const auto &[id, refs] : checked_references) {
+        if (incoming.contains(id)) {
+            for (const auto &ref : refs) {
+                if (ref.expected_type == "Prefab" && incoming.contains(ref.target)) {
+                    ++incoming.at(ref.target);
+                }
+            }
+        }
+    }
+    std::vector<Guid> ready;
+    for (const auto &[id, count] : incoming) {
+        if (count == 0) {
+            ready.push_back(id);
+        }
+    }
+    while (!ready.empty()) {
+        const auto id = ready.back();
+        ready.pop_back();
+        incoming.erase(id);
+        for (const auto &ref : checked_references[id]) {
+            if (ref.expected_type == "Prefab" && incoming.contains(ref.target) && --incoming.at(ref.target) == 0) {
+                ready.push_back(ref.target);
+            }
+        }
+    }
+    if (!incoming.empty()) {
+        const auto id = incoming.begin()->first;
+        return std::unexpected(CookPlanError{CookPlanErrorCode::InvalidRuntimeData,
+                                             content / plan->reachable.at(id).location.source,
+                                             id,
+                                             {},
+                                             "Prefab",
+                                             "/PrefabInstance/Cycle",
+                                             {}});
     }
     // Resolve against original parents before type checking scene material slots.
     std::map<Guid, std::vector<std::byte>> flattened;

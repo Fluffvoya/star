@@ -112,11 +112,11 @@ Set-Content "$Output/start.cmd" -Encoding ascii -Value @(
 $root = (Resolve-Path $Output).Path
 $check = "$PWD/build/kit-check-$([guid]::NewGuid())"
 . "$root/environment.ps1"
-cmake "-Dtool=$root/bin/star.exe" "-Dwork=$check/native" -Dplatform=windows -Dsuffix=.dll `
-    -Dcompiler=cl.exe "-Dninja=$root/tools/ninja.exe" -P tests/native_project_cli.cmake
+cmake "-Dtool=$root/bin/star.exe" "-Dwork=$check/native" -Dplatform=windows "-Dsuffix=.dll" `
+    "-Dcompiler=cl.exe" "-Dninja=$root/tools/ninja.exe" -P tests/native_project_cli.cmake
 if ($LASTEXITCODE) { throw 'Native project creation, iteration or recovery failed with the installed SDK' }
 cmake -S "$root/game-module" -B "$check/module" -G Ninja -DCMAKE_BUILD_TYPE=Development `
-    "-DStarEngine_DIR=$root/sdk/lib/cmake/StarEngine" -DSTAR_MODULE_SUFFIX=.dll
+    "-DStarEngine_DIR=$root/sdk/lib/cmake/StarEngine" "-DSTAR_MODULE_SUFFIX=.dll"
 if ($LASTEXITCODE) { throw 'SDK configuration failed' }
 cmake --build "$check/module" --target fixture
 if ($LASTEXITCODE) { throw 'SDK module failed' }
@@ -130,6 +130,7 @@ if ($LASTEXITCODE) { throw 'Starter packaging failed' }
 Expand-Archive "$check/package/Starter.zip" "$check/unpacked"
 & "$check/unpacked/Starter/Starter.exe" --verify
 if ($LASTEXITCODE) { throw 'Starter verification failed' }
+& "$PSScriptRoot/verify_native_project.ps1" -Kit $root -Build "$check/shipping" -Work "$check/runner"
 [IO.Compression.ZipFile]::CreateFromDirectory($root, "$root.zip", 'Fastest', $true)
 $archive = [IO.Compression.ZipFile]::OpenRead("$root.zip")
 try {

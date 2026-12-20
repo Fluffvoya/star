@@ -120,6 +120,11 @@ if(DEFINED signing_thumbprint)
                             ${timestamp_args} "${executable}" COMMAND_ERROR_IS_FATAL ANY)
     execute_process(COMMAND "${signtool}" verify /pa "${executable}" COMMAND_ERROR_IS_FATAL ANY)
 endif()
+if(verify_game)
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env "LOCALAPPDATA=${staging}/test-user"
+        "${executable}" --verify WORKING_DIRECTORY "${layout}"
+        TIMEOUT 60 COMMAND_ERROR_IS_FATAL ANY)
+endif()
 include("${CMAKE_CURRENT_LIST_DIR}/dependencies/PackageManifest.cmake")
 starPackageManifest("${layout}" "${layout}")
 if(mingw_runtime)

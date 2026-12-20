@@ -17,6 +17,7 @@ struct ArchivedObject {
 };
 
 struct SceneArchiveAccess {
+    static serialization::ArchiveValue::Mapping *objectFields(Scene &scene, ObjectHandle handle);
     static bool isBusy(const Scene &scene) noexcept;
     static serialization::ArchiveValue::Mapping &sceneFields(Scene &scene) noexcept;
     static const serialization::ArchiveValue::Mapping &sceneFields(const Scene &scene) noexcept;

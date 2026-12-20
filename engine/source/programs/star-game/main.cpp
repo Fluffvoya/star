@@ -1,3 +1,4 @@
+#include "../module_schema.hpp"
 #include "asset/asset_manager.hpp"
 #include "asset/game_manifest.hpp"
 #include "core/config.hpp"
@@ -19,9 +20,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
-#if defined(STAR_GAME_CONSOLE)
 #include <iostream>
-#endif
 #include <stdexcept>
 #include <thread>
 
@@ -433,6 +432,29 @@ int runGame(bool verify, [[maybe_unused]] bool console, bool verify_render, bool
 } // namespace
 
 int main(int argc, char **argv) {
+    if (argc == 3 && std::string_view(argv[1]) == "--check-modules") {
+        try {
+            const std::string_view path(argv[2]);
+            std::ifstream input(
+                fs::path(std::u8string_view(reinterpret_cast<const char8_t *>(path.data()), path.size())),
+                std::ios::binary);
+            if (!input) {
+                return 1;
+            }
+            for (std::size_t i = 0; i < static_game_modules.size(); ++i) {
+                const auto *module = static_game_modules[i]();
+                const auto expected = tool::moduleSchema(module, static_game_revisions[i]);
+                std::string actual(expected.size(), 'X');
+                if (!input.read(actual.data(), static_cast<std::streamsize>(actual.size())) || actual != expected) {
+                    std::cerr << "Shipping module mismatch at " << module->name << '\n';
+                    return 1;
+                }
+            }
+            return input.peek() == std::char_traits<char>::eof() && !input.bad() ? 0 : 1;
+        } catch (...) {
+            return 1;
+        }
+    }
     bool verify = false;
     bool verify_render = false;
     bool console = false;

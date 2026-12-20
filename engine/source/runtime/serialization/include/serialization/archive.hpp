@@ -102,6 +102,9 @@ writeBinary(const ArchiveDocument &document);
 captureObject(const reflect::TypeInfo &type, const void *object, const ArchiveValue::Mapping &extensions = {},
               CapturePolicy policy = CapturePolicy::AllFields);
 
+[[nodiscard]] STAR_SERIALIZATION_API std::expected<ArchiveDocument, ArchiveError>
+captureDefaults(const reflect::TypeInfo &type);
+
 // Loads direct and nested properties into a copy, then commits via TypeOps::swap.
 [[nodiscard]] STAR_SERIALIZATION_API std::expected<LoadResult, ArchiveError>
 applyObject(const ArchiveDocument &document, const reflect::TypeInfo &type, void *object,

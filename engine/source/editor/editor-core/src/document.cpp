@@ -3,6 +3,9 @@
 #include "core/log.hpp"
 #include "editor/command.hpp"
 #include "editor/file_io.hpp"
+#if defined(STAR_WITH_PROJECT_COOK)
+#include "editor/prefab.hpp"
+#endif
 #include "scene/scene_archive.hpp"
 #include "scene/world.hpp"
 
@@ -86,9 +89,18 @@ std::string saveRecovery(const std::filesystem::path &directory, std::span<const
 struct EditorDocument::ModuleImage {
     std::filesystem::path path;
 
+#if defined(_WIN32)
+    std::filesystem::path symbols;
+#endif
+
     ~ModuleImage() {
         std::error_code error;
         std::filesystem::remove(path, error);
+#if defined(_WIN32)
+        if (!symbols.empty()) {
+            std::filesystem::remove(symbols, error);
+        }
+#endif
     }
 
     static std::vector<std::filesystem::path> paths(const std::vector<std::unique_ptr<ModuleImage>> &images) {
@@ -111,6 +123,16 @@ struct EditorDocument::ModuleImage {
             return std::unexpected(EditorError{EditorErrorCode::GameModuleFailed,
                                                "Cannot copy " + source.string() + ": " + error.message()});
         }
+#if defined(_WIN32)
+        // Keep the matching symbols with each shadow image when the next link replaces the original PDB.
+        auto symbols = source;
+        symbols.replace_extension(".pdb");
+        auto copy = destination;
+        copy.replace_extension(".pdb");
+        if (std::filesystem::copy_file(symbols, copy, error)) {
+            image->symbols = std::move(copy);
+        }
+#endif
         image->path = std::move(destination);
         return image;
     }
@@ -338,6 +360,9 @@ std::expected<void, EditorError> EditorDocument::save(const std::filesystem::pat
     if (isRecovering()) {
         return std::unexpected(EditorError{EditorErrorCode::RecoveryRequired, "Recover the scene before saving"});
     }
+#if defined(STAR_WITH_PROJECT_COOK)
+    syncPrefabOverrides(*m_scene, scene_path);
+#endif
     auto yaml = saveSceneYaml(*m_scene);
     if (!yaml) {
         return std::unexpected(EditorError{EditorErrorCode::SceneSaveFailed, "Scene serialization failed"});

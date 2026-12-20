@@ -1,6 +1,8 @@
 #include "native_project.hpp"
 
+#include "../module_schema.hpp"
 #include "editor/project.hpp"
+#include "platform/dynamic_library.hpp"
 
 #include <SDL3/SDL_filesystem.h>
 
@@ -209,6 +211,40 @@ void buildModule(const EditorProject &project, fs::path sdk) {
 }
 
 } // namespace
+
+void checkPackageModules(const fs::path &launcher, std::span<const fs::path> modules, bool native) {
+    std::string schema;
+    std::string names;
+    for (const auto &path : modules) {
+        auto library = DynamicLibrary::open(path);
+        if (!library) {
+            throw std::runtime_error("Cannot open " + utf8Path(path) + ": " + library.error().message);
+        }
+        const auto entry = library->findFunction(game_module_entry);
+        if (!entry) {
+            throw std::runtime_error("Missing descriptor in " + utf8Path(path));
+        }
+        std::string_view revision;
+        if (const auto symbol = library->findFunction("StarProjectRevision")) {
+            const auto *text = reinterpret_cast<const char *(*)() noexcept>(*symbol)();
+            if (!text || !*text) {
+                throw std::runtime_error("Invalid module revision in " + utf8Path(path));
+            }
+            revision = text;
+        } else if (native) {
+            throw std::runtime_error("Rebuild with the versioned template: " + utf8Path(path));
+        }
+        const auto *descriptor = reinterpret_cast<GetGameModuleDescriptor>(*entry)();
+        schema += moduleSchema(descriptor, revision);
+        names += " " + std::string(descriptor->name);
+    }
+    Staging temp(launcher.parent_path());
+    temp.write("modules.txt", schema);
+    if (!runProcess(
+            std::array<std::string, 3>{utf8Path(launcher), "--check-modules", utf8Path(temp.path / "modules.txt")})) {
+        throw std::runtime_error("Cook and Shipping module mismatch (revision, types or fields):" + names);
+    }
+}
 
 int nativeProject(std::string_view command, std::span<char *> args) try {
     const std::string_view flag = args.size() == 4 ? args[2] : "";

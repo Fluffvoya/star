@@ -27,6 +27,10 @@ pwsh -File tools/build_windows_engine.ps1 -CMakeRoot D:/tools/cmake -LlvmRoot D:
 编辑器和 SDK 使用 Development full（/O2 /Oi，保留动态模块）；游戏使用 Shipping game
 （/O2 /Oi /Ot、NDEBUG、/OPT:REF、/OPT:ICF）。不使用 Debug，也不把单体游戏当编辑器。
 流程包括依赖审计、两套 CTest、双示例 D3D11 验证、安装 SDK、从暂存包编译独立模块及构建和验证 Starter。
+原生项目验收还会修改 Runner，注入编译错误，核对旧 DLL 和条件编译造成的字段差异都能阻止打包，
+再验证 Prefab 保存重开、D3D11 编辑器和静态游戏的计步结果。在仓库根目录可单独运行
+`./tools/verify_native_project.ps1 -Kit D:/Star -Build D:/Star/shipping -Work D:/Checks/runner`。
+使用已配置的专用 Shipping 构建树和全新的工作目录。脚本会把该构建树切换到测试项目。
 成功后在 build 下生成带时间戳的目录、ZIP 和 SHA256。发布前另在干净主机解压，验证编辑器、各后端、
 回退和签名，并核对许可证及再分发权限。构建成功不等于图形验收成功。
 

@@ -364,9 +364,13 @@ int packageGame(std::span<char *> args) try {
     }
     const auto source = source_index + cache_source.size();
     const auto &settings = (*project)->getSettings();
-    if (!runProcess(std::array<std::string, 6>{"cmake", "-S",
-            configuration.substr(source, configuration.find('\n', source) - source), "-B", utf8Path(build),
-            "-DSTAR_GAME_VERSION=" + settings.game_version})) {
+    const bool native = settings.modules.size() == 1 &&
+                        settings.modules.front() == "Build/native/star-project-module" STAR_MODULE_SUFFIX;
+    const auto native_source = native ? utf8Path((*project)->resolve("source")) : std::string{};
+    if (!runProcess(std::array<std::string, 7>{"cmake", "-S",
+                                               configuration.substr(source, configuration.find('\n', source) - source),
+                                               "-B", utf8Path(build), "-DSTAR_GAME_VERSION=" + settings.game_version,
+                                               "-DSTAR_PACKAGE_NATIVE_SOURCE=" + native_source})) {
         throw std::runtime_error("Cannot configure the Shipping game version");
     }
     if (!runProcess(std::array<std::string, 7>{"cmake", "--build", utf8Path(build), "--config", "Shipping", "--target",
@@ -377,6 +381,11 @@ int packageGame(std::span<char *> args) try {
     if (!std::filesystem::exists(launcher)) {
         launcher = build / "bin" / launcher_name;
     }
+    std::vector<std::filesystem::path> modules;
+    for (const auto &path : settings.modules) {
+        modules.push_back((*project)->resolve(path));
+    }
+    checkPackageModules(launcher, modules, native);
     const auto target = std::ranges::find(platform_names, platform);
     const auto cooked = cookProjectAssets(**project, static_cast<CookPlatform>(target - platform_names.begin()));
     if (!cooked) {
@@ -416,6 +425,9 @@ int packageGame(std::span<char *> args) try {
                                      "-Dgame_name=" + game,
                                      "-Doutput_dir=" + std::string(options["output"]),
                                      "-Dgame_version=" + settings.game_version};
+    if (native) {
+        command.emplace_back("-Dverify_game=ON");
+    }
     const auto core = launcher.parent_path() / "D3D12" / "D3D12Core.dll";
     if (std::string_view(platform) == "windows" && std::filesystem::is_regular_file(core)) {
         command.push_back("-Dagility_core=" + utf8Path(core));

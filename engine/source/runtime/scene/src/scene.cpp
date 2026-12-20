@@ -1200,6 +1200,11 @@ std::expected<void, SceneError> Scene::visitComponents(std::span<const reflect::
     return {};
 }
 
+serialization::ArchiveValue::Mapping *SceneArchiveAccess::objectFields(Scene &scene, ObjectHandle handle) {
+    auto *entry = scene.m_impl->entry(handle);
+    return entry && entry->archive ? &entry->archive->fields : nullptr;
+}
+
 bool SceneArchiveAccess::isBusy(const Scene &scene) noexcept { return scene.isBusy(); }
 
 serialization::ArchiveValue::Mapping &SceneArchiveAccess::sceneFields(Scene &scene) noexcept {
