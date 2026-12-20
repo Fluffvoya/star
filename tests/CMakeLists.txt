@@ -144,6 +144,14 @@ if(TARGET StarTool)
         "-Dtool=$<TARGET_FILE:StarTool>" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/cook-cli"
         "-Dplatform=${star_cook_test_platform}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cook_project_cli.cmake")
+    if(NOT STAR_MONOLITHIC)
+        add_test(NAME native-project-cli COMMAND "${CMAKE_COMMAND}"
+            "-Dtool=$<TARGET_FILE:StarTool>" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/native-project"
+            "-Dplatform=${star_cook_test_platform}" "-Dsuffix=${CMAKE_SHARED_MODULE_SUFFIX}"
+            "-Dcompiler=${CMAKE_CXX_COMPILER}" "-Dninja=${star_test_ninja}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/native_project_cli.cmake")
+        set_tests_properties(native-project-cli PROPERTIES TIMEOUT 240)
+    endif()
     if(TARGET StarUI)
         add_test(NAME cook-input-ui COMMAND "${CMAKE_COMMAND}"
             "-Dtool=$<TARGET_FILE:StarTool>" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/cook-cli"

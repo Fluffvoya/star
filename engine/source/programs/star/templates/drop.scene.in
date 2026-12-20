@@ -1,0 +1,20 @@
+StarFile: Scene
+Version: 1
+Scene: {Name: Drop}
+GameObjects:
+  - Guid: "%FLOOR%"
+    Order: 0
+    Name: Floor
+    Components:
+      - {Type: "star::Transform", position: [0, -0.5, 0]}
+      - {Type: "star::RigidBody%DIM%", motion: Static}
+      - {Type: "star::BoxCollider%DIM%", half_extents: %EXTENTS%}
+  - Guid: "%BALL%"
+    Order: 1
+    Name: Ball
+    Type: "game::Runner"
+    Components:
+      - {Type: "star::Transform", position: [0, 3, 0]}
+      - {Type: "star::RigidBody%DIM%", motion: Dynamic}
+      - {Type: "star::%SHAPE%", radius: 0.5}
+      - {Type: "game::Steps", count: 5}
