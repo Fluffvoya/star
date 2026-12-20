@@ -179,6 +179,39 @@ if ($LASTEXITCODE) { throw 'Check the compiler output before opening the project
 删除该行，保存后再次构建。关闭项目后可从 **File → Open Project** 的最近列表重开，
 仅对可信项目允许运行原生模块。若只复制了源码和内容，先运行 `star build --project` 并传入项目文件路径。
 
+### 验证实例和发布包
+
+在编辑器里停止 Play，选中 Ball，选择 **Save as Prefab...**，输入 `Ball` 并保存。
+在 **Content** 双击两次新资产。选中第一个实例，在 `game::Steps` 中把 `count` 改成 10 并按 Enter。
+第二个实例仍为 5。在 **Field values** 点 **Revert** 回到 5，再改为 10，点 **Apply to Prefab**。
+没有局部修改的实例应同步到 10。最初创建资产的 Ball 仍为 5。保存场景，关闭重开，进入 Play 核对计步。
+
+使用本版模板和配套的完整开发包，在包根目录执行以下命令。首次执行会构建静态引擎。
+使用专门的 Shipping 构建目录，输出目录中不能已有同名 ZIP。
+
+```powershell
+. ./environment.ps1
+$ship = "$PWD/drop-shipping"
+./shipping.ps1 -Build $ship
+$licenses = (Get-ChildItem ./licenses/*.txt | ForEach-Object { "$($_.BaseName)=$($_.FullName)" }) -join ';'
+./bin/star.exe build --project $project
+if ($LASTEXITCODE) { throw 'Fix the module build before packaging.' }
+./bin/star.exe package --project $project --platform windows --config shipping `
+    --build-dir $ship --output "$PWD/drop-release" --license-files $licenses `
+    --vc-redist "$PWD/tools/vc_redist.x64.exe"
+if ($LASTEXITCODE) { throw 'Check the module revision and Cook diagnostics.' }
+Expand-Archive ./drop-release/Drop.zip ./drop-test
+./drop-test/Drop/Drop.exe --verify
+if ($LASTEXITCODE) { throw 'Startup verification failed.' }
+```
+
+也可以在 **Build and Package** 填写配置好的 Shipping 构建目录、输出位置和许可文件列表。
+打包会从模板项目的 source 目录静态链接模块，核对源文件摘要、对象名、组件和反射字段，再运行暂存游戏一帧。
+出现 module mismatch 时先执行 Build and Reload，确认两种配置注册了相同的类型和字段。
+旧模板没有源码摘要时，从同一开发包新建空项目，将其中的 CMakeLists.txt 和 module.cpp.in
+与旧项目 source 下的同名文件对照合并。保留原 game.hpp 中的模块身份和自定义构建逻辑。
+手工接入的模块仍需按[静态发布教程](#static)指定目标，未提供源码摘要时仅核对描述符。
+
 <a id="native"></a>
 
 ## 编程路线一　写一个会计步的对象
