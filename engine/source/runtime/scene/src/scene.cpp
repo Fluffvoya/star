@@ -606,6 +606,31 @@ const GameObject *Scene::findObject(ObjectHandle handle) const noexcept {
     return entry == nullptr ? nullptr : entry->object.get();
 }
 
+GameObject *Scene::findObjectByName(std::string_view name) noexcept {
+    return const_cast<GameObject *>(std::as_const(*this).findObjectByName(name));
+}
+
+const GameObject *Scene::findObjectByName(std::string_view name) const noexcept {
+    const auto &objects = m_impl->objects;
+    const GameObject *match = nullptr;
+    for (std::size_t index = 0; index < objects.getSize(); ++index) {
+        const auto *object = objects.get(objects.getHandleAt(index))->object.get();
+        if (object->getName() == name) {
+            if (match) {
+                return nullptr;
+            }
+            match = object;
+        }
+    }
+    return match;
+}
+
+std::vector<ObjectHandle> Scene::findObjectsByName(std::string_view name) const {
+    auto matches = getObjects();
+    std::erase_if(matches, [&](ObjectHandle handle) { return findObject(handle)->getName() != name; });
+    return matches;
+}
+
 GameObject *Scene::findObject(const Guid &guid) noexcept {
     return const_cast<GameObject *>(std::as_const(*this).findObject(guid));
 }
