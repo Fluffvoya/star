@@ -57,6 +57,26 @@ STAR_TEST(documentCreatesObjectsWithUndoAndRedo) {
     STAR_CHECK(document->getScene().getObjectCount() == 1);
 }
 
+STAR_TEST(editorReservesNamesAcrossCreationRenameAndDuplication) {
+    using namespace star::editor;
+    auto document = EditorDocument::createEmpty("Names").value();
+    auto &scene = document->getScene();
+    document->execute(std::make_unique<CreateObjectCommand>("Object"));
+    document->execute(std::make_unique<CreateObjectCommand>("Object"));
+    const auto second = document->findSelected()->getGuid();
+    STAR_CHECK(scene.findObjectByName("Object (1)") == document->findSelected());
+    document->execute(std::make_unique<InsertSubtreeCommand>(second));
+    const auto copy = document->findSelected()->getGuid();
+    STAR_CHECK(scene.findObjectByName("Object (2)") == document->findSelected());
+    document->execute(std::make_unique<RenameObjectCommand>(copy, "Object"));
+    STAR_CHECK(scene.findObjectByName("Object (2)") == scene.findObject(copy));
+    document->execute(std::make_unique<RenameObjectCommand>(second, "Other"));
+    document->execute(std::make_unique<RenameObjectCommand>(copy, "Other"));
+    STAR_CHECK(scene.findObjectByName("Other (1)") == scene.findObject(copy));
+    STAR_CHECK(document->undo() && scene.findObjectByName("Object (2)") == scene.findObject(copy));
+    STAR_CHECK(document->redo() && scene.findObjectByName("Other (1)") == scene.findObject(copy));
+}
+
 STAR_TEST(documentEditsTransformPropertiesThroughCommands) {
     auto created = star::editor::EditorDocument::createEmpty("Test");
     STAR_CHECK(created);
@@ -115,6 +135,8 @@ STAR_TEST(batchFieldsAndHierarchyRoundTripAsSingleEdits) {
     document->execute(std::make_unique<InsertSubtreeCommand>(first));
     const auto copy = document->findSelected()->getGuid();
     STAR_CHECK(copy != first && scene.getObjectCount() == 4);
+    STAR_CHECK(scene.findObjectByName("Parent (1)") == scene.findObject(copy));
+    STAR_CHECK(scene.findObjectByName("Child (1)") != nullptr);
     STAR_CHECK(document->undo() && scene.getObjectCount() == 2);
     STAR_CHECK(document->redo() && scene.findObject(copy) && scene.getObjectCount() == 4);
     STAR_CHECK(document->undo() && document->undo() && !scene.findObject(b)->getParent());
@@ -401,6 +423,8 @@ STAR_TEST(prefabOverridesApplyRevertAndSurviveAssetMoves) {
     const auto a = insert();
     const auto b = insert();
     const auto c = insert();
+    STAR_CHECK(scene.findObjectByName("Root (1)") == scene.findObject(a));
+    STAR_CHECK(scene.findObjectByName("Root (3)") == scene.findObject(c));
     const auto transform = componentTypeId<Transform>();
     const auto change = [&](Guid object, const char *value) {
         document->execute(

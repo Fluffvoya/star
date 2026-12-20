@@ -967,18 +967,6 @@ struct EditorShell::Impl {
         if (auto *active = activeDocument()) {
             ImGui::BeginDisabled(active->isRecovering());
             drawCreateObject(*active, "Create Object");
-            ImGui::SameLine();
-            const bool has_selection = active->findSelected() != nullptr;
-            ImGui::BeginDisabled(!has_selection);
-            if (ImGui::Button("Duplicate") && has_selection) {
-                active->execute(std::make_unique<InsertSubtreeCommand>(active->getSelection().front()));
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Delete") && has_selection) {
-                const Guid target = active->getSelection().front();
-                active->execute(std::make_unique<DeleteObjectCommand>(target));
-                rename_target = {};
-            }
 #if defined(STAR_WITH_PROJECT_COOK)
             if (project && !play_document && active->findSelected()) {
                 if (ImGui::Button("Save as Prefab...")) {
@@ -1007,7 +995,6 @@ struct EditorShell::Impl {
             }
 #endif
             ImGui::EndDisabled();
-            ImGui::EndDisabled();
             ImGui::Separator();
             ImGui::SetNextItemWidth(-1);
             ImGui::InputTextWithHint("##hierarchy-search", "Find object...", &hierarchy_search);
@@ -1024,7 +1011,12 @@ struct EditorShell::Impl {
             if (children.empty()) {
                 ImGui::TextDisabled("No matching objects");
             } else {
-                drawHierarchyChildren(*active, children, {});
+                std::unique_ptr<EditorCommand> action;
+                drawHierarchyChildren(*active, children, {}, action);
+                if (action) {
+                    active->execute(std::move(action));
+                    rename_target = {};
+                }
             }
         } else {
             ImGui::TextDisabled("No scene open");
@@ -1033,7 +1025,7 @@ struct EditorShell::Impl {
     }
 
     void drawHierarchyChildren(EditorDocument &active, const std::map<Guid, std::vector<const GameObject *>> &children,
-                               const Guid &parent) {
+                               const Guid &parent, std::unique_ptr<EditorCommand> &action) {
         const auto siblings = children.find(parent);
         if (siblings == children.end()) {
             return;
@@ -1056,8 +1048,17 @@ struct EditorShell::Impl {
                 active.select(guid, ImGui::GetIO().KeyCtrl);
                 rename_target = {};
             }
+            if (ImGui::BeginPopupContextItem("Object Actions")) {
+                if (ImGui::MenuItem("Duplicate", nullptr, false, !active.isRecovering())) {
+                    action = std::make_unique<InsertSubtreeCommand>(guid);
+                }
+                if (ImGui::MenuItem("Delete Object", nullptr, false, !active.isRecovering())) {
+                    action = std::make_unique<DeleteObjectCommand>(guid);
+                }
+                ImGui::EndPopup();
+            }
             if (expanded) {
-                drawHierarchyChildren(active, children, guid);
+                drawHierarchyChildren(active, children, guid, action);
                 ImGui::TreePop();
             }
             ImGui::PopID();
@@ -1248,6 +1249,7 @@ struct EditorShell::Impl {
         ImGui::SetNextItemWidth(-1.0F);
         if (ImGui::InputText("##name", rename_buffer, sizeof(rename_buffer), ImGuiInputTextFlags_EnterReturnsTrue)) {
             active->execute(std::make_unique<RenameObjectCommand>(selected->getGuid(), rename_buffer));
+            rename_target = {};
         }
         ImGui::EndDisabled();
         ImGui::TextDisabled("Object ID %.8s", selection_id.c_str());
@@ -1312,13 +1314,16 @@ struct EditorShell::Impl {
                     continue;
                 }
                 ImGui::PushID(std::string(type->name).c_str());
-                bool visible = true;
                 const bool removable = !active->isRecovering() && component != componentTypeId<Transform>();
-                const bool expanded = ImGui::CollapsingHeader(
-                    componentLabel(*type).c_str(), removable ? &visible : nullptr, ImGuiTreeNodeFlags_DefaultOpen);
-                if (!visible) {
-                    removal = component;
-                } else if (expanded) {
+                const bool expanded =
+                    ImGui::CollapsingHeader(componentLabel(*type).c_str(), ImGuiTreeNodeFlags_DefaultOpen);
+                if (ImGui::BeginPopupContextItem("Component Actions")) {
+                    if (ImGui::MenuItem("Remove Component", nullptr, false, removable)) {
+                        removal = component;
+                    }
+                    ImGui::EndPopup();
+                }
+                if (expanded && !removal) {
                     std::vector<std::string> path;
                     drawProperties(*active, component, *type, value, path);
                     if (ImGui::TreeNode("Field values")) {

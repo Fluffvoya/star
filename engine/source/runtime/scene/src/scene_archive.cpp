@@ -462,7 +462,6 @@ std::expected<std::string, ArchiveError> snapshotSubtree(const Scene &scene, Obj
     }
     if (duplicate) {
         remapSubtree(*objects, scene.findObject(root)->getGuid());
-        objects->front().name += " Copy";
     }
     return writeDocument({{}, std::move(*objects)}, "Subtree");
 } catch (...) {

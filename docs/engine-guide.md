@@ -30,7 +30,7 @@
 - **只有源码**时，先按[完整构建指南](build.md)准备 MSVC 19.40+、LLVM 18+、Git、独立 CMake 3.28+、
   Ninja、许可文件和 VC 运行库安装包。在仓库根用 PowerShell 7 执行下面的命令。首次构建需要联网。
   脚本会构建 Development full 和 Shipping game、运行验证并生成开发包。使用新输出目录。
-  macOS arm64 尚待实机验证，Linux 尽力支持，平台命令见构建指南。
+  macOS arm64 尚待实机验证，后续版本取消 Linux 支持，暂缓 Vulkan，平台命令见构建指南。
 
 ```powershell
 git submodule update --init --recursive
@@ -224,7 +224,10 @@ StartupScene: Content/start.scene
 悬停确认完整类型名。列表排除已有组件。Ctrl+S 后重开验证。
 
 1.1 开发版可按住 Ctrl 多选。Inspector 显示首个对象的值，修改共享字段后可一次撤销。
-**Duplicate** 复制首个对象及其子树，**Parent** 保持世界变换并调整父节点，视口 **Snap** 打开变换吸附。
+在 Hierarchy 右键点击目标行，用 **Duplicate** 复制该对象及其子树，或用 **Delete Object** 删除它。
+在 Inspector 右键点击组件标题，用 **Remove Component** 移除组件。Transform 不可移除。
+创建、复制、放置模型、实例化预制体和改名时，编辑器在整个场景内区分大小写检查名称。遇到重名时使用第一个空闲编号，例如 `Box`、`Box (1)`、`Box (2)`。旧场景加载时保留原名。
+**Parent** 保持世界变换并调整父节点，视口 **Snap** 打开变换吸附。
 在 **Field values** 中用 **Reset** 恢复构造默认值。数组按 YAML 输入，GUID 引用用带引号的
 32 位十六进制字符串。按 Enter 提交，Ctrl+Enter 换行。对象和资产引用要分别使用目标对象或元数据中的 GUID。
 成为 Prefab 实例的根对象可逐字段还原或应用到源文件。应用时当前场景中仍使用原值的实例会一起更新。
@@ -291,6 +294,7 @@ bool makeLamp(star::Scene &scene) {
 | 建立世界 | 创建 `star::World world`，检查 `world.createScene()` 的结果，成功后解引用得到 `Scene *`。由 World 释放场景。 |
 | 立即创建 | 空闲阶段用 `scene.createObject("Name")`，需要恢复身份时可传 Guid。重复或无效 GUID 会失败。 |
 | 延迟创建 | 在遍历中调用 `queueSpawn("Name")`，或用 `queueSpawn<T>("Name")` 创建可默认构造的派生类。模块类型用 `queueSpawn("Name", reflect::makeTypeId("demo::Runner"))`。保留返回的 SpawnToken，提交后 `resolve(token)` 再 `findObject`。 |
+| 按名称查找（开发版） | `scene.findObjectByName("Box")` 区分大小写并精确匹配，仅有一个匹配时返回对象指针，未找到或重名时返回 `nullptr`。`scene.findObjectsByName("Box")` 返回全部匹配句柄。两者均线性扫描场景，频繁访问请保存句柄。 |
 | 查找和枚举 | `getObjects()` 取句柄，`findObject(handle)` 或 `findObject(guid)` 查对象，检查空指针。`getHandle()` 适合同一场景内跨帧，`getGuid()` 适合保存与重载。`getName()/setName()` 只读写显示名。 |
 | 获取环境 | 对象附着后用 `getScene()`、`getWorld()`。构造函数中先设 Tick 选项，访问场景放到生命周期回调。 |
 | 改位姿 | 复制 `getTransform()` 的局部值，修改后 `setTransform`。`getWorldTransform().matrix` 读取合成矩阵。要从世界矩阵反推局部值，用 `localTransformForWorld`，检查奇异矩阵或剪切导致的失败。 |
@@ -511,7 +515,7 @@ Get-ChildItem ./my-game/Build/windows/Cooked
 ./bin/star-editor.exe --project=./starter/starter.starproject --d3d11 --frames=60 --screenshot=check.ppm
 ```
 
-- Windows 默认按 D3D12、Vulkan、D3D11 尝试。显式参数只尝试指定后端。
+- 1.0 旧版 Windows 默认按 D3D12、Vulkan、D3D11 尝试。显式参数只尝试指定后端。
   从日志中的 `RHI=d3d12 tier=Modern`、`RHI=vulkan tier=Modern` 或 `RHI=d3d11 tier=Basic` 确认实际后端。
   早期 1.0 包若提示 `sampled render targets unavailable`，可显式使用 `--vulkan` 或 `--d3d11`。
   源码版的编辑器和两个原生示例已支持 D3D12 可采样渲染目标。Basic 不提供通用计算着色器。
