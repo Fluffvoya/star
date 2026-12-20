@@ -76,54 +76,7 @@ cmake --build $ship --target StarGame
 ## 5. 源码开发与其他平台
 
 Windows 增量验证使用 `$dev = 'build/win-dev-x64-windows-full'`、`$ship = 'build/win-shipping-x64-windows-game'`。
-macOS arm64 为完整支持目标，暂无实机，仅做代码适配。Linux 不保证构建。以下为源码仓库命令。
-
-### Linux x64
-
-从仓库根目录运行。准备 Git、CMake、Ninja 和 C++23 工具链，另需 binutils 的 readelf。
-准备 Autoconf、Automake、Libtool、Perl、pkg-config 和支持 venv 的 Python 3。
-libsystemd 端口会在虚拟环境安装 Jinja2。Development full 使用动态模块。
-bootstrap 完成后，在同一构建树开启 Vulkan 专项。下列命令假设两个显示服务均可用，
-也可在各自会话分别执行。记录 X11 是否经 XWayland 接入。
-
-```sh
-set -e
-dev=build/linux-dev-x64-linux-full
-cmake -DSTAR_PRESET=linux-dev -DSTAR_SET=full -P tools/bootstrap.cmake
-cmake -S . -B "$dev" -DSTAR_TEST_VULKAN=ON
-cmake --build "$dev"
-(
-    unset SDL_VIDEO_DRIVER
-    export VK_LAYER_VALIDATE_SYNC=1 STAR_TEST_REQUIRE_VULKAN=1 STAR_TEST_VULKAN_VALIDATION=1
-    SDL_VIDEODRIVER=wayland ctest --test-dir "$dev" --no-tests=error -V
-    SDL_VIDEODRIVER=x11 ctest --test-dir "$dev" --no-tests=error -V -R '^(sprite-vulkan|vulkan-.*|rhi-tests)$'
-    for driver in wayland x11; do
-        SDL_VIDEO_DRIVER="$driver" "$dev/bin/star-editor" --vulkan --validation --frames=30
-    done
-)
-```
-
-CTest 使用 SDL_VIDEODRIVER，让无窗口测试能覆盖为 dummy。仅筛选 vulkan 标签会漏掉
-rhi-tests 和 sprite-vulkan。检查两个显示路径均运行精灵、场景、Cook 后场景和两组三角形，
-编辑器输出 RHI=vulkan 并完成 30 帧。核对 GPU 和验证层日志，跳过、缺项或验证错误均需单列。
-
-Shipping game 使用单体运行时。本机包可能需要高于 glibc 2.35 的符号版本。
-正式候选包需在固定容器内重新构建，并在最低环境验证。每次选择新目录。验收脚本使用 Python 3.12+ 标准库，
-会执行包内程序，仅对可信构建产物运行。
-
-```sh
-set -e
-kit=$(mktemp -d "$PWD/build/linux-samples-XXXXXX")
-cmake -DSTAR_PRESET=linux-shipping -DSTAR_SET=game -DSTAR_PACKAGE=ON \
-    -DSTAR_SAMPLE_PACKAGE_DIR="$kit" -P tools/bootstrap.cmake
-python3 tests/verify_linux_samples.py "$kit" wayland
-python3 tests/verify_linux_samples.py "$kit" x11
-```
-
-`tests/verify_linux_samples.py`输出两个 tar.gz 的 SHA256，在临时目录逐文件核对
-Content/runtime-files.json，检查许可与依赖清单，清除子进程的 LD_LIBRARY_PATH 和 LD_PRELOAD。
-每款游戏须通过玩法自检和 Vulkan 12 帧呈现。删除临时副本中的 Game.pak 后须以状态码 1
-报告缺包。归档哈希用于比对同一批产物，交付前另行验证最低环境。
+macOS arm64 为完整支持目标，暂无实机，仅做代码适配。后续版本取消 Linux 支持，暂缓 Vulkan。以下为源码仓库命令。
 
 ### macOS arm64
 
@@ -150,9 +103,6 @@ cmake -DSTAR_CHECK_ONLY=ON -P tools/verify_dependency_matrix.cmake
 - `STAR_CHECK_ONLY` 仅检查 12 组预设映射。使用 `ctest --test-dir $dev -N` 查看实际注册项。
   确认反射生成、编辑器、Cook、模块和 D3D11 测试在列。Windows 双示例还需运行第 2 节验收脚本，
   核对显式 Basic、自动回退、默认呈现、玩法和缺 Pak。记录真实后端及驱动。
-- 需要 Vulkan 专项时，将验证层清单目录加入 VK_LAYER_PATH，配置
-  `cmake -S . -B $dev -DSTAR_TEST_WINDOWS_VULKAN=ON "-DSTAR_SPIRV_VAL=验证器绝对路径"`，
-  重新构建并执行 `ctest --test-dir $dev -L windows-vulkan --output-on-failure`。
 - 内存不足时降低并行度。DLL 加载失败先查 bin、匹配的 MSVC 和 LLVM 路径。
   找不到配置时检查是否混用预设默认目录与 bootstrap 目录。
   `-DSTAR_PREPARE_ONLY=ON` 只准备工具，`-DSTAR_CONFIGURE_ONLY=ON` 配置并审计后停止。

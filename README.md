@@ -9,7 +9,8 @@ The Windows x64 development kit includes a starter project, the SDK, and two pla
 - For source builds, use Development `full` for the editor and Shipping `game` for standalone games.
   See the [dependency bootstrap guide](docs/architecture/dependency-bootstrap.md) for locked tools and presets.
 - Release on Windows x64 with MSVC: `pwsh -File tools/build_windows_engine.ps1`.
-  macOS arm64 is a full target pending hardware validation. Linux builds are not guaranteed.
+  macOS arm64 is a full target pending hardware validation. Future versions drop Linux support
+  and defer Vulkan. The graphics targets are D3D12 and D3D11 on Windows and Metal on macOS.
 - Follow the [C++ engine and game development roadmap](docs/architecture/design-reference.md#roadmap)
   for proposed milestones after 1.0. See the [implementation plan](docs/architecture/implementation-plan.md) and
   [architecture decisions](docs/adr/README.md) for the design baseline.
@@ -38,32 +39,13 @@ Initialize the pinned EnTT 3.14.0 (MIT) and rapidyaml dependencies after cloning
 git submodule update --init --recursive
 ```
 
-Linux Debug and Development presets discover installed CMake packages, including packages installed
-through pacman. If fastgltf or VulkanMemoryAllocator is installed under a separate prefix,
-pass it explicitly, for example
-`cmake --preset linux-dev -DCMAKE_PREFIX_PATH="$VCPKG_ROOT/installed/x64-linux"`.
-See the [Linux validation guide](docs/build.md#linux-x64) for Vulkan tests and Shipping packages.
-To install dependencies from the project manifest, set
-`VCPKG_ROOT` and configure a separate build
-with `cmake --preset linux-dev -B build/linux-dev-vcpkg -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"`.
-
 Configure Shipping and Profile builds with the vcpkg toolchain on the target host.
 Windows presets select that toolchain from `VCPKG_ROOT`.
-
-On Linux, configure and build with the Development preset:
-
-```sh
-cmake --preset linux-dev
-cmake --build --preset linux-dev
-ctest --preset linux-dev --output-on-failure
-```
 
 Set `-DSTAR_BUILD_ASSET_PIPELINE=OFF` to configure a build without the source asset
 importers or the forward rendering import sample. The Renderer module consumes derived model and
 texture assets. With the vcpkg toolchain, CMake selects the `asset-pipeline` manifest feature when
 the source asset tools are enabled.
-
-The preset uses `build/linux-dev/`. For a custom build, pass the same directory to configure and build.
 
 Runtime modules keep public headers under `include/<module>/` and implementation files under `src/`.
 

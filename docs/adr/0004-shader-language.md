@@ -1,5 +1,7 @@
 # ADR-0004：着色器语言
 
+> 后续版本的平台和图形后端范围以 [ADR-0022](0022-platform-and-graphics-scope.md) 为准。
+
 - 状态：已确认
 - 日期：2026-11-20
 - 关联：[Star Engine 实现方案](../architecture/implementation-plan.md) §2.1、§11.6、§12.6

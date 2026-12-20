@@ -1,5 +1,7 @@
 # ADR-0019：M4 阶段渲染器直接使用 Vulkan
 
+> 此提议不再推进。后续版本的平台和图形后端范围以 [ADR-0022](0022-platform-and-graphics-scope.md) 为准。
+
 - 状态：提议
 - 日期：2026-11-28
 - 关联：[Star Engine 实现方案](../architecture/implementation-plan.md) §3.1、§11、§12；补充 ADR-0003、ADR-0018

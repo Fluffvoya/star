@@ -1,5 +1,7 @@
 # ADR-0006：构建与依赖
 
+> 后续版本的平台和图形后端范围以 [ADR-0022](0022-platform-and-graphics-scope.md) 为准。
+
 - 状态：已确认
 - 日期：2026-11-20
 - 关联：[Star Engine 实现方案](../architecture/implementation-plan.md) §2.1、§4.2、§4.3；[ADR-0017](0017-build-artifacts.md)、[ADR-0018](0018-implementation-baseline.md)

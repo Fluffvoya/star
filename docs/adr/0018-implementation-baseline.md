@@ -1,5 +1,7 @@
 # ADR-0018：实施基线补充
 
+> 后续版本的平台和图形后端范围以 [ADR-0022](0022-platform-and-graphics-scope.md) 为准。
+
 - 状态：已确认，平台验收部分由 [ADR-0021](0021-platform-support.md) 替代
 - 日期：2026-11-19
 - 关联：[Star Engine 实现方案](../architecture/implementation-plan.md)；补充 ADR-0001、0003、0006、0009、0017。
