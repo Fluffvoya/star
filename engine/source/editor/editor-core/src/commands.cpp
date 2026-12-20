@@ -4,12 +4,46 @@
 #include "scene/scene_archive.hpp"
 
 #include <string>
+#include <unordered_set>
 #include <utility>
 
 namespace star::editor {
 namespace {
 
 const LogCategory k_log_category("EditorCommands", LogLevel::Info);
+
+class SceneNames {
+  public:
+    explicit SceneNames(const Scene &scene, const GameObject *exclude = nullptr) {
+        for (auto handle : scene.getObjects()) {
+            const auto *object = scene.findObject(handle);
+            if (object && object != exclude) {
+                m_used.insert(object->getName());
+            }
+        }
+    }
+
+    std::string reserve(const std::string &name) {
+        if (m_used.insert(name).second) {
+            return name;
+        }
+        auto base = name;
+        const auto suffix = base.rfind(" (");
+        if (suffix != std::string::npos && suffix + 3 < base.size() && base.ends_with(')') &&
+            base.find_first_not_of("0123456789", suffix + 2) == base.size() - 1) {
+            base.resize(suffix);
+        }
+        for (std::size_t index = 1;; ++index) {
+            auto candidate = base + " (" + std::to_string(index) + ")";
+            if (m_used.insert(candidate).second) {
+                return candidate;
+            }
+        }
+    }
+
+  private:
+    std::unordered_set<std::string> m_used;
+};
 
 [[nodiscard]] const reflect::PropertyInfo *findProperty(const reflect::TypeInfo &type, std::string_view name) {
     for (const reflect::PropertyInfo &property : type.properties) {
@@ -198,7 +232,7 @@ std::string_view CreateObjectCommand::getName() const noexcept { return m_mesh ?
 
 bool CreateObjectCommand::execute(EditorDocument &document) {
     Scene &scene = document.getScene();
-    auto created = scene.createObject(m_name, m_guid, m_type_name);
+    auto created = scene.createObject(SceneNames(scene).reserve(m_name), m_guid, m_type_name);
     if (!created) {
         return false;
     }
@@ -257,6 +291,7 @@ bool InsertSubtreeCommand::execute(EditorDocument &document) {
     if (m_parent.isValid() && !parent) {
         return false;
     }
+    SceneNames names(scene);
     auto inserted = m_snapshot.empty() ? instantiatePrefabYaml(scene, m_prefab, m_asset)
                                        : instantiatePrefabYaml(scene, m_snapshot, m_asset, {},
                                                                serialization::LoadPolicy::Preserve, true);
@@ -268,6 +303,17 @@ bool InsertSubtreeCommand::execute(EditorDocument &document) {
         static_cast<void>(scene.queueDestroy(root));
         static_cast<void>(scene.commitCommands());
         return false;
+    }
+    std::vector<ObjectHandle> pending{root};
+    while (!pending.empty()) {
+        const auto handle = pending.back();
+        pending.pop_back();
+        auto *object = scene.findObject(handle);
+        object->setName(names.reserve(object->getName()));
+        for (auto child = scene.findHierarchy(handle)->first_child; scene.findObject(child);
+             child = scene.findHierarchy(child)->next_sibling) {
+            pending.push_back(child);
+        }
     }
     m_root = scene.findObject(root)->getGuid();
     document.select(m_root, false);
@@ -356,7 +402,7 @@ bool RenameObjectCommand::execute(EditorDocument &document) {
         m_before = object->getName();
         m_has_before = true;
     }
-    object->setName(m_name);
+    object->setName(SceneNames(document.getScene(), object).reserve(m_name));
     document.markDirty();
     return true;
 }

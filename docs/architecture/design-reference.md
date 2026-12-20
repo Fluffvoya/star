@@ -51,16 +51,15 @@ Star Engine 是一个用 C++23 编写的通用游戏引擎，3D 和 2D 游戏都
 
 | 平台 | 编辑器 | 发布游戏 | 图形后端 |
 |---|---|---|---|
-| Windows 10 1909+ / 11（x64） | 支持 | 支持 | D3D12（默认）、Vulkan、D3D11 |
-| Linux x64 | 不保证构建 | 不保证构建 | Vulkan |
+| Windows 10 1909+ / 11（x64） | 支持 | 支持 | D3D12（默认）、D3D11 |
 | macOS 13+（Apple Silicon / arm64） | 代码兼容，未实测 | 代码兼容，未实测 | Metal |
 | macOS 13+（Intel / x86_64） | 尽力支持 | 尽力支持 | Metal |
 
-**[决定]** Windows x64 与 macOS arm64 是编辑器和发布游戏的完整支持目标。Windows 仅保证 MSVC（19.40+），Clang/clang-cl、GCC/MinGW 不保证构建；反射仍要求 libclang 18+ 和匹配的 Clang 驱动。macOS 暂仅维护代码兼容性，无实机验收；Intel Mac 尽力支持。Linux 不保证构建，不阻塞发布。 Windows D3D11 必验显式选择和回退。
+**[决定]** Windows x64 与 macOS arm64 是编辑器和发布游戏的完整支持目标。Windows 仅保证 MSVC（19.40+），Clang/clang-cl、GCC/MinGW 不保证构建；反射仍要求 libclang 18+ 和匹配的 Clang 驱动。macOS 暂仅维护代码兼容性，无实机验收；Intel Mac 尽力支持。后续版本不支持 Linux，暂缓 Vulkan。Windows D3D11 必验显式选择和回退。
 
 后端选择规则：
 
-- Windows 显式指定 `--d3d12`、`--vulkan` 或 `--d3d11` 时只尝试指定后端。未指定时按 D3D12 → Vulkan → D3D11 尝试。日志报告失败原因和最终启用的后端。后端验收必须检查实际启用的后端，不能把回退误判为成功。现有限制见[启动诊断](../engine-guide.md#diagnosis)。
+- Windows 显式指定 `--d3d12` 或 `--d3d11` 时只尝试指定后端。未指定时按 D3D12 → D3D11 尝试。日志报告失败原因和最终启用的后端。后端验收必须检查实际启用的后端，不能把回退误判为成功。现有限制见[启动诊断](../engine-guide.md#diagnosis)。
 - 另有 `Null` 后端，用于服务器模式和本地无 GPU 测试；不能代替正式图形后端验收。
 
 ### 1.3 明确不做的内容（第一版）
@@ -91,16 +90,16 @@ Star Engine 是一个用 C++23 编写的通用游戏引擎，3D 和 2D 游戏都
 | Gameplay 模型 | GameObject（可继承、可写逻辑）+ ECS 组件 | [决定] |
 | ECS 库 | EnTT，仅供 Scene 私有实现使用；游戏 SDK 不出现 EnTT | [决定] |
 | 场景存储 | 每个场景内 GameObject 平级存储；父子关系用组件表达 | [决定] |
-| 图形 API | Vulkan、D3D12、D3D11、原生 Metal | [决定] |
-| RHI 基线 | 按 D3D12/Vulkan/Metal 的显式模型设计，D3D11 作为降级后端 | [决定] |
-| 着色器 | Slang，一份源码编译到 SPIR-V / DXIL / DXBC / MSL | [决定] |
+| 图形 API | D3D12、D3D11、原生 Metal | [决定] |
+| RHI 基线 | 按 D3D12/Metal 的显式模型设计，D3D11 作为降级后端 | [决定] |
+| 着色器 | Slang，一份源码编译到 DXIL / DXBC / MSL | [决定] |
 | 语言标准 | 引擎与游戏代码均为 C++23 | [决定] |
 | C++ Modules | 第一版使用头文件 + PCH，代码组织保留迁移到 Modules 的路径 | [决定] |
 | 反射 | 基于 libclang 的代码生成器（StarHeaderTool），预留迁移到 C++26 静态反射的路径 | [决定] |
 | 构建系统 | 引擎、工具与游戏统一使用 CMake + Ninja；开发与发布分目录配置 | [决定] |
 | 工程规范 | LLVM 格式基线，缩进与 Tab 宽度均为 4，代码注释使用英文 | [决定] |
 | 质量验证 | 单人开发，允许大量使用 AI 辅助；当前以本地构建和测试为准，不搭建 CI | [决定] |
-| 依赖管理 | Linux/macOS 优先系统包管理器，缺失的包用 vcpkg；Windows 全部用 vcpkg | [决定]，见 2.2.6 的补充 |
+| 依赖管理 | macOS 优先系统包管理器，缺失的包用 vcpkg；Windows 全部用 vcpkg | [决定]，见 2.2.6 的补充 |
 | 编辑器 UI | Dear ImGui（docking 分支） | [决定] |
 | 游戏 UI | 自研 retained-mode UI | [决定] |
 | 游戏代码迭代 | 游戏模块编译为动态库，编辑器内热重载；失败恢复旧模块和未保存编辑状态 | [决定] |
@@ -132,28 +131,27 @@ Star Engine 是一个用 C++23 编写的通用游戏引擎，3D 和 2D 游戏都
 5. **Tick 必须可选**。几万个 GameObject 每帧都调用虚函数 `Tick` 会成为瓶颈。GameObject 默认不 Tick，需要的子类显式开启。
 6. **父子关系建议用组件实现，不建议写在 GameObject 逻辑里**。原因是世界变换的传播需要按层级顺序批量计算，由系统处理比由每个对象自行处理快得多，也能避免更新顺序问题。方案见 9.6 节。
 
-#### 2.2.2 Vulkan + D3D12 + D3D11 + Metal 四个后端
+#### 2.2.2 D3D12 + D3D11 + Metal 三个后端
 
-四个后端的维护成本很高。建议：
+三个后端的维护成本很高。建议：
 
-1. **实现顺序**：Vulkan → D3D12 → Metal → D3D11。Vulkan 先做是因为它能同时在 Windows 和 Linux 上验证，调试工具（RenderDoc、验证层）最完善。
+1. **后端范围**：Windows 使用 D3D12 和 D3D11，macOS 使用原生 Metal。后续开发和验收遵循 [ADR-0022](../adr/0022-platform-and-graphics-scope.md)。
 2. **D3D11 为必交付的兼容后端**。保留 Basic 层级和独立验收，实现在 M10 完成；不要求与 Modern 的功能逐项相同。
 3. **不要让最低端后端限制架构**。RHI 接口按显式 API 设计，D3D11 后端负责模拟（忽略屏障、用槽位绑定模拟描述符集）。bindless、光追、mesh shader 是可选能力，渲染器通过能力查询走不同路径。
 
 #### 2.2.3 C++23
 
 - Windows MSVC 19.40+；macOS AppleClang 16+。
-- 不同标准库对 C++23 库特性的支持进度不一致，第 5.3 节给出允许使用和禁止使用的特性清单，以三个正式支持平台的本地构建和测试结果为准。
+- 不同标准库对 C++23 库特性的支持进度不一致，第 5.3 节给出允许使用和禁止使用的特性清单，以两个目标平台的本地构建和测试结果为准。
 - 游戏代码也要求 C++23，项目模板的 CMake 配置会强制 `CXX_STANDARD 23`。
 
 #### 2.2.4 编辑器
 
-编辑器是独立可执行文件，链接全部引擎模块的动态库版本，加载游戏模块动态库。编辑器 UI 用 Dear ImGui，ImGui 的绘制通过引擎自己的 RHI 完成（不使用 ImGui 官方的各 API 后端），这样四个图形后端上的编辑器表现一致。
+编辑器是独立可执行文件，链接全部引擎模块的动态库版本，加载游戏模块动态库。编辑器 UI 用 Dear ImGui，ImGui 的绘制通过引擎自己的 RHI 完成（不使用 ImGui 官方的各 API 后端），这样三个图形后端上的编辑器表现一致。
 
-#### 2.2.5 Windows / Linux / macOS
+#### 2.2.5 Windows / macOS
 
 - macOS 以 Apple Silicon（arm64）为默认开发、发布和验收目标。Intel Mac 尽力支持；可选输出 x86_64 或 universal，不作为发布门槛。
-- Linux 可选适配 X11 和 Wayland，由 SDL3 处理。
 
 #### 2.2.6 依赖管理：系统包管理器 + vcpkg
 
@@ -162,9 +160,9 @@ Star Engine 是一个用 C++23 编写的通用游戏引擎，3D 和 2D 游戏都
 1. **版本漂移**。Arch、Ubuntu、Homebrew 提供的同一个库版本可能差好几个大版本（例如 EnTT、Jolt、Slang 的 API 变化频繁）。对策：
    - 在 `cmake/Dependencies.cmake` 中为每个依赖声明最低版本和已验证的最高版本，`find_package` 带版本号，找不到合适版本时自动回退到 vcpkg。
    - API 不稳定的库（Jolt、Box2D、Slang、ImGui、rapidyaml）**始终用 vcpkg 或源码子模块**，不使用系统包。ImGui 需要 docking 分支，系统包一般不提供。EnTT 在各平台通过上游 Git 子模块固定为 3.14.0。
-2. **发布产物的可移植性**。用开发机系统包构建出来的 Linux 游戏，会依赖这台机器的 glibc 和 .so 版本，放到其他发行版上可能跑不起来；Homebrew 的库不是 universal binary，也不能直接放进 .app。对策：
+2. **发布产物的可移植性**。开发机上的 Homebrew 库不能直接放进 .app。对策：
    - **开发构建**（Debug/Development）：按用户的方案使用系统包。
-   - **发布构建**（Shipping）：所有平台统一使用 vcpkg，固定 baseline，依赖尽量静态链接（系统与后端运行库除外），仓库内固定的源码依赖随仓库构建。Linux 的发布构建在本地固定容器中进行（建议 Steam Runtime 3 "sniper" 或 Ubuntu 22.04 镜像），保证 glibc 兼容性。
+   - **发布构建**（Shipping）：所有平台统一使用 vcpkg，固定 baseline，依赖尽量静态链接（系统与后端运行库除外），仓库内固定的源码依赖随仓库构建。
 
 ---
 
@@ -185,7 +183,7 @@ Star Engine 是一个用 C++23 编写的通用游戏引擎，3D 和 2D 游戏都
 ├──────────────────────────────────────────────────────────────────┤
 │  资源层: Asset (运行时加载) | VFS | Pak                          │
 ├──────────────────────────────────────────────────────────────────┤
-│  RHI: RHI 接口 | Vulkan | D3D12 | D3D11 | Metal | Null           │
+│  RHI: RHI 接口 | D3D12 | D3D11 | Metal | Null                    │
 ├──────────────────────────────────────────────────────────────────┤
 │  基础层: Core | Reflection | Serialization | Platform | Jobs     │
 └──────────────────────────────────────────────────────────────────┘
@@ -209,7 +207,6 @@ Star Engine 是一个用 C++23 编写的通用游戏引擎，3D 和 2D 游戏都
 | `VFS` | 运行时 | 虚拟文件系统、挂载点、pak 读取、文件监视 | Platform、zstd、lz4 |
 | `Asset` | 运行时 | 资产句柄、异步加载、引用计数、依赖管理 | VFS、Serialization、Jobs |
 | `RHI` | 运行时 | 图形接口定义、通用工具（格式表、状态跟踪） | Core |
-| `RHI.Vulkan` | 运行时 | Vulkan 后端 | volk、VMA |
 | `RHI.D3D12` | 运行时 | D3D12 后端 | D3D12 Agility SDK、D3D12MA |
 | `RHI.D3D11` | 运行时 | D3D11 后端 | Windows SDK |
 | `RHI.Metal` | 运行时 | Metal 后端 | metal-cpp |
@@ -241,7 +238,7 @@ Star Engine 是一个用 C++23 编写的通用游戏引擎，3D 和 2D 游戏都
 说明：
 
 - **编辑器配置用动态库**，是为了让游戏模块能单独重新编译并热重载，同时引擎本身不必重新链接。
-- **发布配置用静态单体**，好处是启动快、LTO 能跨模块优化、不需要处理 DLL 搜索路径，也避免了 Linux 上的 .so 版本问题。
+- **发布配置用静态单体**，好处是启动快、LTO 能跨模块优化、不需要处理 DLL 搜索路径。
 - 两种形态的源代码一致，通过 `STAR_API` 宏（导出/导入/空）和 `STAR_MONOLITHIC` 宏切换。库类型由配置构建目录时选定，不在同一个 CMake target 上按构建配置切换。
 
 ### 3.4 主循环
@@ -306,7 +303,6 @@ star/
 │   │   │   ├── VFS/
 │   │   │   ├── Asset/
 │   │   │   ├── RHI/
-│   │   │   ├── RHI.Vulkan/
 │   │   │   ├── RHI.D3D12/
 │   │   │   ├── RHI.D3D11/
 │   │   │   ├── RHI.Metal/
@@ -381,7 +377,7 @@ target_link_libraries(
 target_precompile_headers(StarScene PRIVATE src/scene_pch.hpp)
 ```
 
-- `CMakePresets.json` 为 Windows x64、Linux x64、macOS arm64 提供 `win|linux|mac` 前缀的 `*-debug`、`*-dev`、`*-profile`、`*-shipping`，以及匹配的构建/测试预设；例如 `win-dev`、`linux-dev`、`mac-dev`。clang-cl、Linux 替代编译器和 Intel Mac 可提供附加预设，不代替正式目标的默认预设。游戏模板遵循同一约定。
+- `CMakePresets.json` 为 Windows x64、macOS arm64 提供 `win|mac` 前缀的 `*-debug`、`*-dev`、`*-profile`、`*-shipping`，以及匹配的构建/测试预设；例如 `win-dev`、`mac-dev`。clang-cl 和 Intel Mac 可提供附加预设，不代替正式目标的默认预设。游戏模板遵循同一约定。
 - `CMAKE_EXPORT_COMPILE_COMMANDS=ON` 为 IDE、静态检查提供编译数据库，但反射生成不以它为唯一参数来源（见 §4.4）。
 
 ### 4.3 依赖查找策略
@@ -398,11 +394,11 @@ star_dependency(NAME imgui     COMMIT  <hash>   POLICY VENDORED)          # Dock
 
 | 策略 | 含义 |
 |---|---|
-| `SYSTEM_THEN_VCPKG` | Linux/macOS 先 `find_package` 系统包，版本不满足或找不到时使用 vcpkg；Windows 直接 vcpkg |
+| `SYSTEM_THEN_VCPKG` | macOS 先 `find_package` 系统包，版本不满足或找不到时使用 vcpkg；Windows 直接 vcpkg |
 | `VCPKG_ONLY` | 所有平台都使用 vcpkg，保证版本一致 |
 | `VENDORED` | 源码放在 `Engine/Source/ThirdParty/`，固定提交 |
 
-`STAR_SHIPPING_DEPS=ON`（Profile/Shipping 预设开启）时，所有 `SYSTEM_THEN_VCPKG` 都按 `VCPKG_ONLY` 处理，并使用静态库 triplet（`x64-windows-static-md`、`x64-linux`、`arm64-osx`；Intel/universal 使用附加配置）。首次安装依赖的 bootstrap 方式尚未确认；Windows 先以现有文档的 `/MD` 为发布默认，额外的 `/MT` 配置须有匹配的引擎、游戏和依赖构建（见 §18.2）。
+`STAR_SHIPPING_DEPS=ON`（Profile/Shipping 预设开启）时，所有 `SYSTEM_THEN_VCPKG` 都按 `VCPKG_ONLY` 处理，并使用静态库 triplet（`x64-windows-static-md`、`arm64-osx`；Intel/universal 使用附加配置）。首次安装依赖的 bootstrap 方式尚未确认；Windows 先以现有文档的 `/MD` 为发布默认，额外的 `/MT` 配置须有匹配的引擎、游戏和依赖构建（见 §18.2）。
 
 各依赖的建议策略见附录 A。
 
@@ -547,7 +543,7 @@ star_dependency(NAME imgui     COMMIT  <hash>   POLICY VENDORED)          # Dock
 | 矩阵 | 列主序，列向量（`v' = M * v`） |
 | 深度 | 0 到 1（`GLM_FORCE_DEPTH_ZERO_TO_ONE`），渲染使用反向 Z（近平面为 1） |
 | 旋转 | 四元数存储，编辑器显示欧拉角（度，YXZ 顺序） |
-| 纹理坐标 | 左上角为原点（D3D/Metal 习惯），Vulkan 后端通过视口 Y 翻转统一 |
+| 纹理坐标 | 左上角为原点（D3D/Metal 习惯） |
 
 ### 6.6 日志
 
@@ -577,19 +573,19 @@ star_dependency(NAME imgui     COMMIT  <hash>   POLICY VENDORED)          # Dock
 
 ### 6.9 平台层（Platform）
 
-**[建议]** 使用 SDL3（zlib 协议）处理窗口、输入事件、手柄、剪贴板、文件对话框、显示器信息、高 DPI。SDL3 同时提供 `SDL_Vulkan_*` 和 `SDL_Metal_*` 辅助函数，可以直接创建 Vulkan surface 和 `CAMetalLayer`。
+**[建议]** 使用 SDL3（zlib 协议）处理窗口、输入事件、手柄、剪贴板、文件对话框、显示器信息、高 DPI。SDL3 提供 `SDL_Metal_*` 辅助函数，可以直接创建 `CAMetalLayer`。
 
 平台层另外自研以下部分（SDL 不覆盖或不适合）：
 
-| 功能 | Windows | Linux | macOS |
-|---|---|---|---|
-| 动态库加载 | `LoadLibraryW` | `dlopen` | `dlopen` |
-| 文件监视 | `ReadDirectoryChangesW` | inotify | FSEvents |
-| 内存映射文件 | `CreateFileMapping` | `mmap` | `mmap` |
-| 崩溃处理与转储 | SEH + MiniDumpWriteDump | 信号处理 + 自定义转储（可选接入 Breakpad/Crashpad） | 同 Linux |
-| 调用栈 | DbgHelp | libunwind / `backtrace` | `backtrace` |
-| 线程命名与亲和性 | `SetThreadDescription` | `pthread_setname_np` | `pthread_setname_np` |
-| 高精度时钟 | `QueryPerformanceCounter` | `clock_gettime(CLOCK_MONOTONIC)` | `mach_absolute_time` |
+| 功能 | Windows | macOS |
+|---|---|---|
+| 动态库加载 | `LoadLibraryW` | `dlopen` |
+| 文件监视 | `ReadDirectoryChangesW` | FSEvents |
+| 内存映射文件 | `CreateFileMapping` | `mmap` |
+| 崩溃处理与转储 | SEH + MiniDumpWriteDump | 信号处理 + 自定义转储（可选接入 Breakpad/Crashpad） |
+| 调用栈 | DbgHelp | `backtrace` |
+| 线程命名与亲和性 | `SetThreadDescription` | `pthread_setname_np` |
+| 高精度时钟 | `QueryPerformanceCounter` | `mach_absolute_time` |
 
 ### 6.10 配置系统
 
@@ -683,7 +679,7 @@ struct Health {
 5. **输出**：`.gen.hpp`、`.gen.cpp`；只有内容变化时才写文件。
 6. **缓存**：以头文件及传递输入 + 编译参数 + 工具版本为键缓存结果，存放在 `Intermediate/HeaderToolCache/`。
 
-libclang 的来源：Windows 用 vcpkg 的 `llvm[clang]`（体积较大，建议使用本地依赖缓存）或官方 LLVM 安装包；Linux/macOS 用系统包（`libclang-dev` / Homebrew `llvm`）。StarHeaderTool 只是开发工具，不进入发布的游戏，所以它对 libclang 版本只要求 ≥ 18，不与编译引擎用的编译器绑定。
+libclang 的来源：Windows 用 vcpkg 的 `llvm[clang]`（体积较大，建议使用本地依赖缓存）或官方 LLVM 安装包；macOS 用系统包（Homebrew `llvm`）。StarHeaderTool 只是开发工具，不进入发布的游戏，所以它对 libclang 版本只要求 ≥ 18，不与编译引擎用的编译器绑定。
 
 ### 7.4 运行时类型注册表
 
@@ -736,7 +732,7 @@ public:
 
 ### 7.5 C++26 静态反射迁移路径
 
-C++26 已经纳入静态反射（P2996）。等三平台编译器都支持后，可以用编译期反射替代 libclang 生成器。为了让迁移对使用者透明：
+C++26 已经纳入静态反射（P2996）。等两个平台编译器都支持后，可以用编译期反射替代 libclang 生成器。为了让迁移对使用者透明：
 
 - 标记宏的语法保持不变，迁移时只改宏的实现（例如 `STAR_PROPERTY(...)` 改为 C++26 的注解 `[[=star::Edit{}]]`）。
 - 运行时的 `TypeInfo` 结构保持不变，生成方式从"外部工具生成 .cpp"改为"模板在编译期生成静态表"。
@@ -830,7 +826,7 @@ GameObjects:
 
 ### 8.4 二进制格式
 
-- 小端序，所有平台一致（三个目标平台都是小端）。
+- 小端序，所有平台一致（两个目标平台都是小端）。
 - 烘焙资产的二进制格式以"可直接映射"为目标：头部 + 偏移表 + 数据块，加载时尽量用 `mmap`/一次读入后原地使用，避免逐字段反序列化。
 - 状态快照（热重载、PIE）使用带类型名、字段名、版本和类型标签的自描述二进制格式。扩展数据在 YAML 与快照间连同值一起往返，不保存 DLL 内的对象、地址或回调。已知 `Transient` 字段不纳入快照；解析失败的字段保留原值并报告，不以默认值静默覆盖原数据。同名字段尚不能转换时只写一份，保留原值，直至迁移成功或用户显式替换。
 
@@ -1263,7 +1259,7 @@ public:
 | UI、像素风格 | RGBA8 不压缩 |
 
    编码器：bc7enc_rdo（BC1-5、BC7）、ISPC Texture Compressor 或 Compressonator（BC6H）。
-4. 三个桌面平台都支持 BC 格式（Apple Silicon Mac 的 Metal 支持 BC 纹理，运行时用 `supportsBCTextureCompression` 确认，不支持时回退到解压后的 RGBA8）。
+4. 两个桌面平台都支持 BC 格式（Apple Silicon Mac 的 Metal 支持 BC 纹理，运行时用 `supportsBCTextureCompression` 确认，不支持时回退到解压后的 RGBA8）。
 
 ### 10.7 网格管线
 
@@ -1307,8 +1303,8 @@ PakFile
 
 ### 11.1 目标
 
-- 一套接口覆盖 Vulkan、D3D12、Metal、D3D11 和 Null。
-- 接口模型接近 D3D12/Vulkan/Metal（显式资源状态、命令列表、管线状态对象），D3D11 后端负责模拟。
+- 一套接口覆盖 D3D12、Metal、D3D11 和 Null。
+- 接口模型接近 D3D12/Metal（显式资源状态、命令列表、管线状态对象），D3D11 后端负责模拟。
 - 渲染器以上的代码不出现任何 API 专用类型。
 - 开销低：资源用句柄，热路径上不做虚函数调用以外的额外分配。
 
@@ -1317,31 +1313,30 @@ PakFile
 | 层级 | 后端与最低要求 | 能力 |
 |---|---|---|
 | `Basic` | D3D11 FL 11_0 | 槽位绑定、无异步计算、无 bindless、无光追、无 mesh shader |
-| `Modern` | Vulkan 1.3（必需扩展见下）、D3D12 FL 12_0 + SM 6.6、Metal 3（macOS 13+） | bindless、异步计算队列、间接绘制计数、timeline 同步 |
+| `Modern` | D3D12 FL 12_0 + SM 6.6、Metal 3（macOS 13+） | bindless、异步计算队列、间接绘制计数、timeline 同步 |
 | 可选能力 | 按设备查询 | 光线追踪（`VK_KHR_ray_query` / DXR 1.1 / Metal RT）、mesh shader、VRS、64 位原子 |
 
 渲染器在启动时调用 `Device::GetCapabilities()`，根据层级选择渲染路径。同一渲染功能在 `Basic` 层级可以降级或关闭（例如 GPU 驱动剔除降级为 CPU 剔除）。
 
-Vulkan 必需特性：dynamic rendering、synchronization2、descriptor indexing（含 `runtimeDescriptorArray`、`descriptorBindingPartiallyBound`、`descriptorBindingUpdateAfterBind`）、timeline semaphore、buffer device address。这些在 Vulkan 1.3 中都已是核心或广泛支持。
 
 ### 11.3 核心对象
 
-| 对象 | 说明 | Vulkan | D3D12 | Metal | D3D11 |
-|---|---|---|---|---|---|
-| `Device` | 设备、资源工厂、能力查询 | VkDevice | ID3D12Device | MTLDevice | ID3D11Device |
-| `Queue` | Graphics / Compute / Copy | VkQueue | ID3D12CommandQueue | MTLCommandQueue | 立即上下文（只有一个） |
-| `CommandList` | 命令录制 | VkCommandBuffer | ID3D12GraphicsCommandList7 | MTLCommandBuffer + 编码器 | 延迟上下文或直接录制到自有命令流 |
-| `Buffer` | 顶点、索引、常量、存储、间接参数 | VkBuffer + VMA | ID3D12Resource + D3D12MA | MTLBuffer | ID3D11Buffer |
-| `Texture` | 1D/2D/3D/Cube/Array，可做 RT/DS/UAV | VkImage | ID3D12Resource | MTLTexture | ID3D11Texture* |
-| `TextureView` | 子资源视图 | VkImageView | 描述符 | MTLTexture 视图 | SRV/RTV/DSV/UAV |
-| `Sampler` | 采样器 | VkSampler | 采样器描述符 | MTLSamplerState | ID3D11SamplerState |
-| `ShaderModule` | 编译好的着色器字节码 | VkShaderModule | DXIL blob | MTLLibrary + MTLFunction | ID3D11*Shader（DXBC） |
-| `PipelineLayout` | 绑定布局 | VkPipelineLayout | Root Signature | — | — |
-| `GraphicsPipeline` / `ComputePipeline` | 管线状态 | VkPipeline | PSO | MTLRenderPipelineState + MTLDepthStencilState | 状态对象组合 |
-| `BindGroup` | 一组资源绑定 | VkDescriptorSet | 描述符表 | 参数缓冲区 | 槽位表 |
-| `Fence` | CPU/GPU 同步（timeline 语义） | timeline semaphore | ID3D12Fence | MTLSharedEvent | ID3D11Query（模拟） |
-| `Swapchain` | 交换链 | VkSwapchainKHR | IDXGISwapChain4 | CAMetalLayer | IDXGISwapChain |
-| `QueryPool` | 时间戳、遮挡查询 | VkQueryPool | ID3D12QueryHeap | MTLCounterSampleBuffer | ID3D11Query |
+| 对象 | 说明 | D3D12 | Metal | D3D11 |
+|---|---|---|---|---|
+| `Device` | 设备、资源工厂、能力查询 | ID3D12Device | MTLDevice | ID3D11Device |
+| `Queue` | Graphics / Compute / Copy | ID3D12CommandQueue | MTLCommandQueue | 立即上下文（只有一个） |
+| `CommandList` | 命令录制 | ID3D12GraphicsCommandList7 | MTLCommandBuffer + 编码器 | 延迟上下文或直接录制到自有命令流 |
+| `Buffer` | 顶点、索引、常量、存储、间接参数 | ID3D12Resource + D3D12MA | MTLBuffer | ID3D11Buffer |
+| `Texture` | 1D/2D/3D/Cube/Array，可做 RT/DS/UAV | ID3D12Resource | MTLTexture | ID3D11Texture* |
+| `TextureView` | 子资源视图 | 描述符 | MTLTexture 视图 | SRV/RTV/DSV/UAV |
+| `Sampler` | 采样器 | 采样器描述符 | MTLSamplerState | ID3D11SamplerState |
+| `ShaderModule` | 编译好的着色器字节码 | DXIL blob | MTLLibrary + MTLFunction | ID3D11*Shader（DXBC） |
+| `PipelineLayout` | 绑定布局 | Root Signature | — | — |
+| `GraphicsPipeline` / `ComputePipeline` | 管线状态 | PSO | MTLRenderPipelineState + MTLDepthStencilState | 状态对象组合 |
+| `BindGroup` | 一组资源绑定 | 描述符表 | 参数缓冲区 | 槽位表 |
+| `Fence` | CPU/GPU 同步（timeline 语义） | ID3D12Fence | MTLSharedEvent | ID3D11Query（模拟） |
+| `Swapchain` | 交换链 | IDXGISwapChain4 | CAMetalLayer | IDXGISwapChain |
+| `QueryPool` | 时间戳、遮挡查询 | ID3D12QueryHeap | MTLCounterSampleBuffer | ID3D11Query |
 
 ### 11.4 接口风格
 
@@ -1405,17 +1400,16 @@ public:
 
 ### 11.5 资源状态与屏障
 
-- 接口采用"增强屏障"风格（与 Vulkan synchronization2 和 D3D12 Enhanced Barriers 一致）：每个屏障声明 `before/after` 的访问类型（`ShaderRead`、`RenderTarget`、`DepthWrite`、`CopyDst` ...）、同步阶段和纹理布局。
+- 接口采用"增强屏障"风格（与 D3D12 Enhanced Barriers 一致）：每个屏障声明 `before/after` 的访问类型（`ShaderRead`、`RenderTarget`、`DepthWrite`、`CopyDst` ...）、同步阶段和纹理布局。
 - 渲染器层面通过**渲染图**自动计算屏障（第 12.2 节），绝大多数渲染代码不手写屏障。
 - 各后端处理：
-  - Vulkan：映射为 `vkCmdPipelineBarrier2`。
   - D3D12：设备支持 Enhanced Barriers 时直接映射，否则转为传统的 `ResourceBarrier`（状态转换）。
   - Metal：Metal 自动跟踪资源（`MTLHazardTrackingModeTracked`）时忽略大部分屏障；对于为性能设为 `Untracked` 的资源（如 bindless 堆中的资源），转换为 `MTLFence` / `memoryBarrier`。
   - D3D11：忽略屏障，只在必要时解除绑定（例如把纹理从 RTV 切到 SRV 前解除 RTV 绑定）。
 
 ### 11.6 绑定模型
 
-这是四个后端差异最大的部分，采用"固定频率分组 + 可选 bindless"的方案：
+这是三个后端差异最大的部分，采用"固定频率分组 + 可选 bindless"的方案：
 
 | 绑定组槽位 | 内容 | 更新频率 |
 |---|---|---|
@@ -1427,7 +1421,7 @@ public:
 
 `Modern` 层级额外启用 bindless：
 
-- 所有纹理和缓冲区放进一个全局描述符堆（Vulkan descriptor indexing 的大数组 / D3D12 SM 6.6 的 `ResourceDescriptorHeap` / Metal argument buffer tier 2）。
+- 所有纹理和缓冲区放进一个全局描述符堆（D3D12 SM 6.6 的 `ResourceDescriptorHeap` / Metal argument buffer tier 2）。
 - 材质参数里存的是纹理索引而不是纹理绑定，绘制时只需要 push constants 里的实例/材质索引，这样可以做 GPU 驱动渲染和大批量合批。
 
 `Basic` 层级（D3D11）：
@@ -1435,18 +1429,9 @@ public:
 - 绑定组展开为具体的 `VSSetShaderResources` / `PSSetConstantBuffers` 等槽位调用，槽位分配由着色器编译器的反射数据决定。
 - Push constants 用一个每次绘制更新的小常量缓冲区模拟。
 
-Slang 着色器通过 `ParameterBlock<T>` 声明每个绑定组，Slang 为每个目标生成对应的布局（Vulkan descriptor set、D3D12 root signature 描述、Metal argument buffer、D3D11 寄存器），着色器编译器把布局信息写入反射数据，RHI 用这些数据创建 `PipelineLayout`。
+Slang 着色器通过 `ParameterBlock<T>` 声明每个绑定组，Slang 为每个目标生成对应的布局（D3D12 root signature 描述、Metal argument buffer、D3D11 寄存器），着色器编译器把布局信息写入反射数据，RHI 用这些数据创建 `PipelineLayout`。
 
 ### 11.7 各后端实现要点
-
-#### Vulkan
-
-- 加载器：volk（直接加载函数指针，减少分发开销）。
-- 内存：Vulkan Memory Allocator（VMA）。
-- 每帧每线程一个 `VkCommandPool`，帧结束后整体重置。
-- 管线缓存：`VkPipelineCache` 持久化到 `Saved/ShaderCache/`，按驱动版本和设备 ID 区分。
-- 验证层在 Debug/Development 中默认开启（可关闭），验证消息转发到引擎日志并在出错时断言。
-- 呈现：优先 `MAILBOX`（关闭垂直同步时）或 `FIFO`（开启时）。Linux 上同时测试 X11 和 Wayland surface。
 
 #### D3D12
 
@@ -1481,7 +1466,7 @@ Slang 着色器通过 `ParameterBlock<T>` 声明每个绑定组，Slang 为每�
 
 - 所有后端支持调试标记（嵌套的 `BeginDebugMarker`），标记与渲染图的 pass 名称一致。
 - 每个渲染 pass 写入 GPU 时间戳，在 Tracy 和编辑器的 GPU 分析面板中显示。
-- Windows：PIX、RenderDoc、Nsight；Linux：RenderDoc、Nsight；macOS：Xcode。编辑器提供"捕获下一帧"按钮，按当前后端调用 RenderDoc API 或 `MTLCaptureManager`。
+- Windows：PIX、RenderDoc、Nsight；macOS：Xcode。编辑器提供"捕获下一帧"按钮，按当前后端调用 RenderDoc API 或 `MTLCaptureManager`。
 
 ---
 
@@ -1527,7 +1512,7 @@ graph.AddPass("GBuffer/DepthPrepass", PassType::Raster,
 功能：
 
 - **声明式资源**：pass 声明读写哪些纹理/缓冲区，图编译时计算屏障、资源生命周期。
-- **瞬态资源复用**：生命周期不重叠的瞬态纹理共享内存（Vulkan/D3D12/Metal 用 aliasing，D3D11 退化为按描述复用纹理对象）。
+- **瞬态资源复用**：生命周期不重叠的瞬态纹理共享内存（D3D12/Metal 用 aliasing，D3D11 退化为按描述复用纹理对象）。
 - **剔除**：没有被最终输出使用的 pass 自动跳过。
 - **异步计算**：pass 可以标记 `AsyncCompute`，在 `Modern` 层级上调度到计算队列并自动插入跨队列同步；`Basic` 层级上退回图形队列。
 - **并行录制**：编译后按 pass 拆分成若干批次，在工作线程上并行录制命令列表。
@@ -1617,7 +1602,6 @@ SurfaceOutput Surface(MaterialInput input, Params p) {
 
 | 后端 | 输出 | 说明 |
 |---|---|---|
-| Vulkan | SPIR-V 1.6 | — |
 | D3D12 | DXIL（SM 6.6） | Slang 调用 DXC，需要 `dxcompiler.dll` 和 `dxil.dll`（Windows 上随编辑器分发） |
 | D3D11 | DXBC（SM 5.0） | Slang 调用 FXC（`d3dcompiler_47.dll`），只能在 Windows 上编译 |
 | Metal | MSL 源码 → 离线编译为 `.metallib` | Slang 输出 MSL，`metal`/`metallib` 命令行工具只在 macOS 上可用 |
@@ -1633,7 +1617,7 @@ SurfaceOutput Surface(MaterialInput input, Params p) {
 - **缓存**：
   - 编辑器中按（源文件哈希 + 包含文件哈希 + 变体键 + 目标 + 编译器版本）缓存字节码到 DDC。
   - 着色器源文件修改后自动重新编译并热替换 PSO。
-- **PSO 预热**：发布版在加载界面中根据变体清单预创建 PSO（D3D12/Vulkan 的管线缓存、Metal 的 `MTLBinaryArchive`），避免游戏中首次绘制时卡顿。
+- **PSO 预热**：发布版在加载界面中根据变体清单预创建 PSO（D3D12 的管线缓存、Metal 的 `MTLBinaryArchive`），避免游戏中首次绘制时卡顿。
 
 ### 12.7 其他渲染功能清单
 
@@ -1889,7 +1873,7 @@ Root:
 
 ### 16.1 游戏模块接口
 
-游戏模块是一个动态库（`MyGame.dll` / `libMyGame.so` / `libMyGame.dylib`），导出唯一的 C 入口：
+游戏模块是一个动态库（`MyGame.dll` / `libMyGame.dylib`），导出唯一的 C 入口：
 
 ```cpp
 extern "C" STAR_EXPORT const star::ModuleDescriptor* StarGetModuleDescriptor();
@@ -1929,13 +1913,13 @@ struct ModuleDescriptor {
 
 ### 16.4 平台细节
 
-| 问题 | Windows | Linux | macOS |
-|---|---|---|---|
-| DLL 被锁定无法覆盖 | 每次构建输出唯一文件名（`_hrNNNN`），或加载前复制到临时目录 | 不锁定，但仍使用唯一文件名，避免 `dlopen` 返回缓存句柄 | 同 Linux |
-| 调试符号 | PDB 也必须改名，否则 VS 调试器锁定 PDB 导致链接失败：链接选项 `/PDB:MyGame_hr0003.pdb` | 符号在 .so 中或 split DWARF | dSYM 或嵌入式调试信息 |
-| 静态初始化/析构 | 游戏模块中的全局对象会在卸载时析构，禁止在游戏模块中保存指向引擎对象的全局指针（除非在 shutdown 中清空） | 同 | 同 |
-| `dlclose` 不真正卸载 | — | 使用了 `STB_GNU_UNIQUE` 符号（例如某些模板静态变量、`inline` 变量）时 `dlclose` 不会卸载，需要用 `-fno-gnu-unique` 编译游戏模块 | 带 Objective-C 类或 Swift 代码的 dylib 不能卸载，游戏模块禁止包含这类代码 |
-| 线程局部变量 | 卸载前确保没有工作线程正在执行模块中的代码：热重载前任务系统排空 | 同 | 同 |
+| 问题 | Windows | macOS |
+|---|---|---|
+| DLL 被锁定无法覆盖 | 每次构建输出唯一文件名（`_hrNNNN`），或加载前复制到临时目录 | 不锁定，但仍使用唯一文件名，避免 `dlopen` 返回缓存句柄 |
+| 调试符号 | PDB 也必须改名，否则 VS 调试器锁定 PDB 导致链接失败：链接选项 `/PDB:MyGame_hr0003.pdb` | dSYM 或嵌入式调试信息 |
+| 静态初始化/析构 | 游戏模块中的全局对象会在卸载时析构，禁止在游戏模块中保存指向引擎对象的全局指针（除非在 shutdown 中清空） | 同 |
+| `dlclose` 不真正卸载 | — | 带 Objective-C 类或 Swift 代码的 dylib 不能卸载，游戏模块禁止包含这类代码 |
+| 线程局部变量 | 卸载前确保没有工作线程正在执行模块中的代码：热重载前任务系统排空 | 同 |
 
 ### 16.5 增量编译速度
 
@@ -1943,7 +1927,7 @@ struct ModuleDescriptor {
 
 - 游戏模块使用 PCH（引擎公共头文件的常用子集）。
 - 推荐游戏代码按功能拆分成较小的 `.cpp`；引擎头文件尽量减少传递包含（前置声明、Pimpl）。
-- 推荐链接器：Windows 用 `lld-link` 或 MSVC 增量链接；Linux 用 mold；macOS 用 ld-prime（Xcode 15+ 默认）。
+- 推荐链接器：Windows 用 `lld-link` 或 MSVC 增量链接；macOS 用 ld-prime（Xcode 15+ 默认）。
 - 第二阶段可以评估 Live++（商业）作为补充，它能在不卸载模块的情况下打补丁，适合不改类布局的函数体修改。
 
 ---
@@ -1959,7 +1943,7 @@ struct ModuleDescriptor {
 ### 17.2 UI 框架
 
 - Dear ImGui docking 分支 + 多视口（viewports），窗口可以拖出主窗口成为独立的系统窗口。多视口的每个系统窗口由 SDL3 创建，交换链由引擎 RHI 创建。
-- ImGui 渲染后端：引擎自己实现一个基于 RHI 的 ImGui 渲染器（顶点缓冲区 + 纹理），所以四个图形后端都能运行编辑器，不需要维护四份 ImGui 官方后端。
+- ImGui 渲染后端：引擎自己实现一个基于 RHI 的 ImGui 渲染器（顶点缓冲区 + 纹理），所以三个图形后端都能运行编辑器，不需要维护三份 ImGui 官方后端。
 - ImGui 纹理 ID 映射到 RHI 的 `TextureView` 句柄，视口面板直接显示渲染图的输出纹理。
 - 字体：思源黑体 / Noto Sans CJK（支持中文）+ 图标字体（Font Awesome 或 Material Symbols）。ImGui 1.92+ 支持动态字形加载，不需要预先烘焙全部 CJK 字形。
 - 主题：深色主题为默认，提供浅色主题；DPI 缩放跟随系统，可手动调整。
@@ -1972,7 +1956,7 @@ struct ModuleDescriptor {
 |---|---|---|
 | 场景视口（可多个） | 透视/正交/2D 视图、相机飞行控制（WASD + 右键）、聚焦（F）、变换操纵器（W/E/R）、本地/世界坐标切换、网格吸附与角度吸附、多选框选、拖放资产到场景、显示模式（光照、无光照、线框、法线、overdraw、LOD 着色）、渲染统计 | 1 |
 | 层级（Hierarchy） | 按场景分组的对象树、拖放改变父子关系、搜索与过滤、显示/隐藏、锁定、右键菜单（创建、复制、删除、创建预制体）、预制体实例标记 | 1 |
-| 检视器（Inspector） | 反射驱动的属性编辑、组件添加/移除/排序、多选时编辑共同属性、预制体覆盖显示与还原、自定义属性绘制器 | 1 |
+| 检视器（Inspector） | 反射驱动的属性编辑、组件添加/排序、右键组件标题移除组件、多选时编辑共同属性、预制体覆盖显示与还原、自定义属性绘制器 | 1 |
 | 内容浏览器（Content Browser） | 目录树 + 网格/列表视图、缩略图（后台生成并缓存）、搜索（名称、类型、标签）、导入（拖放外部文件）、重命名/移动（同步 `.meta`）、引用查看器（谁引用了这个资产）、导入设置编辑 | 1 |
 | 控制台 / 日志 | 日志分类过滤、搜索、点击跳转到源码位置、命令输入（CVar、控制台命令，带自动补全） | 1 |
 | 项目设置 | 反射驱动：渲染、物理（碰撞层矩阵）、输入、音频总线、启动场景、打包设置 | 1 |
@@ -1989,8 +1973,14 @@ struct ModuleDescriptor {
 | 曲线/时间轴编辑器 | 属性动画、过场编辑 | 2 |
 | UI 编辑器 | 见 15.4 | 1（预览）/ 2（可视化） |
 
+<a id="editor-actions"></a>
 ### 17.4 选择、命令与撤销
 
+**[决定]** 层级面板在物体行的右键菜单中提供“复制”和“删除物体”，检视器在组件标题的右键菜单中提供“移除组件”。复用已有的复制、删除和移除组件命令，遵守现有编辑限制，禁止移除 Transform。
+
+**[建议]** 打开菜单时记录目标物体 GUID，组件操作同时记录组件类型。执行前在原文档重新校验目标，若已失效则取消操作。右键点击未选中的同名物体时，菜单只操作该物体。
+
+- **名称与身份**：编辑器创建、复制、实例化和改名时在场景内自动避重。旧场景和运行时仍允许重名。`findObjectByName` 只返回唯一精确匹配，`findObjectsByName` 返回全部匹配句柄。层级搜索按名称过滤，选择和命令按 GUID 定位。
 - **选择集**：保存对象 GUID（而不是指针），热重载、PIE 切换后可以恢复。
 - **命令模式**：所有修改场景或资产的操作都是 `EditorCommand`，实现 `Execute()` 和 `Undo()`。
   - 属性修改命令：记录对象 GUID、属性路径、旧值和新值（反射序列化成小块二进制）。检视器中连续拖动滑块合并为一个命令（拖动开始时开始事务，结束时提交）。
@@ -2031,7 +2021,7 @@ struct ModuleDescriptor {
 
 ### 18.1 打包流程
 
-命令：`star package --project MyGame.starproject --platform <windows|linux|macos> --config shipping --output Build/`。编辑器的"构建与打包"面板调用同一命令。
+命令：`star package --project MyGame.starproject --platform <windows|macos> --config shipping --output Build/`。编辑器的"构建与打包"面板调用同一命令。
 
 ```
 1. 编译：以 Shipping 预设构建 GameLauncher + 引擎静态库 + 游戏模块（静态链接成单一可执行文件）
@@ -2048,19 +2038,17 @@ struct ModuleDescriptor {
 | 平台 | 产物结构 | 说明 |
 |---|---|---|
 | Windows | `MyGame/MyGame.exe`、`D3D12/D3D12Core.dll`、`D3D12/d3d12SDKLayers.dll`（仅开发版）、`Content/Game.pak` | 静态链接 MSVC 运行时（`/MT`）还是附带 VC++ 运行库安装包，由项目设置选择，默认 `/MD` 并附带 `vc_redist`；可选生成 MSIX 或 Inno Setup 安装包 |
-| Linux | `MyGame/MyGame`（可执行文件）、`MyGame/lib/`（必要的 .so）、`Content/Game.pak` | RPATH 设为 `$ORIGIN/lib`；在 Steam Runtime 3 (sniper) 容器中构建以保证 glibc 兼容；可选生成 AppImage 或 tar.gz；Steam 发布时使用 Steam Linux Runtime |
 | macOS | `MyGame.app/Contents/MacOS/MyGame`、`Contents/Resources/Game.pak`、`Contents/Info.plist`、`Contents/Frameworks/`（如有） | 默认 arm64；尽力支持可选 x86_64/universal（arm64 + x86_64）；`codesign` + `notarytool` 公证（需要 Apple Developer 账号）；`.dmg` 或 `.zip` |
 
 运行时动态依赖控制在最少：
 
-- Windows：系统 DLL + D3D12 Agility SDK。Vulkan 后端依赖显卡驱动自带的 `vulkan-1.dll`（通过 volk 动态加载，选择规则见 §1.2）。
-- Linux：`libc`、`libm`、`libdl`、`libpthread`、`libvulkan.so.1`（驱动提供，volk 动态加载）、X11/Wayland 客户端库（SDL3 动态加载）、ALSA/PulseAudio/PipeWire（miniaudio 动态加载）。其他第三方库全部静态链接。
+- Windows：系统 DLL + D3D12 Agility SDK。
 - macOS：系统框架（Metal、QuartzCore、AppKit、AudioToolbox、GameController）。
 
 ### 18.3 发布版运行时行为
 
 - 资产只从 pak 读取（开发版允许松散文件）。
-- 日志写到用户目录（Windows `%LOCALAPPDATA%/<Company>/<Game>/Logs`，Linux `$XDG_DATA_HOME/<game>/logs`，macOS `~/Library/Logs/<Game>`）。
+- 日志写到用户目录（Windows `%LOCALAPPDATA%/<Company>/<Game>/Logs`，macOS `~/Library/Logs/<Game>`）。
 - 崩溃处理：写出 minidump 或崩溃报告（调用栈 + 日志尾部 + 系统信息），保存在本地；上传到崩溃收集服务（例如自建 Sentry 或 Backtrace）是可选的项目设置，默认关闭，开启前需要在游戏中取得玩家同意。
 - 发布版保留一个最小的开发者控制台（默认关闭，可以在项目设置中完全移除）。
 - 用户设置（画质、按键绑定、音量）保存在用户目录的 YAML 文件中。
@@ -2120,13 +2108,15 @@ struct ModuleDescriptor {
 
 ### 20.1 先完成 Windows 后端验收（1.0.1）
 
+先从默认构建、依赖安装、后端选择、测试矩阵和发布包中移除 Linux 与 Vulkan 路径。检查直接依赖 Vulkan 的 ForwardRenderer，隔离旧实现，将仍需交付的功能迁到 RHI。验证 Windows 和 macOS 的构建配置均无需 Vulkan SDK、加载器或专用着色器工具。
+
 [窗口初始化](../../engine/source/programs/common/window_renderer.hpp)会尝试创建可采样的渲染目标。按 [1.0 手册](../engine-guide.md#diagnosis)，D3D12 在此处仍有缺口。先保留探测，按下列顺序验证实际绘制能力。
 
 1. 为 D3D12 增加纹理创建、上传、采样和释放测试，再覆盖颜色与深度目标、状态转换及资源绑定。用已知图案验证离屏绘制后再次采样的结果。
 2. 在编辑器验证字体、图集、场景视口和窗口缩放，检查重复打开场景后的资源释放。分别启动两个 Shipping 示例，检查可见画面和输入响应。
-3. 扩展[示例验证脚本](../../tests/verify_windows_samples.ps1)并补编辑器检查。三个应用分别显式运行三个后端，逐项记录适配器、实际 RHI、档位、画面和退出码。另测默认启动、首选后端不可用、仅 D3D11 可用和全部失败。
+3. 扩展[示例验证脚本](../../tests/verify_windows_samples.ps1)并补编辑器检查。三个应用分别显式运行 D3D12 与 D3D11，逐项记录适配器、实际 RHI、档位、画面和退出码。另测默认启动、首选后端不可用、仅 D3D11 可用和全部失败。
 
-**退出条件**：九项显式运行均有对应后端的成功记录。显式后端不可用时给出诊断并退出，自动选择时按 §1.2 回退。保留 Vulkan 和 D3D11 的对照画面，复核 [ADR-0019](../adr/0019-renderer-vulkan-boundary.md) 提议涉及的后端依赖。
+**退出条件**：三个应用各自通过 D3D12 和 D3D11，共六项显式运行，保留两种后端的对照画面。显式后端不可用时给出诊断并退出，自动选择时按 §1.2 直接从 D3D12 回退到 D3D11。
 
 ### 20.2 从空目录到独立 C++ 游戏（1.1）
 
@@ -2135,7 +2125,7 @@ struct ModuleDescriptor {
 1. **项目与模板**。复用项目描述和 Starter，提供创建、打开、最近项目、启动场景和工具链检查。空项目、2D 与 3D 模板共用模块入口。新建 C++ 类时生成 GameObject 子类或组件、注册信息和构建配置，支持从编译错误跳转到源码。
 2. **增量构建与调试**。分别测量修改函数体、反射字段和公共头文件后的生成、编译、链接及恢复耗时。支持从编辑器构建模块、查看日志、加载调试符号并命中断点。编译失败时继续使用旧模块。
 3. **安全重载**。按 §16 停止运行预览，在安全点排空任务和注销回调。验证新增字段默认值、未知字段保留、未保存修改及撤销历史。注入注册或恢复失败，验证旧模块与快照恢复。两次恢复都失败时保留副本和源文件。
-4. **场景与 Inspector**。以已注册的自定义对象和组件验证多选、复制、重设父节点、变换吸附、对象与资产引用、数组及属性重置。批量编辑可一次撤销，停止预览后编辑数据保持原状。
+4. **场景与 Inspector**。验证右键菜单能分别删除两个同名物体中的指定物体或仅移除其指定组件，撤销和重做均不得影响另一个物体。以已注册的自定义对象和组件验证多选、复制、重设父节点、变换吸附、对象与资产引用、数组及属性重置。批量编辑可一次撤销，停止预览后编辑数据保持原状。
 5. **资产与 Prefab**。先验证资产移动、重命名后的 GUID 和依赖关系，再接入预览、重导入及删除前引用检查。在[子树保存与实例化](../engine-guide.md#objects)基础上支持实例覆盖、应用与还原。用两个实例验证局部覆盖不互相污染，再处理嵌套和循环引用。
 6. **构建与发布**。构建面板串联检查、Cook、静态链接、打包和试运行。按[静态发布教程](../tutorials.md#static)核对 Cook 动态模块与 Shipping 静态模块的源码版本、类型名和字段，发现不一致时定位到模块并阻止错误打包。
 
@@ -2173,7 +2163,7 @@ C++ Modules 与静态反射分别沿用 §2 和 §7 的评估路径。先比较�
 
 ### 20.7 每阶段的发布检查
 
-- 以[实施基线](implementation-plan.md)和 [ADR-0021](../adr/0021-platform-support.md)为准。Windows MSVC 必验。持续维护 macOS arm64 兼容性，取得实机后独立验证 AppleClang、Metal、编辑器、游戏模块和发布包。未实测项明确标注，Linux 不阻塞发布。
+- 以[实施基线](implementation-plan.md)和 [ADR-0021](../adr/0021-platform-support.md)为准。Windows MSVC 必验。持续维护 macOS arm64 兼容性，取得实机后独立验证 AppleClang、Metal、编辑器、游戏模块和发布包。未实测项明确标注。
 - 保存提交版本、工具链、测试资产、复现步骤及结果。持续跟踪启动、增量编译、热重载、Cook、内存和帧时间。首次测量建立基线，后续在同一环境比较，退化时记录原因与处理决定。
 - 修改公共 API、模块 ABI 或数据格式时，同步检查外部 SDK 构建、旧场景与 Prefab 往返、失败恢复和 Shipping 包。只有通过验收的能力才写入对应版本的使用手册。
 
@@ -2183,11 +2173,11 @@ C++ Modules 与静态反射分别沿用 §2 和 §7 的评估路径。先比较�
 
 | 风险 | 影响 | 可能性 | 应对 |
 |---|---|---|---|
-| 四个图形后端维护成本过高 | 进度拖延，各后端质量参差 | 高 | Vulkan 先行；渲染比对测试覆盖所有后端；D3D11 最后实现并作为 1.0 兼容性验收项 |
+| 图形后端表现不一致 | 画面或功能出现差异 | 高 | 分别验收 D3D12 与 D3D11，取得 Mac 实机后补 Metal 画面对照 |
 | libclang 解析速度慢、与编译器行为不一致 | 构建变慢，生成器误报 | 中 | 只解析带标记的头文件；PCH；结果缓存；生成器有独立测试集；预留 C++26 反射迁移 |
 | 私有 ECS 与游戏模块组件的边界 | 组件访问错乱，或卸载后仍持有模块函数指针 | 高 | 仅在引擎侧建池；M3 在本地测试外部游戏模块的注册、访问、清理及重注册 |
-| 热重载在某平台上不稳定 | 开发体验差 | 中 | 第一版不支持 PIE 期间热重载；失败回滚；Linux 用 `-fno-gnu-unique`；集成测试覆盖 |
-| C++23 标准库支持在三平台不一致 | 编译失败或行为差异 | 中 | 用 §5.3 的候选清单约束用法；按 §19.2 验证 |
+| 热重载在某平台上不稳定 | 开发体验差 | 中 | 第一版不支持 PIE 期间热重载；失败回滚；集成测试覆盖 |
+| C++23 标准库支持在两个平台不一致 | 编译失败或行为差异 | 中 | 用 §5.3 的候选清单约束用法；按 §19.2 验证 |
 | 系统包版本漂移 | 开发机之间行为不一致 | 中 | API 不稳定的库按依赖策略使用 vcpkg；检查最低版本；发布构建走 vcpkg 与固定源码依赖 |
 | Slang 的 Metal/DXBC 输出不成熟 | 着色器在某后端上出错 | 中 | 着色器测试覆盖所有目标；必要时为单个着色器提供后端专用实现 |
 | 跨平台烘焙（DXBC 只能在 Windows、metallib 只能在 macOS 上生成） | 不能在一台机器上为所有平台打包 | 确定 | 在对应本地主机上烘焙；开发期 Metal 允许运行时编译 MSL |
@@ -2211,9 +2201,6 @@ C++ Modules 与静态反射分别沿用 §2 和 §7 的评估路径。先比较�
 | zstd | 压缩 | BSD-3 | SYSTEM_THEN_VCPKG | |
 | lz4 | 快速压缩 | BSD-2 | SYSTEM_THEN_VCPKG | |
 | Tracy | 性能分析 | BSD-3 | VCPKG_ONLY | 客户端与查看器版本必须一致 |
-| volk | Vulkan 加载器 | MIT | SYSTEM_THEN_VCPKG | |
-| Vulkan-Headers | Vulkan 头文件 | Apache 2.0 / MIT | SYSTEM_THEN_VCPKG | |
-| Vulkan Memory Allocator | Vulkan 内存 | MIT | SYSTEM_THEN_VCPKG | |
 | D3D12 Agility SDK | D3D12 新特性 | Microsoft 许可证（可再分发） | VCPKG_ONLY（`directx-agility-sdk` 或 NuGet） | 仅 Windows |
 | D3D12 Memory Allocator | D3D12 内存 | MIT | VCPKG_ONLY | 仅 Windows |
 | metal-cpp | Metal C++ 封装 | Apache 2.0 | VENDORED | 仅 macOS，随 SDK 版本更新 |

@@ -35,6 +35,25 @@ void mountTilemap(star::AssetManager &assets, const std::filesystem::path &folde
     auto archive = PakArchive::open(path);
     STAR_CHECK(archive && assets.mountPak(std::move(*archive)));
 }
+
+STAR_TEST(sceneNameLookupRequiresAnExactUniqueMatch) {
+    using namespace star;
+    World world;
+    auto &scene = **world.createScene();
+    const Scene &view = scene;
+    const auto first = scene.createObject("Player").value();
+    STAR_CHECK(view.findObjectByName("Player") == scene.findObject(first));
+    STAR_CHECK(!view.findObjectByName("player") && view.findObjectsByName("Missing").empty());
+    const auto second = scene.createObject("Player").value();
+    STAR_CHECK(!scene.findObjectByName("Player"));
+    const auto matches = view.findObjectsByName("Player");
+    STAR_CHECK(matches.size() == 2 && matches[0] != matches[1]);
+    scene.findObject(second)->setName("Other");
+    STAR_CHECK(scene.findObjectByName("Player") == scene.findObject(first));
+    STAR_CHECK(scene.queueDestroy(first) && scene.commitCommands());
+    STAR_CHECK(!scene.findObjectByName("Player") && scene.findObjectByName("Other") == scene.findObject(second));
+}
+
 STAR_TEST(scenePersistsPhysicalAndAudioComponents) {
     using namespace star;
     World world;

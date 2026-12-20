@@ -1,5 +1,7 @@
 # ADR-0003：图形后端
 
+> 后续版本的平台和图形后端范围以 [ADR-0022](0022-platform-and-graphics-scope.md) 为准。
+
 - 状态：已确认
 - 日期：2026-11-20
 - 关联：[Star Engine 实现方案](../architecture/implementation-plan.md) §1.2、§11；[ADR-0016](0016-default-render-pipeline.md)

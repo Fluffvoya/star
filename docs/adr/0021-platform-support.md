@@ -1,5 +1,7 @@
 # ADR-0021：平台支持范围
 
+> 后续版本的平台和图形后端范围以 [ADR-0022](0022-platform-and-graphics-scope.md) 为准。
+
 - 状态：已确认
 - 日期：2026-12-18
 - 背景：单人维护，暂无 Mac 实机。替代 [ADR-0018](0018-implementation-baseline.md) 的平台验收要求。

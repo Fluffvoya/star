@@ -26,6 +26,7 @@
 | [ADR-0016](0016-default-render-pipeline.md) | 3D 默认渲染管线 | 已确认 | 2026-11-20 |
 | [ADR-0017](0017-build-artifacts.md) | 构建产物形态 | 已确认 | 2026-11-20 |
 | [ADR-0018](0018-implementation-baseline.md) | 实施基线补充 | 已确认 | 2026-11-19 |
-| [ADR-0019](0019-renderer-vulkan-boundary.md) | M4 阶段渲染器直接使用 Vulkan | 提议 | 2026-11-28 |
+| [ADR-0019](0019-renderer-vulkan-boundary.md) | M4 阶段渲染器直接使用 Vulkan | 提议（停止推进） | 2026-11-28 |
 | [ADR-0020](0020-convex-decomposition.md) | 编辑器凸分解 | 已确认 | 2026-12-04 |
 | [ADR-0021](0021-platform-support.md) | 平台支持范围 | 已确认 | 2026-12-18 |
+| [ADR-0022](0022-platform-and-graphics-scope.md) | 后续版本的平台与图形后端 | 已确认 | 2026-12-20 |
